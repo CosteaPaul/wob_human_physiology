@@ -1,0 +1,219 @@
+// ============================================================================
+// 1. Universal Muscle Cell (Myocyte / Fiber Pool Unit)
+// ============================================================================
+// Every muscle cell runs the exact same cytoplasmic biochemistry:
+//   - SR <-> Cytoplasmic Ca2+ cycling (RyR release + ATP-driven SERCA pump)
+//   - Myosin + SERCA ATPase:   ATP -> ADP + Pi   (in cytoplasm)
+//   - Creatine Kinase buffer:  PCr + ADP <-> Cr + ATP (in cytoplasm)
+//   - Glycolysis (cytoplasm):  ADP + Pi -> ATP + lactate
+//   - Solved Mitochondrion:    ADP + Pi -> ATP   (scaled by N_mito, oxidizes lactate)
+//
+// Fiber type is determined by two biological parameters:
+//   - N_mito:   mitochondrial volume density / unit count
+//   - k_ATPase: myosin heavy chain (MHC) cross-bridge cycling speed
+// ============================================================================
+model MuscleCell()
+    compartment cytoplasm = 1.0;
+
+    // Cytoplasmic & SR species (mmol/L in cell water)
+    species ATP in cytoplasm, ADP in cytoplasm, Pi in cytoplasm;
+    species PCr in cytoplasm, Cr in cytoplasm;
+    species Ca in cytoplasm, Ca_SR in cytoplasm;
+    species lactate in cytoplasm;
+
+    // Standard ChEBI annotations
+    ATP     identity "http://identifiers.org/chebi/CHEBI:15422"
+    ADP     identity "http://identifiers.org/chebi/CHEBI:16761"
+    Pi      identity "http://identifiers.org/chebi/CHEBI:18367"
+    PCr     identity "http://identifiers.org/chebi/CHEBI:17287"
+    Cr      identity "http://identifiers.org/chebi/CHEBI:16919"
+    Ca      identity "http://identifiers.org/chebi/CHEBI:29108"
+    Ca_SR   identity "http://identifiers.org/chebi/CHEBI:29108"
+    lactate identity "http://identifiers.org/chebi/CHEBI:422"
+
+    // --- Initial resting concentrations (mmol/L) ---
+    ATP     = 8.0;
+    ADP     = 0.015;
+    Pi      = 2.0;
+    PCr     = 26.0;
+    Cr      = 12.0;
+    Ca      = 0.00005;   // 50 nM resting cytoplasmic Ca2+
+    Ca_SR   = 1.5;       // 1.5 mM SR Ca2+ store
+    lactate = 1.0;
+
+    // --- The 2 Cell-Defining Parameters (set per fiber pool) ---
+    N_mito   = 1.0;      // Mitochondrial density / count in this cell pool
+    k_ATPase = 1.2;      // Myosin ATPase turnover rate
+
+    // --- Neural excitation input to this pool (0 to 1) ---
+    var u_drive = 0.0;
+
+    // --- 1. Ca2+ Release (RyR) & SERCA Reuptake (Cytoplasm <-> SR) ---
+    // High cytoplasmic Pi inhibits SERCA and slows relaxation.
+    k_ryr       = 0.25;
+    k_serca     = 60.0;
+    K_Ca        = 0.002; // Troponin C half-saturation (2 uM)
+    Ki_serca_Pi = 18.0;
+
+    J_Ca_release: Ca_SR -> Ca; u_drive * k_ryr * Ca_SR;
+    J_SERCA:      Ca -> Ca_SR; k_serca * Ca * (ATP / (ATP + 0.5)) / (1 + (max(0, Pi - 2.0) / Ki_serca_Pi)^2);
+
+    // Cross-bridge Ca2+ activation (Hill cooperativity n=2)
+    var a_Ca := Ca^2 / (Ca^2 + K_Ca^2);
+
+    // --- 2. Emergent Cytoplasmic Fatigue (Pi + H+/Lactate cross-bridge inhibition) ---
+    // Cooperative Hill inhibition (n=3): PCr buffers force during the first ~15-20s while
+    // Pi < 12 mM, then triggers a steep peripheral blow-up once Pi crosses Ki_Pi (~13.5 mM).
+    Pi_rest  = 2.0;
+    lac_rest = 1.0;
+    Ki_Pi    = 13.5;
+    Ki_H     = 9.0;
+
+    var f_Pi      := 1.0 / (1.0 + (max(0, Pi - Pi_rest) / Ki_Pi)^3);
+    var f_H       := 1.0 / (1.0 + (max(0, lactate - lac_rest) / Ki_H)^2);
+    var f_fatigue := f_Pi * f_H;
+    var f_force   := a_Ca * f_fatigue;
+
+    // --- 3. Cytoplasmic ATP Hydrolysis (Myosin Cross-Bridges + SERCA) ---
+    // Inhibited cross-bridges cannot complete power strokes (Fenn effect), so myosin
+    // ATPase scales with active force-generating cross-bridges (f_force) plus SERCA Ca2+ pumping.
+    k_basal = 0.20;
+    J_ATPase: ATP -> ADP + Pi; (k_basal + a_Ca * (0.28 + 0.72 * f_fatigue) * k_ATPase) * (ATP / (ATP + 0.5));
+
+    // --- 4. Creatine Kinase (CK) Equilibrium Buffer (PCr + ADP <-> Cr + ATP) ---
+    // Buffers cytoplasmic ATP while PCr drops and free Pi accumulates in cytoplasm
+    k_ck_f = 800.0;
+    k_ck_r = 6.0;
+    J_CK: PCr + ADP -> Cr + ATP; k_ck_f * PCr * ADP - k_ck_r * Cr * ATP;
+
+    // --- 5. Solved Mitochondrial Oxidative Phosphorylation (scaled by N_mito) ---
+    // Universal mitochondrial constants (conserved across fiber types and individuals)
+    v_mito_unit = 10.5;
+    Km_ADP      = 0.025;
+    Km_Pi       = 2.5;
+    var O2_sat  = 0.95;  // Modulated by capillary perfusion (recovery window) & cardiac VO2max
+
+    var j_mito := v_mito_unit * (ADP / (ADP + Km_ADP)) * (Pi / (Pi + Km_Pi)) * O2_sat;
+    J_mito_ATP: ADP + Pi -> ATP; N_mito * j_mito;
+
+    // --- 6. Cytoplasmic Glycolysis & Mitochondrial Lactate Oxidation ---
+    V_gly_max  = 22.0;
+    Km_ADP_gly = 0.07;
+    Ki_lac_gly = 26.0;
+
+    var v_gly := V_gly_max * (ADP / (ADP + Km_ADP_gly))^2 * (Pi / (Pi + 3.0)) / (1 + (lactate / Ki_lac_gly)^2);
+    J_gly_ATP: ADP + Pi -> ATP; 0.35 * v_gly;
+
+    k_lac_ox = 0.25;
+    J_lac_prod: -> lactate; 1.35 * v_gly;
+    J_lac_ox:   lactate -> ; 0.35 * N_mito * j_mito * k_lac_ox * (lactate / (lactate + 2.0));
+end
+
+
+// ============================================================================
+// 2. Whole Muscle Module (2-Pool Slow + Fast with Smooth Sigmoid Recruitment)
+// ============================================================================
+model MuscleModule()
+    compartment muscle = 1.0;
+    species lactate in muscle;
+    lactate identity "http://identifiers.org/chebi/CHEBI:422"
+    lactate = 1.0;
+
+    // Instantiate Slow (Type I) and Fast (Type II) cell pools
+    Slow: MuscleCell();
+    Fast: MuscleCell();
+
+    // Bind submodule variables for SBML Comp assignment rules
+    Slow_f_fatigue is Slow.f_fatigue;
+    Fast_f_fatigue is Fast.f_fatigue;
+    Slow_f_force   is Slow.f_force;
+    Fast_f_force   is Fast.f_force;
+    Slow_N_mito    is Slow.N_mito;
+    Fast_N_mito    is Fast.N_mito;
+    Slow_j_mito    is Slow.j_mito;
+    Fast_j_mito    is Fast.j_mito;
+    Slow_v_gly     is Slow.v_gly;
+    Fast_v_gly     is Fast.v_gly;
+    Slow_u_drive   is Slow.u_drive;
+    Fast_u_drive   is Fast.u_drive;
+    Slow_O2_sat    is Slow.O2_sat;
+    Fast_O2_sat    is Fast.O2_sat;
+    Slow_Pi        is Slow.Pi;
+    Fast_Pi        is Fast.Pi;
+
+    // Configure Slow & Fast Pool Mitochondrial Densities & Myofibrillar CSA
+    // Mitochondrial volume density N_mito = (mito_scale * base_N_mito * V_mito_scale) / A_CSA
+    // so myofibrillar hypertrophy (A_CSA > 1) dilutes mitochondrial density unless V_mito_scale also rises.
+    var mito_scale       = 1.0;  // Global / athlete mitochondrial volume density multiplier (Hoppeler 1985)
+    var Slow_V_mito_scale = 1.0; // Pool-specific mitochondrial content multiplier from training adaptation
+    var Fast_V_mito_scale = 1.0; // Pool-specific mitochondrial content multiplier from training adaptation
+    var Slow_A_CSA        = 1.0; // Normalized Type I fiber cross-sectional area (1.0 = untrained baseline)
+    var Fast_A_CSA        = 1.0; // Normalized Type II fiber cross-sectional area (1.0 = untrained baseline)
+
+    base_Slow_N_mito = 2.15; // Baseline Type I mitochondrial density (~3.0x Fast)
+    base_Fast_N_mito = 0.72; // Baseline Type II mitochondrial density
+
+    Slow_N_mito   := (mito_scale * base_Slow_N_mito * Slow_V_mito_scale) / max(0.25, Slow_A_CSA);
+    Fast_N_mito   := (mito_scale * base_Fast_N_mito * Fast_V_mito_scale) / max(0.25, Fast_A_CSA);
+    Slow.k_ATPase = 9.5;
+    Fast.k_ATPase = 48.0;
+
+    // --- Whole-Muscle Specific Parameters ---
+    alpha_slow = 0.55;   // Fraction of Slow (Type I) fibers in this muscle
+    MaxPower   = 450.0;  // Baseline peak mechanical power / force scale (W)
+    var CSA_scale := alpha_slow * Slow_A_CSA + (1.0 - alpha_slow) * Fast_A_CSA;
+    var EffectiveMaxPower := MaxPower * CSA_scale;
+    var Power  = 150.0;  // Target mechanical power demand (W)
+
+    // Optional direct pool drives & contraction-speed / perfusion modifiers
+    var UseDirectDrive = 0.0;
+    var u_slow_direct  = 0.0;
+    var u_fast_direct  = 0.0;
+    var fv_slow_weight = 1.0;    // Hill force-velocity effectiveness of Slow fibers at current SPM
+    var rec_time_s     = 1.2;    // Available recovery relaxation window per stroke (s)
+    var O2_avail       = 0.95;   // Local O2 saturation (capillary perfusion x cardiac VO2max)
+
+    Slow_O2_sat := O2_avail;
+    Fast_O2_sat := O2_avail;
+
+    // --- Smooth Sigmoid Size-Principle Recruitment ---
+    var u_raw := min(1.0, max(0.0, Power / max(1.0, EffectiveMaxPower)));
+
+    k_sig_S = 10.0;
+    k_sig_F = 14.0;
+    var theta_S := 0.45 * alpha_slow;
+    var theta_F := alpha_slow + 0.20 * (1.0 - alpha_slow);
+
+    var sig_S_u := 1.0 / (1.0 + exp(-k_sig_S * (u_raw - theta_S)));
+    var sig_S_0 := 1.0 / (1.0 + exp(-k_sig_S * (0.0   - theta_S)));
+    var sig_S_1 := 1.0 / (1.0 + exp(-k_sig_S * (1.0   - theta_S)));
+    Slow_u_drive := piecewise(u_slow_direct, UseDirectDrive > 0.5, (sig_S_u - sig_S_0) / (sig_S_1 - sig_S_0));
+
+    var sig_F_u := 1.0 / (1.0 + exp(-k_sig_F * (u_raw - theta_F)));
+    var sig_F_0 := 1.0 / (1.0 + exp(-k_sig_F * (0.0   - theta_F)));
+    var sig_F_1 := 1.0 / (1.0 + exp(-k_sig_F * (1.0   - theta_F)));
+    Fast_u_drive := piecewise(u_fast_direct, UseDirectDrive > 0.5, (sig_F_u - sig_F_0) / (sig_F_1 - sig_F_0));
+
+    // --- Intracellular / Interstitial Lactate Exchange (MCT1 on Slow, MCT4 on Fast) ---
+    k_mct1_slow = 2.0;
+    k_mct4_fast = 3.5;
+
+    J_mct_slow: Slow.lactate -> lactate; alpha_slow * k_mct1_slow * (Slow.lactate - lactate);
+    J_mct_fast: Fast.lactate -> lactate; (1.0 - alpha_slow) * k_mct4_fast * (Fast.lactate - lactate);
+
+    // --- Whole-Muscle Emergent Force, Fatigue & VO2 ---
+    // 1. Velocity-weighted Slow vs Fast force share: at high SPM (high shortening velocity),
+    //    Slow fibers fall off their Hill force-velocity curve (fv_slow_weight -> 0.20), so
+    //    power depends heavily on the Fast pool.
+    var w_slow_eff := max(0.20, (alpha_slow * fv_slow_weight) / max(1e-6, alpha_slow * fv_slow_weight + (1.0 - alpha_slow)));
+
+    // 2. SERCA incomplete-relaxation ("locking up") penalty when cytoplasmic Pi is high
+    //    (> 11 mM, after initial PCr buffer is spent) and recovery time rec_time_s is short.
+    var serca_crowd := max(0.0, (0.80 - rec_time_s) / 0.28) * (max(0.0, Fast_Pi - 11.0) / 7.5)^3;
+    var f_relax     := max(0.24, 1.0 / (1.0 + serca_crowd));
+
+    var F_fatigue  := f_relax * (w_slow_eff * Slow_f_fatigue + (1.0 - w_slow_eff) * Fast_f_fatigue);
+    var Force_norm := f_relax * (w_slow_eff * Slow_f_force   + (1.0 - w_slow_eff) * Fast_f_force);
+    // Unthrottled metabolic O2 + glycolytic demand driving cardiorespiratory HR response
+    var VO2_flux   := (alpha_slow * Slow_N_mito * Slow_j_mito + (1.0 - alpha_slow) * Fast_N_mito * Fast_j_mito) / max(0.25, O2_avail) + 0.35 * ((1.0 - alpha_slow) * Fast_v_gly);
+end

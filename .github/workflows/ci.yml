@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install package & dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Run unit tests & model linter
+        run: pytest
+      - name: Validate Marimo notebooks
+        run: |
+          python -m marimo check notebooks/index.py notebooks/vo2max_planner.py notebooks/adaptation_priors.py
+          python notebooks/index.py
+          python notebooks/vo2max_planner.py
+          python notebooks/adaptation_priors.py

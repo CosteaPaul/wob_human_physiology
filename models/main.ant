@@ -1,0 +1,94 @@
+import "muscle.ant"
+import "bloodstream.ant"
+import "heart.ant"
+
+model BrooksLactateShuttle()
+    // 1. Instantiate Systemic Compartments & Whole-Body Lumped Reference Muscle
+    M: MuscleModule();
+    B: BloodstreamModule();
+    H: HeartModule();
+
+    // 2. Instantiate the 4 Rowing Muscle Groups (MuJoCo Segment Twins)
+    //    Each runs the exact same MuscleCell biochemistry & solved mitochondria,
+    //    differing only in fiber composition (alpha_slow) and peak capacity (MaxPower).
+    M_legs:       MuscleModule();
+    M_lower_back: MuscleModule();
+    M_upper_back: MuscleModule();
+    M_arms:       MuscleModule();
+
+    // Physiological fiber compositions (Type I slow-twitch fraction) & power capacities
+    // (summing to 450 W whole-body MaxPower):
+    // - Lumbar erectors are postural (~72% slow); Quads/Lats are mixed (~50-55%);
+    //   Elbow flexors are more fast-twitch (~42% slow).
+    M_legs.alpha_slow       = 0.50;  M_legs.MaxPower       = 216.0;
+    M_lower_back.alpha_slow = 0.72;  M_lower_back.MaxPower = 99.0;
+    M_upper_back.alpha_slow = 0.55;  M_upper_back.MaxPower = 81.0;
+    M_arms.alpha_slow       = 0.42;  M_arms.MaxPower       = 54.0;
+
+    // Global athlete mitochondrial biogenesis scalar (Hoppeler et al., 1985):
+    // Scales mitochondrial volume density uniformly across all muscles in the body.
+    var athlete_mito_scale = 1.0;
+    M_mito_scale            is M.mito_scale;
+    M_legs_mito_scale       is M_legs.mito_scale;
+    M_lower_back_mito_scale is M_lower_back.mito_scale;
+    M_upper_back_mito_scale is M_upper_back.mito_scale;
+    M_arms_mito_scale       is M_arms.mito_scale;
+
+    M_mito_scale            = 1.0;
+    M_legs_mito_scale       = 1.0;
+    M_lower_back_mito_scale = 1.0;
+    M_upper_back_mito_scale = 1.0;
+    M_arms_mito_scale       = 1.0;
+
+    // 3. Global Power & Segment Power Drives
+    //    By default, segment powers split GlobalPower in standard rowing proportions,
+    //    or can be driven directly by MuJoCo's per-segment mechanical/neural demand.
+    var GlobalPower = 150.0;
+    var UseSegmentPowers = 0.0;   // Set to 1.0 when MuJoCo drives P_legs, P_lower_back, etc. directly
+    var P_legs       = 72.0;
+    var P_lower_back = 33.0;
+    var P_upper_back = 27.0;
+    var P_arms       = 18.0;
+
+    M.Power            := GlobalPower;
+    M_legs.Power       := piecewise(P_legs,       UseSegmentPowers > 0.5, 0.48 * GlobalPower);
+    M_lower_back.Power := piecewise(P_lower_back, UseSegmentPowers > 0.5, 0.22 * GlobalPower);
+    M_upper_back.Power := piecewise(P_upper_back, UseSegmentPowers > 0.5, 0.18 * GlobalPower);
+    M_arms.Power       := piecewise(P_arms,       UseSegmentPowers > 0.5, 0.12 * GlobalPower);
+
+    // Expose segment freshness factors & Heart Rate for MuJoCo force-ceiling modulation
+    F            is M.F_fatigue;
+    F_legs       is M_legs.F_fatigue;
+    F_lower_back is M_lower_back.F_fatigue;
+    F_upper_back is M_upper_back.F_fatigue;
+    F_arms       is M_arms.F_fatigue;
+    HR           is H.HR;
+
+    // 4. Whole-Body O2 Demand, Capillary Perfusion & Cardiac VO2max Coupling
+    VO2_legs       is M_legs.VO2_flux;
+    VO2_lower_back is M_lower_back.VO2_flux;
+    VO2_upper_back is M_upper_back.VO2_flux;
+    VO2_arms       is M_arms.VO2_flux;
+    B_lactate      is B.lactate;
+    H_O2_demand    is H.O2_demand_norm;
+    H_lac_in       is H.blood_lac_in;
+
+    VO2_max_cap = 3.2;   // Whole-body maximal mitochondrial O2 flux ceiling
+    var total_VO2_flux := 0.48 * VO2_legs + 0.22 * VO2_lower_back + 0.18 * VO2_upper_back + 0.12 * VO2_arms;
+    H_O2_demand := total_VO2_flux / VO2_max_cap;
+    H_lac_in    := B_lactate;
+
+    // 5. Systemic Transport Kinetics (Brooks Cell-to-Cell Lactate Shuttle)
+    //    Each muscle group exchanges lactate with the shared bloodstream (reversible MCT),
+    //    and systemic clearance into Heart/oxidative tissues saturates above MLSS.
+    k_mct4 = 0.25;
+    k_mct1 = 0.35;
+    Km_sys_lac = 4.0;
+
+    J_export_ref:        M.lactate            -> ;          k_mct4 * (M.lactate - B.lactate);
+    J_export_legs:       M_legs.lactate       -> B.lactate; 0.48 * k_mct4 * (M_legs.lactate       - B.lactate);
+    J_export_lower_back: M_lower_back.lactate -> B.lactate; 0.22 * k_mct4 * (M_lower_back.lactate - B.lactate);
+    J_export_upper_back: M_upper_back.lactate -> B.lactate; 0.18 * k_mct4 * (M_upper_back.lactate - B.lactate);
+    J_export_arms:       M_arms.lactate       -> B.lactate; 0.12 * k_mct4 * (M_arms.lactate       - B.lactate);
+    J_import:            B.lactate            -> H.lactate; k_mct1 * B.lactate / (1.0 + B.lactate / Km_sys_lac);
+end

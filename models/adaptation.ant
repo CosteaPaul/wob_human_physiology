@@ -1,0 +1,565 @@
+// ============================================================================
+// Slow-Timescale Training & Physiological Adaptation Model (Time Unit = 1 Day)
+// ============================================================================
+// Predicts how an athlete's mitochondrial content (V_mito), fiber cross-sectional
+// area (A_CSA), mitochondrial volume density (Vv_mito = V_mito / A_CSA),
+// capillary supply (Cap_ratio), and central VO2max ceiling evolve over X weeks
+// given a training program (endurance volume/intensity + heavy resistance volume/load).
+//
+// Grounded in:
+//   - Hoppeler et al. (1985) J Appl Physiol 59:320-327 (+40% VL mito density,
+//     +26% capillarity, +14% VO2max, +33% maintained power in 6 wk cycling)
+//   - Howald et al. (1985) Pflugers Arch 403:369-376 (Type I +35%, Type II +45%
+//     mitochondrial volume density in the same 6 wk cohort)
+//   - Henriksson & Reitman (1977) Acta Physiol Scand 99:91-97 (time course of
+//     mitochondrial enzyme biogenesis and rapid detraining decay vs slow VO2max decay)
+//   - Luthi, Howald, Claassen, Rosler, Vock & Hoppeler (1986) Int J Sports Med 7:123-127
+//     & MacDougall et al. (1979) Med Sci Sports 11:164-166 (myofibrillar hypertrophy
+//     increases CSA while diluting mitochondrial volume density V_mito / A_CSA)
+// ============================================================================
+
+model AdaptationPool()
+    // --- Pool State Variables (normalized to 1.0 = untrained healthy baseline) ---
+    V_mito       = 1.0;  // Absolute mitochondrial volume per unit fiber length (fold of baseline)
+    V_mito_basal = 1.0;  // Individual's habitual/constitutional baseline mitochondrial volume set-point
+    A_CSA        = 1.0;  // Myofibrillar cross-sectional area (fold of baseline)
+    A_CSA_basal  = 1.0;  // Individual's habitual/constitutional myofibrillar CSA set-point
+
+    // Baseline mitochondrial density in metabolic units (2.15 for Slow, 0.72 for Fast)
+    base_N_mito = 1.0;
+
+    // --- Emergent Mitochondrial Volume Density (captures hypertrophy dilution!) ---
+    var V_mito_norm := V_mito / max(0.25, A_CSA);
+    var N_mito      := base_N_mito * V_mito_norm;
+
+    // --- Pool Training Stimulus Inputs (driven by parent muscle module) ---
+    var u_aerobic   = 0.0;   // Size-principle recruitment during endurance training [0, 1]
+    var dur_norm    = 0.0;   // Single-session endurance duration normalized to 30 min (1.0 = 30 min)
+    var freq_norm   = 0.0;   // Daily endurance session frequency factor
+    var int_factor  = 1.0;   // Metabolic flux intensity factor
+    var u_resist    = 0.0;   // Recruitment during heavy resistance training [0, 1]
+    var sets_norm   = 0.0;   // Daily heavy resistance volume normalized to standard 3x/wk protocol
+    var neural_gate = 1.0;   // Neuromuscular force-transmission gate: hypertrophy requires Neural_drive -> 1.0
+    var sys_eff     = 1.0;   // Systemic Pontzer energy-allocation efficiency [0, 1]
+    var overtrain   = 0.0;   // Systemic overtraining catabolic penalty (>= 0 when SusMS > ceiling)
+
+    // --- Biogenesis & Decay Rate Constants (day^-1) ---
+    // Mitochondrial turnover: t_1/2 ~ 10.7 days (Henriksson & Reitman 1977)
+    // Emergent diminishing returns: as V_mito_norm rises, the same ATPase workload is divided
+    // across more mitochondria, buffering cellular [AMP]/[ATP] perturbation (~ 1 / V_mito_norm^gamma_mito_dim)
+    // while total mitophagy scales linearly with V_mito_norm. No hard-coded ceiling parameter is needed!
+    k_mito_syn      = 0.068;  // Mitochondrial biogenesis rate constant (day^-1)
+    k_mito_decay    = 0.065;  // Mitochondrial mitophagy/turnover decay rate (day^-1, t_1/2 ~ 10.7 d)
+    Km_dur_AMPK     = 3.00;   // Half-saturation single-session duration for AMPK/CaMKII signaling (~90 min, in 30-min units)
+    gamma_mito_dim  = 1.35;   // Exponent of mitochondrial density buffering on AMPK signaling
+    k_ot_mito_cat   = 0.008;  // Overtraining-induced mitophagy acceleration rate (day^-1)
+
+    // Myofibrillar CSA turnover: much slower structural remodeling (Luthi et al. 1986, MacDougall et al. 1979)
+    // Emergent diminishing returns: as A_CSA expands, mechanical tension per cross-bridge scales as ~ 1 / A_CSA^gamma_csa_dim
+    k_csa_syn       = 0.0031; // Myofibrillar protein synthesis / hypertrophy rate (day^-1)
+    k_csa_decay     = 0.0040; // Disuse/detraining atrophy return rate toward A_CSA_basal (day^-1)
+    k_interf        = 0.35;   // AMPK -> mTORC1 concurrent endurance inhibition coefficient
+    sets_sat_thresh = 1.35;   // Per-muscle normalized weekly set threshold where linear mTOR volume response saturates
+    gamma_csa_dim   = 1.50;   // Exponent of myofibrillar CSA tension dilution on mTOR signaling
+    k_ot_csa_cat    = 0.004;  // Overtraining-induced myofibrillar proteolysis rate (day^-1)
+
+    // --- Homeostatic Signaling Drives ---
+    // 1. AMPK / CaMKII -> PGC-1alpha mitochondrial biogenesis drive
+    //    Higher mitochondrial density V_mito_norm buffers ADP/AMP accumulation during exercise,
+    //    and single-session intracellular glycogen/signaling refractoriness saturates with session duration
+    //    (dur_norm = aero_session_min / 30), scaled by daily session frequency (freq_norm):
+    var dur_eff  := freq_norm * ((1.0 + Km_dur_AMPK) * dur_norm) / (Km_dur_AMPK + dur_norm);
+    var S_AMPK   := (u_aerobic * dur_eff * int_factor * sys_eff) / (max(0.5, V_mito_norm)^gamma_mito_dim);
+
+    // 2. Mechanotransduction / mTORC1 myofibrillar synthesis drive (gated by neural force transmission,
+    //    saturated at high per-muscle set volume above sets_sat_thresh, and attenuated by A_CSA, concurrent AMPK, and systemic energy allocation)
+    var sets_eff := piecewise(sets_norm, sets_norm <= sets_sat_thresh, sets_sat_thresh + (1.25 * (sets_norm - sets_sat_thresh)) / (1.0 + (sets_norm - sets_sat_thresh)));
+    var S_mTOR   := ((u_resist * sets_eff * neural_gate * sys_eff) / (max(0.5, A_CSA)^gamma_csa_dim)) / (1.0 + k_interf * S_AMPK);
+
+    // --- Adaptation ODEs (d/dt in day^-1) ---
+    // Note: Basal mitochondrial maintenance scales with V_mito_basal (which defaults to A_CSA_basal
+    // for standard cohorts or to the individual's habitual baseline mitochondrial volume when specified).
+    // Systemic overtraining (overtrain > 0) accelerates mitophagy and myofibrillar proteolysis.
+    V_mito' = k_mito_syn * V_mito_basal * S_AMPK - k_mito_decay * (V_mito - V_mito_basal) - k_ot_mito_cat * overtrain * max(0.0, V_mito - 0.70 * V_mito_basal);
+    A_CSA'  = k_csa_syn  * A_CSA_basal  * S_mTOR - k_csa_decay  * (A_CSA  - A_CSA_basal)  - k_ot_csa_cat  * overtrain * max(0.0, A_CSA  - 0.85 * A_CSA_basal);
+end
+
+
+model AdaptationMuscleModule()
+    // Instantiate Slow (Type I) and Fast (Type II) fiber pools
+    Slow: AdaptationPool();
+    Fast: AdaptationPool();
+
+    Slow.base_N_mito = 2.15;
+    Fast.base_N_mito = 0.72;
+
+    // Fast-twitch fibers have higher relative mitochondrial plasticity under high-intensity
+    // recruitment (+55% IIA / +35% IIB vs +35% Type I in Howald et al. 1985) and higher
+    // hypertrophy responsiveness (+33% FT vs +27% ST in MacDougall et al. 1979)
+    Slow.k_mito_syn = 0.056;
+    Fast.k_mito_syn = 0.096;
+    Slow.k_csa_syn  = 0.0027;
+    Fast.k_csa_syn  = 0.0036;
+
+    // --- Muscle-Specific Architecture ---
+    alpha_slow    = 0.50;
+    base_MaxPower = 216.0;
+
+    // --- Capillary-to-Fiber Ratio State (Hoppeler 1985: +26% in 6 wk cycling) ---
+    // Shear-stress & VEGF angiogenesis attenuates as capillary supply normalizes perfusion (~ 1 / Cap_ratio^1.2)
+    Cap_ratio     = 1.0;    // Normalized capillary-to-fiber ratio (1.0 = 1.26 C/F untrained baseline)
+    k_cap_syn     = 0.032;  // Angiogenesis rate constant (day^-1)
+    k_cap_decay   = 0.045;  // Capillary regression rate constant (day^-1)
+
+    // --- Daily Training Regimen Inputs to this Muscle ---
+    var mod_share      = 0.48; // Fraction of whole-body aerobic exercise load borne by this muscle
+    var aero_RelInt    = 0.0;  // Local muscle aerobic relative intensity [0, 1]
+    var aero_dur_norm  = 0.0;  // Single-session endurance duration / 30 min
+    var aero_freq_norm = 0.0;  // Daily endurance session frequency factor
+    var resist_load    = 0.0;  // Heavy resistance load fraction of 1RM [0, 1]
+    var resist_sets    = 0.0;  // Daily normalized resistance sets
+    var sys_eff        = 1.0;  // Systemic Pontzer energy-allocation efficiency [0, 1]
+    var overtrain      = 0.0;  // Systemic overtraining catabolic penalty (>= 0)
+    var ros_excess     = 0.0;  // Excess mitochondrial ROS load above local antioxidant defense (>= 0)
+
+    // --- Size-Principle Recruitment in Training (matching muscle.ant) ---
+    k_sig_S = 10.0;
+    k_sig_F = 14.0;
+    var theta_S := 0.45 * alpha_slow;
+    var theta_F := alpha_slow + 0.20 * (1.0 - alpha_slow);
+
+    var sig_S_0 := 1.0 / (1.0 + exp(-k_sig_S * (0.0 - theta_S)));
+    var sig_S_1 := 1.0 / (1.0 + exp(-k_sig_S * (1.0 - theta_S)));
+    var sig_F_0 := 1.0 / (1.0 + exp(-k_sig_F * (0.0 - theta_F)));
+    var sig_F_1 := 1.0 / (1.0 + exp(-k_sig_F * (1.0 - theta_F)));
+
+    // Aerobic recruitment of Slow and Fast pools
+    var sig_S_aero := 1.0 / (1.0 + exp(-k_sig_S * (aero_RelInt - theta_S)));
+    var sig_F_aero := 1.0 / (1.0 + exp(-k_sig_F * (aero_RelInt - theta_F)));
+    Slow_u_aero is Slow.u_aerobic;
+    Fast_u_aero is Fast.u_aerobic;
+    Slow_u_aero := (sig_S_aero - sig_S_0) / (sig_S_1 - sig_S_0);
+    Fast_u_aero := (sig_F_aero - sig_F_0) / (sig_F_1 - sig_F_0);
+
+    // Resistance recruitment of Slow and Fast pools (high load recruits both Slow & Fast)
+    var sig_S_res := 1.0 / (1.0 + exp(-k_sig_S * (resist_load - theta_S)));
+    var sig_F_res := 1.0 / (1.0 + exp(-k_sig_F * (resist_load - theta_F)));
+    Slow_u_res is Slow.u_resist;
+    Fast_u_res is Fast.u_resist;
+    Slow_u_res := (sig_S_res - sig_S_0) / (sig_S_1 - sig_S_0);
+    Fast_u_res := (sig_F_res - sig_F_0) / (sig_F_1 - sig_F_0);
+
+    // Propagate duration, frequency, metabolic intensity, and resistance sets into pools
+    var int_factor := aero_RelInt^1.35;
+    Slow_dur   is Slow.dur_norm;
+    Fast_dur   is Fast.dur_norm;
+    Slow_freq  is Slow.freq_norm;
+    Fast_freq  is Fast.freq_norm;
+    Slow_int   is Slow.int_factor;
+    Fast_int   is Fast.int_factor;
+    Slow_sets  is Slow.sets_norm;
+    Fast_sets  is Fast.sets_norm;
+
+    Slow_dur  := aero_dur_norm;
+    Fast_dur  := aero_dur_norm;
+    Slow_freq := aero_freq_norm;
+    Fast_freq := aero_freq_norm;
+    Slow_int  := int_factor;
+    Fast_int  := int_factor;
+    Slow_sets := resist_sets;
+    Fast_sets := resist_sets;
+
+    Slow_sys_eff is Slow.sys_eff;
+    Fast_sys_eff is Fast.sys_eff;
+    Slow_ot      is Slow.overtrain;
+    Fast_ot      is Fast.overtrain;
+    Slow_sys_eff := sys_eff;
+    Fast_sys_eff := sys_eff;
+    Slow_ot      := overtrain;
+    Fast_ot      := overtrain;
+
+    // --- Shear-Stress & Metabolic VEGF Angiogenesis ODE ---
+    var dur_eff_cap := aero_freq_norm * (1.85 * aero_dur_norm) / (0.85 + aero_dur_norm);
+    var muscle_aero_drive := (alpha_slow * Slow_u_aero + (1.0 - alpha_slow) * Fast_u_aero) * dur_eff_cap * int_factor * sys_eff;
+    Cap_ratio' = k_cap_syn * (muscle_aero_drive / (max(0.5, Cap_ratio)^1.35)) - k_cap_decay * (Cap_ratio - 1.0);
+
+    // --- Whole-Muscle Aggregated Readouts ---
+    Slow_V_mito      is Slow.V_mito;
+    Fast_V_mito      is Fast.V_mito;
+    Slow_A_CSA       is Slow.A_CSA;
+    Fast_A_CSA       is Fast.A_CSA;
+    Slow_V_mito_norm is Slow.V_mito_norm;
+    Fast_V_mito_norm is Fast.V_mito_norm;
+    Slow_N_mito      is Slow.N_mito;
+    Fast_N_mito      is Fast.N_mito;
+
+    // Weighted whole-muscle fiber cross-sectional area multiplier
+    var A_CSA_total := alpha_slow * Slow_A_CSA + (1.0 - alpha_slow) * Fast_A_CSA;
+
+    // Capillary density (capillaries per unit cross-sectional area, diluted by hypertrophy)
+    var Cap_density := Cap_ratio / max(0.25, A_CSA_total);
+
+    // Neural motor-unit recruitment / coordination efficiency for 1RM strength expression
+    // Rapidly adapts during heavy resistance training (t_1/2 ~ 14 d, Moritani & deVries 1979;
+    // Folland & Williams 2007), and also responds modestly (~7-10% in novices) to high-intensity
+    // aerobic interval recruitment of Fast/Slow motor units (e.g. HIIT cycling sprints).
+    // Two-stage adaptation hierarchy: while Neural_drive < 1.0, strength gains come first from
+    // bringing Neural_drive -> 1.0; once Neural_drive reaches ~1.0, full mechanical strain is
+    // transmitted to the fibers (neural_gate -> 1.0) and hypertrophy hits.
+    Neural_drive       = 1.0;
+    Neural_drive_basal = 1.0;
+    k_neural_syn       = 0.0068; // Neural motor-skill / firing rate gain rate (day^-1)
+    k_neural_decay     = 0.015;  // Detraining return rate toward Neural_drive_basal (day^-1)
+    k_aero_neural      = 0.72;   // Coupling of high-intensity aerobic motor-unit recruitment to 1RM neural drive
+    gamma_neural_dim   = 2.50;   // Exponent of neural drive ceiling damping
+    theta_neural_gate  = 0.94;   // Neural drive threshold for full mechanical force transmission to fibers
+    gamma_neural_gate  = 4.00;   // Steepness exponent of neural force-transmission gate
+    k_ot_neural_cat    = 0.012;  // Overtraining CNS/neuromuscular fatigue penalty rate (day^-1)
+
+    var sets_eff_neur := piecewise(resist_sets, resist_sets <= 1.35, 1.35 + (1.25 * (resist_sets - 1.35)) / (1.0 + (resist_sets - 1.35)));
+    var S_neural_res  := (alpha_slow * Slow_u_res + (1.0 - alpha_slow) * Fast_u_res) * sets_eff_neur;
+    var S_neural_aero := k_aero_neural * (0.25 * alpha_slow * Slow_u_aero + (1.0 - alpha_slow) * Fast_u_aero) * dur_eff_cap * int_factor;
+    var S_neural      := (S_neural_res + S_neural_aero) * sys_eff;
+    Neural_drive' = k_neural_syn * (S_neural / (max(0.75, Neural_drive)^gamma_neural_dim)) - k_neural_decay * (Neural_drive - Neural_drive_basal) - k_ot_neural_cat * overtrain * max(0.0, Neural_drive - 0.80 * Neural_drive_basal);
+
+    // Neuromuscular strain gate passed into Slow and Fast fiber pools:
+    // When Neural_drive < 1.0, the muscle is under-recruited relative to its existing CSA,
+    // so fiber-level mechanical tension is gated until Neural_drive approaches ~theta_neural_gate.
+    Slow_ngate is Slow.neural_gate;
+    Fast_ngate is Fast.neural_gate;
+    var ngate_val := min(1.0, (max(0.30, Neural_drive) / theta_neural_gate)^gamma_neural_gate);
+    Slow_ngate := ngate_val;
+    Fast_ngate := ngate_val;
+
+    // Expressed 1RM dynamic strength multiplier (combines structural A_CSA_total and Neural_drive)
+    var Strength_1RM := A_CSA_total * Neural_drive;
+
+    // Whole-muscle absolute mitochondrial content (fold of baseline)
+    var base_total_mito := alpha_slow * 2.15 + (1.0 - alpha_slow) * 0.72;
+    var V_mito_total    := (alpha_slow * 2.15 * Slow_V_mito + (1.0 - alpha_slow) * 0.72 * Fast_V_mito) / base_total_mito;
+
+    // Whole-muscle mitochondrial volume density Vv(mt,f) (fold of baseline, diluted by A_CSA_total!)
+    var Vv_mito_norm := V_mito_total / max(0.25, A_CSA_total);
+
+    // Intrinsic mitochondrial respiratory quality Q_mito [0.35, 1.0] (Flockhart 2021; Cardinale 2021):
+    // 1.0 = healthy/rested; transiently depressed by excess severe-domain or near-ceiling ROS
+    // (aconitase oxidation) while mitochondrial mass V_mito stays intact, recovering on taper (t_1/2 ~ 2-3 d).
+    Q_mito  = 1.0;
+    k_q_dmg = 2.60;  // Oxidative mitochondrial quality impairment rate per unit excess ROS (day^-1)
+    k_q_rec = 0.30;  // Mitochondrial quality-control / LON-protease recovery rate (day^-1, t_1/2 ~ 2.3 d)
+    Q_mito' = -k_q_dmg * ros_excess * max(0.0, Q_mito - 0.35) + k_q_rec * (1.0 - Q_mito);
+
+    // Adapted whole-muscle peak mechanical power & sustainable aerobic capacity
+    var MaxPower          := base_MaxPower * A_CSA_total;
+    var StructuralAeroCap := V_mito_total * (0.75 + 0.25 * Cap_density);
+    var AerobicCapacity   := StructuralAeroCap * Q_mito;
+
+    // Steady-state Fast-pool glycolytic overflow anchored directly to models/main.ant:
+    // Notice that in Zone 2, HR / %VO2max prescription scales relative to the athlete's own LT1
+    // (which tracks Slow-fiber oxidative capacity alpha_slow; Coyle 1992), while peak aerobic power
+    // (~VO2max) is ~52% of peak sprint MaxPower (~250 W / 450 W) on the k_sig_F, theta_F sigmoid.
+    aero_to_max_power = 0.52;
+    theta_gly_ox      = 0.055;
+    var u_mech_aero   := aero_to_max_power * aero_RelInt;
+    var sig_F_mech    := 1.0 / (1.0 + exp(-k_sig_F * (u_mech_aero - theta_F)));
+    var Fast_u_mech   := (sig_F_mech - sig_F_0) / (sig_F_1 - sig_F_0);
+    // Use smooth epsilon=0.002 (sqrt=0.000004) so GlycoFlux at rest/Z2 is <0.001 instead of a fake 0.01 floor!
+    var raw_glyco     := Fast_u_mech - theta_gly_ox * Fast_V_mito_norm;
+    var GlycoFlux     := 0.5 * (raw_glyco + sqrt(raw_glyco^2 + 0.000004));
+end
+
+
+model AthleteAdaptationModel()
+    // 1. Instantiate the 4 Rowing/Locomotor Muscle Groups
+    M_legs:       AdaptationMuscleModule();
+    M_lower_back: AdaptationMuscleModule();
+    M_upper_back: AdaptationMuscleModule();
+    M_arms:       AdaptationMuscleModule();
+
+    M_legs.alpha_slow       = 0.50;  M_legs.base_MaxPower       = 216.0;
+    M_lower_back.alpha_slow = 0.72;  M_lower_back.base_MaxPower = 99.0;
+    M_upper_back.alpha_slow = 0.55;  M_upper_back.base_MaxPower = 81.0;
+    M_arms.alpha_slow       = 0.42;  M_arms.base_MaxPower       = 54.0;
+
+    // 2. Training Program Prescription Inputs
+    //    Default modality weights are set for standard rowing; cycling sets w_legs = 0.90.
+    var w_aero_legs       = 0.48;
+    var w_aero_lower_back = 0.22;
+    var w_aero_upper_back = 0.18;
+    var w_aero_arms       = 0.12;
+
+    var aero_intensity       = 0.0;   // Target exercise intensity [0, 1] (e.g. 0.78 for Hoppeler 85-90% HRmax)
+    var aero_session_min     = 30.0;  // Single-session endurance duration in minutes (e.g. 30 min in Hoppeler 1985)
+    var aero_sessions_per_wk = 0.0;   // Number of endurance sessions per week (e.g. 5.0 in Hoppeler 1985)
+    var aero_min_per_day     = 0.0;   // Mean daily endurance minutes (e.g. 30 * 5/7 = 21.43 min/day)
+    var aero_prog_overload   = 1.0;   // 1.0 = progressive load (HR-clamped like Hoppeler 1985); 0.0 = fixed initial wattage
+
+    // Per-muscle heavy resistance training prescription
+    var resist_load_legs       = 0.0;  var resist_sets_legs       = 0.0;
+    var resist_load_lower_back = 0.0;  var resist_sets_lower_back = 0.0;
+    var resist_load_upper_back = 0.0;  var resist_sets_upper_back = 0.0;
+    var resist_load_arms       = 0.0;  var resist_sets_arms       = 0.0;
+
+    // Single-session duration normalized to 30 min (1.0 = 30 min session) & daily session frequency:
+    // Falls back cleanly to aero_min_per_day if aero_sessions_per_wk is not set directly.
+    var sess_dur_global  := piecewise(max(0.0, aero_session_min) / 30.0, aero_sessions_per_wk > 0.0, aero_min_per_day / 30.0);
+    var raw_freq_day     := piecewise(aero_sessions_per_wk / 7.0, aero_sessions_per_wk > 0.0, piecewise(1.0, aero_min_per_day > 0.0, 0.0));
+    var freq_norm_global := piecewise((1.18265 * raw_freq_day) / (1.0 + 0.65 * max(0.0, raw_freq_day - 0.7143)), aero_sessions_per_wk > 0.0, raw_freq_day);
+
+    // Total mechanical daily aerobic volume in 30-min units (for caloric energy expenditure & intensity envelope):
+    var dur_norm_global  := raw_freq_day * sess_dur_global;
+
+    // Reference modality share for standard locomotion (legs=0.48, lower_back=0.22, upper_back=0.18, arms=0.12)
+    // When cycling (w_aero_legs = 0.90), legs bear a higher concentration of the work rate
+    var focus_legs       := min(1.18, (w_aero_legs       / 0.48)^0.25);
+    var focus_lower_back := min(1.18, (w_aero_lower_back / 0.22)^0.35);
+    var focus_upper_back := min(1.18, (w_aero_upper_back / 0.18)^0.35);
+    var focus_arms       := min(1.18, (w_aero_arms       / 0.12)^0.35);
+
+    // 2b. Critical Power / Time-to-Exhaustion Feasibility Bound & Pontzer Constrained Energy Budget
+    //     (Pontzer et al. 2016 Current Biology; Thurber & Pontzer et al. 2019 Science Advances):
+    //     1) Intensity-Duration Envelope: An athlete cannot sustain >100% VO2max for hours;
+    //        effective sustainable session intensity is bounded by daily duration (dur_norm_global):
+    var aero_int_ceil := 1.0 / ((1.0 + 0.14 * max(0.0, dur_norm_global - 0.50))^0.45);
+    var aero_int_eff  := min(aero_intensity, aero_int_ceil);
+
+    // If aero_prog_overload == 0 (fixed absolute power), relative intensity drops as StructuralAeroCap grows
+    legs_StructAeroCap       is M_legs.StructuralAeroCap;
+    lower_back_StructAeroCap is M_lower_back.StructuralAeroCap;
+    upper_back_StructAeroCap is M_upper_back.StructuralAeroCap;
+    arms_StructAeroCap       is M_arms.StructuralAeroCap;
+
+    legs_AeroCap       is M_legs.AerobicCapacity;
+    lower_back_AeroCap is M_lower_back.AerobicCapacity;
+    upper_back_AeroCap is M_upper_back.AerobicCapacity;
+    arms_AeroCap       is M_arms.AerobicCapacity;
+
+    legs_Q_mito       is M_legs.Q_mito;
+    lower_back_Q_mito is M_lower_back.Q_mito;
+    upper_back_Q_mito is M_upper_back.Q_mito;
+    arms_Q_mito       is M_arms.Q_mito;
+
+    legs_RelInt       is M_legs.aero_RelInt;
+    lower_back_RelInt is M_lower_back.aero_RelInt;
+    upper_back_RelInt is M_upper_back.aero_RelInt;
+    arms_RelInt       is M_arms.aero_RelInt;
+
+    legs_RelInt       := min(1.0, aero_int_eff * focus_legs       / piecewise(1.0, aero_prog_overload > 0.5, legs_StructAeroCap));
+    lower_back_RelInt := min(1.0, aero_int_eff * focus_lower_back / piecewise(1.0, aero_prog_overload > 0.5, lower_back_StructAeroCap));
+    upper_back_RelInt := min(1.0, aero_int_eff * focus_upper_back / piecewise(1.0, aero_prog_overload > 0.5, upper_back_StructAeroCap));
+    arms_RelInt       := min(1.0, aero_int_eff * focus_arms       / piecewise(1.0, aero_prog_overload > 0.5, arms_StructAeroCap));
+
+    //     2) Pontzer Sustained Metabolic Scope (SusMS = TEE / BMR) & Recovery Budget:
+    //        - Basal life support + daily non-exercise activity = SusMS_base_rest (1.60 x BMR, Pontzer 2016).
+    //        - Alimentary / sustained metabolic ceiling SusMS_ceil_untrained = 2.50 x BMR for untrained
+    //          (Thurber & Pontzer 2019), expanding with chronic oxidative/alimentary capacity (k_SusMS_train) up to ~3.1x BMR in elites.
+    //        - Crucially, an unconditioned athlete pays a much higher homeostatic & structural repair tax
+    //          (EPOC, Fast-fiber recruitment, protein turnover) per hour of exercise than an adapted elite athlete!
+    SusMS_base_rest      = 1.60;  // Habitual resting + daily non-exercise metabolic scope (x BMR, Pontzer 2016)
+    SusMS_ceil_untrained = 2.50;  // Alimentary / multi-week sustained metabolic scope ceiling in untrained humans (x BMR, Thurber & Pontzer 2019)
+    k_SusMS_train        = 0.55;  // Expansion of sustained metabolic scope ceiling per unit trained oxidative capacity (x BMR)
+    c_aero_work_bmr      = 0.14;  // Direct mechanical caloric cost per 30-min daily endurance unit at VO2max (x BMR)
+    c_aero_repair_bmr    = 0.28;  // Post-exercise homeostatic & structural repair cost coefficient (x BMR)
+    c_resist_work_bmr    = 0.14;  // Whole-body resistance training energetic & repair cost per normalized set unit (x BMR)
+    c_resist_excess_bmr  = 0.08;  // Additional structural repair cost for excess per-muscle set volume above 1.5x (x BMR)
+    SusMS_comp_max       = 0.36;  // Maximum Constrained-TEE non-exercise metabolic compensation (x BMR, Thurber & Pontzer 2019)
+    Km_SusMS_comp        = 0.28;  // Half-saturation excess scope for Constrained-TEE metabolic compensation (x BMR)
+    Overtraining_load    = 0.0;   // Cumulative systemic overreaching / recovery debt state
+    k_ot_acc             = 0.35;  // Overtraining accumulation rate per unit daily scope excess above ceiling (day^-1)
+    k_ot_clear           = 0.14;  // Overtraining recovery / clearance rate constant (day^-1, t_1/2 ~ 5 d)
+    k_ot_eff_suppress    = 0.55;  // Sensitivity of Systemic_Adaptation_Eff suppression to Overtraining_load
+    theta_ot_catabolic   = 0.35;  // Overtraining_load threshold above which net catabolic breakdown occurs
+
+    var Body_AeroCap  := 0.48 * legs_StructAeroCap + 0.22 * lower_back_StructAeroCap + 0.18 * upper_back_StructAeroCap + 0.12 * arms_StructAeroCap;
+    var SusMS_ceiling := SusMS_ceil_untrained + k_SusMS_train * max(0.0, 0.5 * (VO2_max_scale + Body_AeroCap) - 1.0);
+
+    // Direct mechanical caloric cost + post-exercise homeostatic repair tax (in x BMR units):
+    var E_aero_work   := c_aero_work_bmr * dur_norm_global * (aero_int_eff^1.2);
+    var Mod_RelInt    := w_aero_legs * legs_RelInt + w_aero_lower_back * lower_back_RelInt + w_aero_upper_back * upper_back_RelInt + w_aero_arms * arms_RelInt;
+    var E_aero_repair := c_aero_repair_bmr * dur_norm_global * (Mod_RelInt^2.6) / max(0.70, Body_AeroCap^1.10);
+
+    // Whole-body resistance training structural repair & energetic cost (in x BMR units):
+    var weighted_res_sets := 0.48 * resist_sets_legs * (resist_load_legs^1.5) + 0.22 * resist_sets_lower_back * (resist_load_lower_back^1.5) + 0.18 * resist_sets_upper_back * (resist_load_upper_back^1.5) + 0.12 * resist_sets_arms * (resist_load_arms^1.5);
+    var excess_res_sets   := max(0.0, resist_sets_legs - 1.5) + max(0.0, resist_sets_lower_back - 1.5) + max(0.0, resist_sets_upper_back - 1.5) + max(0.0, resist_sets_arms - 1.5);
+    var E_resist_cost     := c_resist_work_bmr * weighted_res_sets + c_resist_excess_bmr * (excess_res_sets^1.4);
+
+    // Unconstrained (Additive) Daily Metabolic Demand vs Constrained TEE (x BMR):
+    var Additive_Scope := SusMS_base_rest + E_aero_work + E_aero_repair + E_resist_cost;
+
+    // 2c. Conserved Locomotor Muscle Glycogen Pool & Severe-Domain Mitochondrial ROS Stress
+    //     (Brooks & Mercier 1994; Flockhart 2021; Cardinale 2021; Stoggl & Sperlich 2014):
+    //     - Pure fat-oxidizing Slow-pool Zone 2 (GlycoFlux ~ 0) spares intramuscular glycogen.
+    //     - Repeated long Threshold/HIIT sessions recruit Fast fibers (Modality_GlycoFlux > 0),
+    //       draining Glycogen faster than daily dietary resynthesis (k_glyc_refill, t_1/2 ~ 23 h)
+    //       and driving smooth cubic recovery debt (1 - Glycogen)^3 (same Hill n=3 order as Pi fatigue in muscle.ant).
+    //     - Above Critical Power (~0.83 VO2max) or glycogen-recruiting near-ceiling flux (>85% SusMS_ceiling),
+    //       mitochondrial ROS exceeds local antioxidant scavenging capacity, oxidizing aconitase (Q_mito < 1).
+    legs_GlycoFlux       is M_legs.GlycoFlux;
+    lower_back_GlycoFlux is M_lower_back.GlycoFlux;
+    upper_back_GlycoFlux is M_upper_back.GlycoFlux;
+    arms_GlycoFlux       is M_arms.GlycoFlux;
+    var Modality_GlycoFlux := w_aero_legs * legs_GlycoFlux + w_aero_lower_back * lower_back_GlycoFlux + w_aero_upper_back * upper_back_GlycoFlux + w_aero_arms * arms_GlycoFlux;
+
+    Glycogen          = 1.0;   // Normalized locomotor muscle glycogen reserve (0, 1]
+    k_glyc_refill     = 0.72;  // Daily dietary glycogen resynthesis rate constant (day^-1, t_1/2 ~ 23 h)
+    c_cho_fast        = 2.40;  // Glycogen depletion rate per unit Fast-pool glycolytic overflow
+    k_glyc_ot         = 6.80;  // Smooth cubic glycogen-depletion coupling into Overtraining_load
+    theta_cp_ros      = 0.83;  // Critical Power / severe-domain intensity threshold (fraction of VO2max)
+    theta_ros_scav    = 0.28;  // Local antioxidant scavenging capacity per unit structural aerobic capacity
+    theta_scope_ros   = 0.85;  // Fraction of SusMS_ceiling above which sustained glycolytic flux adds ROS stress
+    k_scope_ros       = 1.60;  // Scaling of near-ceiling glycolytic flux into excess ROS load
+    k_ros_ot          = 1.20;  // Coupling of severe-domain excess ROS into systemic Overtraining_load
+
+    var glyc_burn         := dur_norm_global * c_cho_fast * Modality_GlycoFlux;
+    Glycogen'             = k_glyc_refill * (1.0 - Glycogen) - glyc_burn * Glycogen;
+
+    // Smooth all non-differentiable hinges around ~0.02 width so CVODE never hits MXNCF stiffness on extreme MC draws
+    var d_cp              := (aero_int_eff - theta_cp_ros) / 0.10;
+    var d_cp_pos          := 0.5 * (d_cp + sqrt(d_cp^2 + 0.0004));
+    var ros_severe        := dur_norm_global * (d_cp_pos^2);
+    var d_ros_ex          := ros_severe - theta_ros_scav * max(0.75, Body_AeroCap);
+    var ros_severe_excess := 0.5 * (d_ros_ex + sqrt(d_ros_ex^2 + 0.0004));
+    var d_scope_ros       := (Additive_Scope / max(1.0, SusMS_ceiling)) - theta_scope_ros;
+    var d_scope_ros_pos   := 0.5 * (d_scope_ros + sqrt(d_scope_ros^2 + 0.0004));
+    var ros_scope_excess  := k_scope_ros * (Modality_GlycoFlux / (0.04 + Modality_GlycoFlux)) * d_scope_ros_pos;
+    var ros_excess_global := ros_severe_excess + ros_scope_excess;
+
+    // Cumulative systemic overreaching / energy-reserve debt ODE (t_1/2 ~ 5 days):
+    var glyc_stress        := k_glyc_ot * ((1.0 - Glycogen)^3);
+    var d_scope_ot         := Additive_Scope - (SusMS_ceiling - 0.08);
+    var daily_scope_excess := 0.5 * (d_scope_ot + sqrt(d_scope_ot^2 + 0.0004));
+    Overtraining_load' = k_ot_acc * (daily_scope_excess + k_ros_ot * ros_severe_excess + glyc_stress) - k_ot_clear * Overtraining_load;
+
+    // Pontzer Constrained TEE (compensates by stealing up to SusMS_comp_max from background somatic maintenance):
+    var Metabolic_Compensation := SusMS_comp_max * ((max(0.0, Additive_Scope - 1.75))^1.5) / (Km_SusMS_comp^1.5 + (max(0.0, Additive_Scope - 1.75))^1.5);
+    var SusMS := Additive_Scope - Metabolic_Compensation;
+
+    // Systemic Adaptation Efficiency [0, 1] & Catabolic Overtraining Penalty:
+    // As Additive_Scope approaches SusMS_ceiling (and Overtraining_load builds), anabolic efficiency drops
+    var Systemic_Adaptation_Eff := 1.0 / (1.0 + k_ot_eff_suppress * (Overtraining_load^1.8));
+    var d_cat                   := Overtraining_load - theta_ot_catabolic;
+    var Catabolic_Penalty       := min(2.0, 0.5 * (d_cat + sqrt(d_cat^2 + 0.0004)));
+
+    legs_sys_eff       is M_legs.sys_eff;       legs_ot       is M_legs.overtrain;       legs_ros       is M_legs.ros_excess;
+    lower_back_sys_eff is M_lower_back.sys_eff; lower_back_ot is M_lower_back.overtrain; lower_back_ros is M_lower_back.ros_excess;
+    upper_back_sys_eff is M_upper_back.sys_eff; upper_back_ot is M_upper_back.overtrain; upper_back_ros is M_upper_back.ros_excess;
+    arms_sys_eff       is M_arms.sys_eff;       arms_ot       is M_arms.overtrain;       arms_ros       is M_arms.ros_excess;
+
+    legs_sys_eff       := Systemic_Adaptation_Eff; legs_ot       := Catabolic_Penalty; legs_ros       := ros_excess_global * (w_aero_legs       > 0.05);
+    lower_back_sys_eff := Systemic_Adaptation_Eff; lower_back_ot := Catabolic_Penalty; lower_back_ros := ros_excess_global * (w_aero_lower_back > 0.05);
+    upper_back_sys_eff := Systemic_Adaptation_Eff; upper_back_ot := Catabolic_Penalty; upper_back_ros := ros_excess_global * (w_aero_upper_back > 0.05);
+    arms_sys_eff       := Systemic_Adaptation_Eff; arms_ot       := Catabolic_Penalty; arms_ros       := ros_excess_global * (w_aero_arms       > 0.05);
+
+    legs_dur       is M_legs.aero_dur_norm;       legs_freq       is M_legs.aero_freq_norm;
+    lower_back_dur is M_lower_back.aero_dur_norm; lower_back_freq is M_lower_back.aero_freq_norm;
+    upper_back_dur is M_upper_back.aero_dur_norm; upper_back_freq is M_upper_back.aero_freq_norm;
+    arms_dur       is M_arms.aero_dur_norm;       arms_freq       is M_arms.aero_freq_norm;
+
+    legs_dur       := sess_dur_global * (w_aero_legs       > 0.05);
+    lower_back_dur := sess_dur_global * (w_aero_lower_back > 0.05);
+    upper_back_dur := sess_dur_global * (w_aero_upper_back > 0.05);
+    arms_dur       := sess_dur_global * (w_aero_arms       > 0.05);
+
+    legs_freq       := freq_norm_global * (w_aero_legs       > 0.05);
+    lower_back_freq := freq_norm_global * (w_aero_lower_back > 0.05);
+    upper_back_freq := freq_norm_global * (w_aero_upper_back > 0.05);
+    arms_freq       := freq_norm_global * (w_aero_arms       > 0.05);
+
+    // Bind resistance inputs
+    legs_res_load       is M_legs.resist_load;       legs_res_sets       is M_legs.resist_sets;
+    lower_back_res_load is M_lower_back.resist_load; lower_back_res_sets is M_lower_back.resist_sets;
+    upper_back_res_load is M_upper_back.resist_load; upper_back_res_sets is M_upper_back.resist_sets;
+    arms_res_load       is M_arms.resist_load;       arms_res_sets       is M_arms.resist_sets;
+
+    legs_res_load       := resist_load_legs;       legs_res_sets       := resist_sets_legs;
+    lower_back_res_load := resist_load_lower_back; lower_back_res_sets := resist_sets_lower_back;
+    upper_back_res_load := resist_load_upper_back; upper_back_res_sets := resist_sets_upper_back;
+    arms_res_load       := resist_load_arms;       arms_res_sets       := resist_sets_arms;
+
+    // 3. Central Cardiovascular / Systemic VO2max Adaptation
+    //    Henriksson & Reitman (1977): VO2max rises +14% in 6 wk and +19% in 8 wk,
+    //    but decays much more slowly during detraining (still +16% after 6 wk detraining)
+    //    than peripheral mitochondrial enzymes because plasma volume/cardiac remodeling persist longer.
+    VO2_max_scale   = 1.0;     // Normalized systemic VO2max ceiling (1.0 = 3.2 in main.ant)
+    VO2_max_basal   = 1.0;     // Individual's habitual/constitutional baseline VO2max set-point
+    base_VO2_max    = 3.2;     // Baseline VO2_max_cap in models/main.ant
+    k_vo2_syn       = 0.0096;  // Submaximal plasma-volume / central O2 adaptation rate (day^-1)
+    k_vo2_stretch   = 0.31;    // Ventricular wall-stretch eccentric remodeling rate near SV ceiling (day^-1, Laplace law)
+    theta_sv_0      = 0.84;    // Ventricular stroke-volume plateau / pericardial stretch onset (Gledhill 1994; Levine 2008)
+    Km_dur_stretch  = 0.78;    // Half-saturation session duration (~23 min) for sustained ventricular stretch signaling
+    k_vo2_decay     = 0.0045;  // Slow central VO2max detraining decay rate (day^-1, Henriksson 1977)
+    gamma_vo2_dim   = 2.20;    // Exponent of central VO2max ceiling diminishing returns
+    k_ot_vo2_cat    = 0.062;   // Overtraining central VO2max regression rate when Overtraining_load > 0.35 (day^-1)
+
+    var d_sv_plat       := VO2_max_scale - 1.0;
+    var theta_sv_plat   := min(0.85, theta_sv_0 + 0.02 * 0.5 * (d_sv_plat + sqrt(d_sv_plat^2 + 0.0004)));
+    var d_lv            := (aero_int_eff - theta_sv_plat) / (1.0 - theta_sv_plat);
+    var d_lv_pos        := 0.5 * (d_lv + sqrt(d_lv^2 + 0.0004));
+    var lv_wall_stretch := d_lv_pos^2;
+    var dur_eff_central := freq_norm_global * (1.85 * sess_dur_global) / (0.85 + sess_dur_global);
+    var dur_eff_stretch := freq_norm_global * (sess_dur_global^3) / (Km_dur_stretch^3 + sess_dur_global^3);
+    var submax_vo2_drv  := dur_eff_central * (aero_int_eff^1.35) / (max(0.5, VO2_max_scale)^gamma_vo2_dim);
+    var stretch_vo2_drv := (k_vo2_stretch / k_vo2_syn) * dur_eff_stretch * lv_wall_stretch / (max(0.5, VO2_max_scale)^gamma_vo2_dim);
+    var central_cardio_drive := (submax_vo2_drv + stretch_vo2_drv) * Systemic_Adaptation_Eff;
+    var d_vo2_floor     := VO2_max_scale - 0.85 * VO2_max_basal;
+    var vo2_above_floor := 0.5 * (d_vo2_floor + sqrt(d_vo2_floor^2 + 0.0004));
+    VO2_max_scale' = k_vo2_syn * VO2_max_basal * central_cardio_drive - k_vo2_decay * (VO2_max_scale - VO2_max_basal) - k_ot_vo2_cat * Catabolic_Penalty * vo2_above_floor;
+
+    var VO2_max_cap := base_VO2_max * VO2_max_scale;
+
+    // 3b. Stroke Volume & Resting Heart Rate Adaptation (Wilmore et al. 2001, HERITAGE)
+    //     Endurance training expands plasma volume + LV end-diastolic volume (SV_scale +10-15%),
+    //     driving the bulk of submaximal HR reduction at fixed wattage (-8 to -14 bpm at 50 W),
+    //     while resting HR shifts modestly (~ -3 bpm) independently of VO2max gain.
+    SV_scale       = 1.0;
+    SV_scale_basal = 1.0;
+    k_sv_syn       = 0.0055;
+    k_sv_decay     = 0.0045;
+    gamma_sv_dim   = 2.00;
+    SV_scale'      = k_sv_syn * SV_scale_basal * (dur_eff_central * (aero_int_eff^1.35) * Systemic_Adaptation_Eff / (max(0.5, SV_scale)^gamma_sv_dim)) - k_sv_decay * (SV_scale - SV_scale_basal);
+
+    HR_rest         = 60.0;
+    HR_rest_basal   = 60.0;
+    k_hr_rest_adapt = 0.0018;
+    k_hr_rest_decay = 0.0080;
+    HR_rest'        = -k_hr_rest_adapt * max(0.0, HR_rest - 42.0) * dur_eff_central * (aero_int_eff^0.8) * Systemic_Adaptation_Eff + k_hr_rest_decay * (HR_rest_basal - HR_rest);
+
+    // 4. Whole-Body & Modality-Specific Performance Readouts
+    //    In Hoppeler et al. (1985), 30-min maintained power scaled with local oxidative capacity
+    //    (+33% maintained cycling power from +40% leg mitochondrial density and +26% capillarity).
+    legs_Vv_mito       is M_legs.Vv_mito_norm;
+    lower_back_Vv_mito is M_lower_back.Vv_mito_norm;
+    upper_back_Vv_mito is M_upper_back.Vv_mito_norm;
+    arms_Vv_mito       is M_arms.Vv_mito_norm;
+
+    legs_MaxPower       is M_legs.MaxPower;
+    lower_back_MaxPower is M_lower_back.MaxPower;
+    upper_back_MaxPower is M_upper_back.MaxPower;
+    arms_MaxPower       is M_arms.MaxPower;
+
+    legs_Strength_1RM       is M_legs.Strength_1RM;
+    lower_back_Strength_1RM is M_lower_back.Strength_1RM;
+    upper_back_Strength_1RM is M_upper_back.Strength_1RM;
+    arms_Strength_1RM       is M_arms.Strength_1RM;
+
+    var Total_MaxPower := legs_MaxPower + lower_back_MaxPower + upper_back_MaxPower + arms_MaxPower;
+
+    // Whole-body skeletal muscle mass & DXA Fat-Free Mass (FFM / Lean Mass) readouts:
+    // Skeletal muscle represents ~45% of whole-body DXA fat-free mass (with non-muscle organs,
+    // blood, bone/viscera, skin, and untrained head/neck/trunk muscles representing the remaining ~55%,
+    // so actively hypertrophying locomotor segments account for f_muscle_FFM ~ 0.25 of whole-body FFM).
+    f_muscle_FFM = 0.25;
+    var WholeBody_Muscle_CSA_scale := Total_MaxPower / 450.0;
+    var WholeBody_FFM_scale        := (1.0 - f_muscle_FFM) + f_muscle_FFM * WholeBody_Muscle_CSA_scale;
+
+    // Modality-weighted local mitochondrial volume density, structural/functional oxidative capacity,
+    // and maintained 30-min / 20-km TT power multiplier (Wagner O2-cascade: balanced central VO2max
+    // delivery + peripheral structural oxidative capacity, buffered by excess mitochondrial reserve
+    // so transient Q_mito dips stall rather than collapse TT power; Hoppeler 1985, Flockhart 2021, Cardinale 2021)
+    var Modality_Vv_mito        := w_aero_legs * legs_Vv_mito + w_aero_lower_back * lower_back_Vv_mito + w_aero_upper_back * upper_back_Vv_mito + w_aero_arms * arms_Vv_mito;
+    var Modality_StructAeroCap  := w_aero_legs * legs_StructAeroCap + w_aero_lower_back * lower_back_StructAeroCap + w_aero_upper_back * upper_back_StructAeroCap + w_aero_arms * arms_StructAeroCap;
+    var Modality_AeroCap        := w_aero_legs * legs_AeroCap + w_aero_lower_back * lower_back_AeroCap + w_aero_upper_back * upper_back_AeroCap + w_aero_arms * arms_AeroCap;
+    var Modality_Q_mito         := Modality_AeroCap / max(0.05, Modality_StructAeroCap);
+    var Q_mito_power_eff        := (1.25 * Modality_Q_mito) / (0.25 + Modality_Q_mito);
+    var Maintained_Power_scale  := (0.50 * VO2_max_scale + 0.50 * Modality_StructAeroCap) * Q_mito_power_eff;
+end

@@ -1,0 +1,7 @@
+model BloodstreamModule()
+    compartment blood = 1.0;
+    species lactate in blood;
+    lactate identity "http://identifiers.org/chebi/CHEBI:422"
+    
+    lactate = 1.0;
+end

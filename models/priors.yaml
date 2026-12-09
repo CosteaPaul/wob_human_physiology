@@ -1,0 +1,351 @@
+schema_version: 1.1.0
+age_groups:
+  young_adult: [18.0, 39.0]
+  middle_aged: [40.0, 59.0]
+  older_adult: [60.0, 85.0]
+parameters:
+  HR_50W:
+    unit: bpm
+    leaf_priors:
+    - sex: F
+      age_group: middle_aged
+      fitness_cohort: sedentary
+      mean: 130.1
+      sd: 16.3
+      interval_95: [98.1526, 162.0474]
+    - sex: M
+      age_group: middle_aged
+      fitness_cohort: sedentary
+      mean: 106.7
+      sd: 12.1
+      interval_95: [82.9844, 130.4156]
+  HR_max:
+    unit: bpm
+    leaf_priors:
+    - sex: F
+      age_group: middle_aged
+      fitness_cohort: sedentary
+      mean: 169.3
+      sd: 14.7
+      interval_95: [140.4885, 198.1115]
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 186.4784
+      sd: 12.936
+      interval_95: [161.1243, 211.8325]
+    - sex: M
+      age_group: middle_aged
+      fitness_cohort: sedentary
+      mean: 172.3
+      sd: 15.3
+      interval_95: [142.3126, 202.2874]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 187.7031
+      sd: 13.1583
+      interval_95: [161.9133, 213.4929]
+  HR_rest:
+    unit: bpm
+    leaf_priors:
+    - sex: F
+      age_group: middle_aged
+      fitness_cohort: sedentary
+      mean: 68.0182
+      sd: 8.3399
+      interval_95: [51.6723, 84.3641]
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 68.4696
+      sd: 8.4604
+      interval_95: [51.8875, 85.0517]
+    - sex: M
+      age_group: middle_aged
+      fitness_cohort: sedentary
+      mean: 62.1715
+      sd: 8.0337
+      interval_95: [46.4257, 77.9173]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 61.5852
+      sd: 8.6223
+      interval_95: [44.6858, 78.4846]
+  Km_sys_lac:
+    unit: mmol/L
+    leaf_priors:
+    - sex: M
+      age_group: all
+      fitness_cohort: trained
+      mean: 3.1
+      sd: 0.5
+      interval_95: [2.12, 4.08]
+  MaxPower_rowing:
+    unit: W
+    leaf_priors:
+    - sex: M
+      age_group: all
+      fitness_cohort: trained
+      mean: 416.8
+      sd: 46.2
+      interval_95: [326.2497, 507.3503]
+  VO2max_rel:
+    unit: mL/kg/min
+    leaf_priors:
+    - sex: F
+      age_group: older_adult
+      fitness_cohort: untrained
+      mean: 26.3
+      sd: 6.3
+      interval_95: [13.9522, 38.6478]
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: elite
+      mean: 61.4799
+      sd: 7.3019
+      interval_95: [47.1684, 75.7914]
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: endurance_trained
+      mean: 52.8688
+      sd: 6.1658
+      interval_95: [40.7841, 64.9535]
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: recreationally_active
+      mean: 48.01
+      sd: 3.61
+      interval_95: [40.9345, 55.0855]
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 30.335
+      sd: 4.7824
+      interval_95: [20.9617, 39.7083]
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 35.688
+      sd: 10.2201
+      interval_95: [15.657, 55.719]
+    - sex: M
+      age_group: middle_aged
+      fitness_cohort: endurance_trained
+      mean: 51.1
+      sd: 1.7
+      interval_95: [47.7681, 54.4319]
+    - sex: M
+      age_group: middle_aged
+      fitness_cohort: untrained
+      mean: 38.3146
+      sd: 7.6656
+      interval_95: [23.2903, 53.3389]
+    - sex: M
+      age_group: older_adult
+      fitness_cohort: endurance_trained
+      mean: 44.6029
+      sd: 10.8493
+      interval_95: [23.3387, 65.8671]
+    - sex: M
+      age_group: older_adult
+      fitness_cohort: sedentary
+      mean: 27.0
+      sd: 6.0
+      interval_95: [15.2402, 38.7598]
+    - sex: M
+      age_group: older_adult
+      fitness_cohort: untrained
+      mean: 29.2174
+      sd: 9.0833
+      interval_95: [11.4145, 47.0203]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: elite
+      mean: 69.8963
+      sd: 7.0837
+      interval_95: [56.0125, 83.7801]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: endurance_trained
+      mean: 61.4787
+      sd: 7.2514
+      interval_95: [47.2662, 75.6912]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: recreationally_active
+      mean: 52.8819
+      sd: 6.3913
+      interval_95: [40.3552, 65.4086]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 39.8229
+      sd: 6.0494
+      interval_95: [27.9663, 51.6795]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 45.3631
+      sd: 5.7313
+      interval_95: [34.13, 56.5962]
+    - sex: all
+      age_group: middle_aged
+      fitness_cohort: recreationally_active
+      mean: 41.4812
+      sd: 6.3994
+      interval_95: [28.9386, 54.0238]
+    - sex: all
+      age_group: middle_aged
+      fitness_cohort: sedentary
+      mean: 32.0
+      sd: 7.0
+      interval_95: [18.2803, 45.7197]
+  alpha_slow_vl:
+    unit: fraction
+    leaf_priors:
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 0.561
+      sd: 0.144
+      interval_95: [0.2788, 0.8432]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 0.512
+      sd: 0.193
+      interval_95: [0.1337, 0.8903]
+  csa_mhc1_um2:
+    unit: um^2
+    leaf_priors:
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 4302.5
+      sd: 889.8
+      interval_95: [2558.524, 6046.476]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 4501.6
+      sd: 912.1
+      interval_95: [2713.9168, 6289.2832]
+  csa_mhc2_um2:
+    unit: um^2
+    leaf_priors:
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 3582.9
+      sd: 748.3
+      interval_95: [2116.259, 5049.541]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 5212.5
+      sd: 1605.1
+      interval_95: [2066.5618, 8358.4382]
+  lbm_legs_kg:
+    unit: kg
+    leaf_priors:
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 14.8
+      sd: 1.2
+      interval_95: [12.448, 17.152]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 20.6
+      sd: 2.17
+      interval_95: [16.3469, 24.8531]
+  lean_mass_kg:
+    unit: kg
+    leaf_priors:
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 41.21
+      sd: 5.77
+      interval_95: [29.901, 52.519]
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 42.56
+      sd: 2.81
+      interval_95: [37.0525, 48.0675]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 57.74
+      sd: 3.97
+      interval_95: [49.9589, 65.5211]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 57.88
+      sd: 5.73
+      interval_95: [46.6494, 69.1106]
+  leg_press_1rm_rel:
+    unit: lb/kg_ffm
+    leaf_priors:
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 12.93
+      sd: 3.29
+      interval_95: [6.4817, 19.3783]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 16.53
+      sd: 2.91
+      interval_95: [10.8265, 22.2335]
+  lp_1rm_kg:
+    unit: kg
+    leaf_priors:
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 118.33
+      sd: 25.5
+      interval_95: [68.3509, 168.3091]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 194.17
+      sd: 61.64
+      interval_95: [73.3578, 314.9822]
+  mitovd_pct:
+    unit: '%'
+    leaf_priors:
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: recreationally_active
+      mean: 5.263
+      sd: 1.263
+      interval_95: [2.7876, 7.7384]
+    - sex: all
+      age_group: young_adult
+      fitness_cohort: untrained
+      mean: 4.33
+      sd: 0.822
+      interval_95: [2.7189, 5.9411]
+  state3_resp:
+    unit: pmol/s/mg
+    leaf_priors:
+    - sex: F
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 492.38
+      sd: 87.6
+      interval_95: [320.6872, 664.0728]
+    - sex: M
+      age_group: young_adult
+      fitness_cohort: sedentary
+      mean: 624.4
+      sd: 157.08
+      interval_95: [316.5289, 932.2711]

@@ -1,0 +1,30 @@
+model HeartModule()
+    compartment heart = 1;
+    species lactate in heart;
+    lactate identity "http://identifiers.org/chebi/CHEBI:422"
+    
+    k_clear = 0.3;
+    
+    J_clearance: lactate -> ; k_clear * lactate;
+    lactate = 1.0;
+
+    // --- Cardiac Output, VO2 Delivery & Heart Rate Dynamics ---
+    HR_rest  = 60.0;     // Baseline seated erg heart rate (bpm)
+    HR_max   = 194.0;    // Maximal heart rate (bpm)
+    SV_scale = 1.0;      // Normalized stroke volume (1.0 = reference male; scales Q = HR * SV)
+    tau_HR   = 0.28;     // Autonomic + central-command HR time constant (~17 s = 0.28 min)
+
+    var O2_demand_norm = 0.0;   // Normalized whole-body metabolic demand (1.0 = VO2max)
+    var blood_lac_in   = 1.0;   // Arterial blood lactate (mM) driving sympathetic cardiac drift
+
+    // Sympathetic HR target rises with metabolic O2/ATP demand / SV_scale + metaboreflex (lactate/H+ drift)
+    var O2_demand_sv := O2_demand_norm / max(0.35, SV_scale);
+    var symp_drive   := min(1.0, max(0.0, 0.95 * (O2_demand_sv / (O2_demand_sv + 0.30)) + 0.025 * max(0.0, blood_lac_in - 1.2)));
+    var HR_target    := HR_rest + (HR_max - HR_rest) * symp_drive;
+
+    HR = 82.0;           // Pre-row anticipatory seated HR on the ergometer
+    HR' = (HR_target - HR) / tau_HR;
+
+    // Fraction of VO2max currently deliverable by cardiac output
+    var cardiac_O2_supply := max(0.15, (HR - 40.0) / (HR_max - 40.0));
+end
