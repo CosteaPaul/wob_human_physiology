@@ -29,6 +29,7 @@ _COHORT_ALIASES: Dict[str, Tuple[str, ...]] = {
 }
 
 _MODEL_PRIORS_CACHE: Dict[Tuple[str, int], Dict[str, List["PooledPrior"]]] = {}
+_RESOLVED_PRIOR_CACHE: Dict[Tuple[str, int, str, Optional[str], Optional[str], Optional[str]], Optional["PooledPrior"]] = {}
 
 QUALITY_WEIGHTS: Dict[str, float] = {
     "standard": 1.0,
@@ -342,15 +343,23 @@ def resolve_prior(
     tiers only if an exact ``(sex, age_group, fitness_cohort)`` group is absent.
     """
     if observations is None:
-        leaves = build_leaf_priors(param, priors_path=priors_path)
-        if not leaves:
+        if not priors_path.exists():
             return None
-
+        resolved_path = priors_path.resolve()
+        mtime_ns = resolved_path.stat().st_mtime_ns
         q_sex = None if sex in (None, "all") else sex
         q_ag = age_group if age_group is not None else (age_to_group(age_yr) if age_yr is not None else None)
         if q_ag == "all":
             q_ag = None
         q_fc = None if fitness_cohort in (None, "all") else fitness_cohort
+        ckey = (str(resolved_path), mtime_ns, param, q_sex, q_ag, q_fc)
+        if ckey in _RESOLVED_PRIOR_CACHE:
+            return _RESOLVED_PRIOR_CACHE[ckey]
+
+        leaves = build_leaf_priors(param, priors_path=priors_path)
+        if not leaves:
+            _RESOLVED_PRIOR_CACHE[ckey] = None
+            return None
 
         def _filter(s_req: Optional[str], ag_req: Optional[str], fc_req: Optional[str]) -> List[PooledPrior]:
             out: List[PooledPrior] = []
@@ -385,7 +394,10 @@ def resolve_prior(
         for label, s_r, ag_r, fc_r in specs:
             matched = _filter(s_r, ag_r, fc_r)
             if matched:
-                return _combine_leaves_as_prior(param, matched, stratum_label=label)
+                res_pr = _combine_leaves_as_prior(param, matched, stratum_label=label)
+                _RESOLVED_PRIOR_CACHE[ckey] = res_pr
+                return res_pr
+        _RESOLVED_PRIOR_CACHE[ckey] = None
         return None
 
     pool = [o for o in observations if o.param == param and o.quality_weight > 0.0]

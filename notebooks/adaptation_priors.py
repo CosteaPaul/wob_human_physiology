@@ -19,22 +19,26 @@ def _():
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
-    from utils.model import SEGMENTS, load_adaptation_model, load_global_model
-    from utils.priors import resolve_prior
-    from utils.training import (
-        ADAPTATION_PARAM_UNCERTAINTY_CV,
+    from wob_physio import (
+        COHORT_BASELINES,
+        SEGMENTS,
         TrainingPhase,
         TrainingProgram,
+        age_to_group,
+        load_adaptation_model,
         resolve_initial_state,
+        resolve_prior,
         sample_adaptation_parameter_overrides,
     )
 
     r_adapt_shared = load_adaptation_model()
 
     return (
+        COHORT_BASELINES,
         SEGMENTS,
         TrainingPhase,
         TrainingProgram,
+        age_to_group,
         alt,
         mo,
         np,
@@ -97,6 +101,7 @@ def _(mo):
             "untrained": "untrained",
             "recreationally_active": "recreationally_active",
             "trained": "trained",
+            "elite": "elite",
         },
         value="Unknown (all)",
         label="Fitness Cohort",
@@ -106,7 +111,7 @@ def _(mo):
     ui_age = mo.ui.slider(18, 65, value=32, step=1, label="Age (yr)", debounce=True)
 
     ui_know_vo2 = mo.ui.checkbox(value=False, label="Measure VO2max?")
-    ui_vo2 = mo.ui.slider(28.0, 65.0, value=48.0, step=0.5, label="VO2max (mL/kg/min)", debounce=True)
+    ui_vo2 = mo.ui.slider(26.0, 82.0, value=48.0, step=0.5, label="VO2max (mL/kg/min)", debounce=True)
 
     ui_know_hr = mo.ui.checkbox(value=False, label="Measure Resting HR?")
     ui_hr = mo.ui.slider(42.0, 85, value=58.0, step=1.0, label="Resting HR (bpm)", debounce=True)
@@ -141,6 +146,7 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(
+    COHORT_BASELINES,
     mo,
     pd,
     resolve_prior,
@@ -159,24 +165,30 @@ def _(
     cohort_val = ui_cohort.value
     age_val = float(ui_age.value) if ui_know_age.value else None
 
+    measured_inputs = {
+        "VO2max_rel": float(ui_vo2.value) if ui_know_vo2.value else None,
+        "HR_rest": float(ui_hr.value) if ui_know_hr.value else None,
+        "alpha_slow_vl": float(ui_alpha.value) if ui_know_alpha.value else None,
+    }
+
     _specs = [
         ("VO2max_rel", "mL/kg/min", ui_know_vo2.value, float(ui_vo2.value)),
         ("HR_rest", "bpm", ui_know_hr.value, float(ui_hr.value)),
-        ("HR_max", "bpm", False, None),
         ("alpha_slow_vl", "fraction", ui_know_alpha.value, float(ui_alpha.value)),
+        ("csa_mhc1_um2", "µm²", False, None),
+        ("mitovd_pct", "%", False, None),
     ]
 
-    resolved_priors = {}
     _rows = []
     for _p, _unit, _measured, _mval in _specs:
-        _fmt = ".3f" if _unit == "fraction" else ".1f"
+        _fmt = ".3f" if _unit == "fraction" else (".0f" if _unit == "µm²" else ".1f")
         if _measured and _mval is not None:
-            resolved_priors[_p] = {"mean": _mval, "sd": 0.0, "interval_95": [_mval, _mval], "source": "Measured"}
             _rows.append({
                 "Parameter": _p,
+                "Unit": _unit,
                 "Source": "Measured (SD = 0)",
                 "Group": "Individual",
-                "Mean": round(_mval, 3),
+                "Mean": round(_mval, 3 if _unit == "fraction" else 1),
                 "Individual SD": 0.0,
                 "95% Group Interval": f"[{_mval:{_fmt}}, {_mval:{_fmt}}]",
             })
@@ -188,19 +200,27 @@ def _(
                 fitness_cohort=cohort_val,
             )
             if _pr is not None:
-                resolved_priors[_p] = {
-                    "mean": _pr.mean,
-                    "sd": _pr.sd_individual,
-                    "interval_95": [_pr.ci95_lo, _pr.ci95_hi],
-                    "source": "Prior",
-                }
+                _mult = 1.0
+                _grp_lbl = _pr.stratum_label
+                if _p == "csa_mhc1_um2" and cohort_val is not None:
+                    _mult = float(COHORT_BASELINES[cohort_val]["A_CSA"])
+                    _grp_lbl = f"{_pr.stratum_label} × cohort({cohort_val})"
+                elif _p == "mitovd_pct" and cohort_val is not None and "cohort=" not in _pr.stratum_label:
+                    _cb = COHORT_BASELINES[cohort_val]
+                    _mult = float(_cb["V_mito"]) / max(1e-9, float(_cb["A_CSA"]))
+                    _grp_lbl = f"cohort={cohort_val}"
+                _m = _pr.mean * _mult
+                _s = _pr.sd_individual * _mult
+                _lo = _pr.ci95_lo * _mult
+                _hi = _pr.ci95_hi * _mult
                 _rows.append({
                     "Parameter": _p,
+                    "Unit": _unit,
                     "Source": "Model Group Prior",
-                    "Group": _pr.stratum_label,
-                    "Mean": round(_pr.mean, 3),
-                    "Individual SD": round(_pr.sd_individual, 3),
-                    "95% Group Interval": f"[{_pr.ci95_lo:{_fmt}}, {_pr.ci95_hi:{_fmt}}]",
+                    "Group": _grp_lbl,
+                    "Mean": round(_m, 3 if _unit == "fraction" else 1),
+                    "Individual SD": round(_s, 3 if _unit == "fraction" else 1),
+                    "95% Group Interval": f"[{_lo:{_fmt}}, {_hi:{_fmt}}]",
                 })
 
     priors_df = pd.DataFrame(_rows)
@@ -208,14 +228,16 @@ def _(
         mo.md("### 1. Active Parameter Priors (Measured vs. Narrowed Model Group Interval)"),
         mo.ui.table(priors_df, selection=None),
     ])
-    return cohort_val, resolved_priors
+    return age_val, cohort_val, measured_inputs, sex_val
 
 
 @app.cell(hide_code=True)
 def _(
+    COHORT_BASELINES,
     SEGMENTS,
     TrainingPhase,
     TrainingProgram,
+    age_to_group,
     np,
     pd,
     r_adapt_shared,
@@ -274,7 +296,26 @@ def _(
             ],
         )
 
-    def run_mc_adaptation(prog, cohort_name, priors_dict, seed=42, n_mc=50):
+    _REF_VO2_REL = 43.2
+    _REF_CSA_UM2 = 4450.0
+    _REF_MITOVD_PCT = 4.33
+    _AGE_CSA_MULT = {"young_adult": 1.00, "middle_aged": 0.95, "older_adult": 0.88}
+    _COHORT_MITO_BASAL = {
+        "sedentary": 0.90,
+        "untrained": 1.00,
+        "recreationally_active": 1.08,
+        "trained": 1.22,
+        "elite": 1.35,
+    }
+    _ALL_SEXES = ["M", "F"]
+    _ALL_AGS = ["young_adult", "middle_aged", "older_adult"]
+    _ALL_COHORTS = ["sedentary", "untrained", "recreationally_active", "trained", "elite"]
+    _ALL_CELLS = [(_s, _a, _c) for _s in _ALL_SEXES for _a in _ALL_AGS for _c in _ALL_COHORTS]
+    _CELL_INDEX = {_cell: _idx for _idx, _cell in enumerate(_ALL_CELLS)}
+    _REPS_PER_CELL = 24  # 30 cells × 24 = 720 canonical individuals
+
+    def simulate_cell_replicates(prog, cells, measured_dict=None, seed=42, reps_per_cell=_REPS_PER_CELL):
+        measured_dict = measured_dict or {}
         _r = r_adapt_shared
         _r.resetToOrigin()
         _param_keys = ["k_vo2_syn", "k_vo2_decay", "f_muscle_FFM"]
@@ -290,17 +331,30 @@ def _(
                 f"M_{_seg}_k_aero_neural",
             ])
         _base_defaults = {k: float(_r[k]) for k in _param_keys}
-        _base_init = resolve_initial_state(cohort=cohort_name or "untrained")
 
-        _vo2_pr = priors_dict["VO2max_rel"]
-        _hr_pr = priors_dict["HR_rest"]
-        _alpha_pr = priors_dict["alpha_slow_vl"]
+        _cell_specs = {}
+        for _sx, _ag, _fc in cells:
+            _cell_specs[(_sx, _ag, _fc)] = {
+                "vo2": resolve_prior("VO2max_rel", sex=_sx, age_group=_ag, fitness_cohort=_fc),
+                "hr": resolve_prior("HR_rest", sex=_sx, age_group=_ag, fitness_cohort=_fc),
+                "alpha": resolve_prior("alpha_slow_vl", sex=_sx, age_group=_ag, fitness_cohort=_fc),
+                "csa1": resolve_prior("csa_mhc1_um2", sex=_sx),
+                "csa2": resolve_prior("csa_mhc2_um2", sex=_sx),
+                "base_init": resolve_initial_state(cohort=_fc),
+            }
 
-        _rng = np.random.default_rng(seed)
+        _n_tot = len(cells) * reps_per_cell
         _weeks_grid = np.arange(0, 9, dtype=float)
-        _out_cols = ["VO2_max_scale", "M_legs_A_CSA_total", "legs_Vv_mito", "HR_rest"]
-        _r.timeCourseSelections = ["time", *_out_cols]
-        _trajs = {c: np.zeros((n_mc, len(_weeks_grid))) for c in _out_cols}
+        _raw_cols = ["VO2_max_scale", "M_legs_A_CSA_total", "legs_Vv_mito", "HR_rest"]
+        _r.timeCourseSelections = ["time", *_raw_cols]
+        _trajs = {
+            "VO2max_rel": np.zeros((_n_tot, len(_weeks_grid))),
+            "Leg_CSA_um2": np.zeros((_n_tot, len(_weeks_grid))),
+            "Leg_MitoVD_pct": np.zeros((_n_tot, len(_weeks_grid))),
+            "HR_rest": np.zeros((_n_tot, len(_weeks_grid))),
+        }
+        _cell_tags = []
+
         _ph = prog.phases[0]
         _shares = _ph.modality_shares()
         _static_stim = {}
@@ -314,74 +368,180 @@ def _(
         _static_stim["aero_min_per_day"] = float(_ph.aerobic_duration_min or 0.0) * float(_ph.aerobic_sessions_per_week or 0.0) / 7.0
         _static_stim["aero_prog_overload"] = 1.0 if _ph.progressive_overload else 0.0
 
-        for _i in range(n_mc):
-            _r.resetToOrigin()
-            _vo2_draw = float(np.clip(_rng.normal(_vo2_pr["mean"], _vo2_pr["sd"]), 22.0, 80.0)) if _vo2_pr["sd"] > 0 else _vo2_pr["mean"]
-            _hr_draw = float(np.clip(_rng.normal(_hr_pr["mean"], _hr_pr["sd"]), 38.0, 100.0)) if _hr_pr["sd"] > 0 else _hr_pr["mean"]
-            _alpha_draw = float(np.clip(_rng.normal(_alpha_pr["mean"], _alpha_pr["sd"]), 0.20, 0.85)) if _alpha_pr["sd"] > 0 else _alpha_pr["mean"]
+        _sigma_mito = float(np.sqrt(np.log(1.0 + 0.14 ** 2)))
+        _mu_mito = -0.5 * _sigma_mito * _sigma_mito
 
-            _vo2_scale = _vo2_draw / 43.2
-            _k_ovr = sample_adaptation_parameter_overrides(_rng, _base_defaults, sample_alpha_slow=False)
-            _all_ovr = {
-                **_base_init,
-                **_k_ovr,
-                **_static_stim,
-                "VO2_max_scale": _vo2_scale,
-                "VO2_max_basal": _vo2_scale,
-                "HR_rest": _hr_draw,
-                "HR_rest_basal": _hr_draw,
-                "M_legs_alpha_slow": _alpha_draw,
-            }
-            _r.setValues(list(_all_ovr.keys()), [float(v) for v in _all_ovr.values()])
+        _row_i = 0
+        for _cell in cells:
+            _cidx = _CELL_INDEX[_cell]
+            _sx, _ag, _fc = _cell
+            _cs = _cell_specs[_cell]
+            for _rep in range(reps_per_cell):
+                _rng = np.random.default_rng([seed, _cidx, _rep])
+                _r.resetToOrigin()
 
-            _sim = _r.simulate(0.0, 56.0, len(_weeks_grid))
-            for _j, _c in enumerate(_out_cols, start=1):
-                _trajs[_c][_i, :] = _sim[:, _j]
+                if measured_dict.get("VO2max_rel") is not None:
+                    _vo2_draw = float(measured_dict["VO2max_rel"])
+                else:
+                    _vo2_draw = float(np.clip(_rng.normal(_cs["vo2"].mean, _cs["vo2"].sd_individual), 20.0, 88.0))
 
+                if measured_dict.get("HR_rest") is not None:
+                    _hr_draw = float(measured_dict["HR_rest"])
+                else:
+                    _hr_draw = float(np.clip(_rng.normal(_cs["hr"].mean, _cs["hr"].sd_individual), 38.0, 100.0))
+
+                if measured_dict.get("alpha_slow_vl") is not None:
+                    _alpha_draw = float(measured_dict["alpha_slow_vl"])
+                else:
+                    _alpha_draw = float(np.clip(_rng.normal(_cs["alpha"].mean, _cs["alpha"].sd_individual), 0.20, 0.85))
+
+                _z_csa = float(_rng.normal(0.0, 1.0))
+                _csa1_d = max(1800.0, _cs["csa1"].mean + 0.80 * _z_csa * _cs["csa1"].sd_individual)
+                _csa2_d = max(1600.0, _cs["csa2"].mean + 0.80 * _z_csa * _cs["csa2"].sd_individual)
+                _csa_um2_0 = (
+                    (_alpha_draw * _csa1_d + (1.0 - _alpha_draw) * _csa2_d)
+                    * float(COHORT_BASELINES[_fc]["A_CSA"])
+                    * _AGE_CSA_MULT[_ag]
+                )
+                _csa_scale = float(np.clip(_csa_um2_0 / _REF_CSA_UM2, 0.50, 1.85))
+
+                _vv_ind = float(np.clip(_rng.lognormal(_mu_mito, _sigma_mito), 0.65, 1.60))
+                _vv_cohort_mult = float(COHORT_BASELINES[_fc]["V_mito"]) / max(1e-9, float(COHORT_BASELINES[_fc]["A_CSA"]))
+                _vv_scale = _vv_ind * _vv_cohort_mult
+                _v_mito_basal = _vv_ind * _COHORT_MITO_BASAL[_fc] * _csa_scale
+                _v_mito_abs = _vv_scale * _csa_scale
+
+                _vo2_scale = float(np.clip(_vo2_draw / _REF_VO2_REL, 0.50, 2.15))
+                if _fc in ("sedentary", "untrained"):
+                    _vo2_basal = _vo2_scale
+                elif _fc == "recreationally_active":
+                    _vo2_basal = min(_vo2_scale, 0.92 * _vo2_scale)
+                else:
+                    _vo2_basal = min(_vo2_scale, max(1.0, 0.78 * _vo2_scale))
+
+                _k_ovr = sample_adaptation_parameter_overrides(_rng, _base_defaults, sample_alpha_slow=False)
+                _seg_ovr = dict(_cs["base_init"])
+                _csa_ratio = _csa_scale / max(1e-9, float(COHORT_BASELINES[_fc]["A_CSA"]))
+                for _seg in SEGMENTS:
+                    _seg_c = float(_seg_ovr[f"M_{_seg}_Slow_A_CSA"]) * _csa_ratio
+                    _seg_ovr[f"M_{_seg}_Slow_A_CSA"] = _seg_c
+                    _seg_ovr[f"M_{_seg}_Fast_A_CSA"] = _seg_c
+                    _seg_ovr[f"M_{_seg}_Slow_A_CSA_basal"] = _seg_c
+                    _seg_ovr[f"M_{_seg}_Fast_A_CSA_basal"] = _seg_c
+                    if _seg == "legs":
+                        _seg_ovr["M_legs_Slow_V_mito"] = _v_mito_abs
+                        _seg_ovr["M_legs_Fast_V_mito"] = _v_mito_abs
+                        _seg_ovr["M_legs_Slow_V_mito_basal"] = _v_mito_basal
+                        _seg_ovr["M_legs_Fast_V_mito_basal"] = _v_mito_basal
+                        _seg_ovr["M_legs_Cap_ratio"] = max(0.75, 1.0 + 0.65 * (_vv_scale - 1.0))
+
+                _all_ovr = {
+                    **_seg_ovr,
+                    **_k_ovr,
+                    **_static_stim,
+                    "VO2_max_scale": _vo2_scale,
+                    "VO2_max_basal": _vo2_basal,
+                    "HR_rest": _hr_draw,
+                    "HR_rest_basal": _hr_draw,
+                    "M_legs_alpha_slow": _alpha_draw,
+                }
+                _r.setValues(list(_all_ovr.keys()), [float(v) for v in _all_ovr.values()])
+
+                _sim = _r.simulate(0.0, 56.0, len(_weeks_grid))
+                _trajs["VO2max_rel"][_row_i, :] = _sim[:, 1] * _REF_VO2_REL
+                _trajs["Leg_CSA_um2"][_row_i, :] = _sim[:, 2] * _REF_CSA_UM2
+                _trajs["Leg_MitoVD_pct"][_row_i, :] = _sim[:, 3] * _REF_MITOVD_PCT
+                _trajs["HR_rest"][_row_i, :] = _sim[:, 4]
+                _cell_tags.append(_cell)
+                _row_i += 1
+
+        return _trajs, _cell_tags
+
+    def summarize_ensemble(trajs_dict, mask=None):
+        _weeks_grid = np.arange(0, 9, dtype=float)
         _rows = []
-        for _c in _out_cols:
-            _mat = _trajs[_c]
+        for _c, _mat in trajs_dict.items():
+            _sub = _mat[mask] if mask is not None else _mat
             for _w_idx, _wk in enumerate(_weeks_grid):
-                _vals = _mat[:, _w_idx]
+                _vals = _sub[:, _w_idx]
                 _lo95 = float(np.percentile(_vals, 2.5))
                 _hi95 = float(np.percentile(_vals, 97.5))
+                _lo68 = float(np.percentile(_vals, 16.0))
+                _hi68 = float(np.percentile(_vals, 84.0))
                 _rows.append({
                     "metric": _c,
                     "week": float(_wk),
                     "mean": float(np.mean(_vals)),
+                    "lo68": _lo68,
+                    "hi68": _hi68,
                     "lo95": _lo95,
                     "hi95": _hi95,
                     "width95": _hi95 - _lo95,
                 })
         return pd.DataFrame(_rows)
 
-    _null_priors = {}
-    for _p in ("VO2max_rel", "HR_rest", "alpha_slow_vl"):
-        _pr = resolve_prior(_p)
-        _null_priors[_p] = {"mean": _pr.mean, "sd": _pr.sd_individual}
+    full_pop_trajs, full_pop_tags = simulate_cell_replicates(selected_program, _ALL_CELLS, seed=42)
+    null_summary_df = summarize_ensemble(full_pop_trajs)
 
-    null_summary_df = run_mc_adaptation(selected_program, None, _null_priors, seed=42)
+    def run_mc_adaptation(
+        prog,
+        sex_filter=None,
+        age_filter=None,
+        cohort_filter=None,
+        measured_dict=None,
+        seed=42,
+    ):
+        measured_dict = measured_dict or {}
+        _sexes = {sex_filter} if sex_filter is not None else set(_ALL_SEXES)
+        _ags = {age_to_group(age_filter)} if age_filter is not None else set(_ALL_AGS)
+        _cohorts = {cohort_filter} if cohort_filter is not None else set(_ALL_COHORTS)
+        _has_meas = any(v is not None for v in measured_dict.values())
+
+        if not _has_meas and prog is selected_program:
+            # Exact subpopulation conditioning from pre-simulated 360-individual ensemble (~0.5 ms!)
+            _mask = np.array([(_s in _sexes and _a in _ags and _c in _cohorts) for (_s, _a, _c) in full_pop_tags], dtype=bool)
+            return summarize_ensemble(full_pop_trajs, mask=_mask)
+
+        _matched_cells = [c for c in _ALL_CELLS if c[0] in _sexes and c[1] in _ags and c[2] in _cohorts]
+        _reps = max(_REPS_PER_CELL, 60 // max(1, len(_matched_cells)))
+        _tr, _ = simulate_cell_replicates(prog, _matched_cells, measured_dict=measured_dict, seed=42, reps_per_cell=_reps)
+        return summarize_ensemble(_tr)
+
     return null_summary_df, run_mc_adaptation, selected_program
 
 
 @app.cell(hide_code=True)
-def _(cohort_val, resolved_priors, run_mc_adaptation, selected_program):
-    sim_summary_df = run_mc_adaptation(selected_program, cohort_val, resolved_priors, seed=42)
+def _(
+    age_val,
+    cohort_val,
+    measured_inputs,
+    run_mc_adaptation,
+    selected_program,
+    sex_val,
+):
+    sim_summary_df = run_mc_adaptation(
+        selected_program,
+        sex_filter=sex_val,
+        age_filter=age_val,
+        cohort_filter=cohort_val,
+        measured_dict=measured_inputs,
+        seed=42,
+    )
     return (sim_summary_df,)
 
 
 @app.cell(hide_code=True)
 def _(alt, mo, null_summary_df, sim_summary_df):
     _panels = [
-        ("VO2_max_scale", "VO2max Scale (fold of ref)", "#2563eb"),
-        ("M_legs_A_CSA_total", "Leg Fiber CSA (fold)", "#dc2626"),
-        ("legs_Vv_mito", "Leg Mitochondrial Density (fold)", "#059669"),
-        ("HR_rest", "Resting Heart Rate (bpm)", "#7c3aed"),
+        ("VO2max_rel", "VO2max (mL/kg/min)", "#2563eb", ".1f"),
+        ("Leg_CSA_um2", "Leg Mean Fiber CSA (µm²)", "#dc2626", ".0f"),
+        ("Leg_MitoVD_pct", "Leg Mitochondrial Density (% vol)", "#059669", ".2f"),
+        ("HR_rest", "Resting Heart Rate (bpm)", "#7c3aed", ".1f"),
     ]
 
     _charts = []
     _wk8_badges = []
-    for _metric, _title, _color in _panels:
+    for _metric, _title, _color, _fmt in _panels:
         _bg = null_summary_df[null_summary_df["metric"] == _metric]
         _fg = sim_summary_df[sim_summary_df["metric"] == _metric]
 
@@ -389,16 +549,17 @@ def _(alt, mo, null_summary_df, sim_summary_df):
         _wk8_fg = _fg[_fg["week"] == 8.0].iloc[0]
         _pct_narrow = 100.0 * (1.0 - _wk8_fg["width95"] / max(1e-9, _wk8_bg["width95"]))
         _wk8_badges.append(
-            f"**{_title.split(' (')[0]}** @ Wk 8: `{_wk8_fg['mean']:.2f}` "
-            f"(95% CI width `{_wk8_bg['width95']:.2f}` → `{_wk8_fg['width95']:.2f}`, **-{_pct_narrow:.0f}%**)"
+            f"**{_title.split(' (')[0]}** @ Wk 8: `{_wk8_fg['mean']:{_fmt}}` "
+            f"(95% CI width `{_wk8_bg['width95']:{_fmt}}` → `{_wk8_fg['width95']:{_fmt}}`, **`-{_pct_narrow:.0f}%`**)"
         )
 
         _y_min = min(float(_bg["lo95"].min()), float(_fg["lo95"].min()))
         _y_max = max(float(_bg["hi95"].max()), float(_fg["hi95"].max()))
-        _y_scale = alt.Scale(domain=[_y_min, _y_max])
+        _pad = 0.04 * max(1e-6, _y_max - _y_min)
+        _y_scale = alt.Scale(domain=[_y_min - _pad, _y_max + _pad])
 
         _bg_base = alt.Chart(_bg).encode(x=alt.X("week:Q", title="Week", scale=alt.Scale(domain=[0, 8])))
-        _bg_band = _bg_base.mark_area(opacity=0.18, color="#94a3b8").encode(
+        _bg_band = _bg_base.mark_area(opacity=0.20, color="#94a3b8").encode(
             y=alt.Y("lo95:Q", title=_title, scale=_y_scale),
             y2="hi95:Q",
         )
@@ -407,17 +568,28 @@ def _(alt, mo, null_summary_df, sim_summary_df):
         )
 
         _fg_base = alt.Chart(_fg).encode(x=alt.X("week:Q", title="Week", scale=alt.Scale(domain=[0, 8])))
-        _fg_band = _fg_base.mark_area(opacity=0.30, color=_color).encode(
+        _fg_band95 = _fg_base.mark_area(opacity=0.20, color=_color).encode(
             y=alt.Y("lo95:Q", title=_title, scale=_y_scale),
             y2="hi95:Q",
         )
+        _fg_band68 = _fg_base.mark_area(opacity=0.32, color=_color).encode(
+            y=alt.Y("lo68:Q", title=_title, scale=_y_scale),
+            y2="hi68:Q",
+        )
         _fg_line = _fg_base.mark_line(strokeWidth=2.5, color=_color).encode(
             y="mean:Q",
-            tooltip=["week:Q", "mean:Q", "lo95:Q", "hi95:Q", "width95:Q"],
+            tooltip=[
+                alt.Tooltip("week:Q", title="Week"),
+                alt.Tooltip("mean:Q", title="Mean", format=_fmt),
+                alt.Tooltip("lo68:Q", title="68% Lo", format=_fmt),
+                alt.Tooltip("hi68:Q", title="68% Hi", format=_fmt),
+                alt.Tooltip("lo95:Q", title="95% Lo", format=_fmt),
+                alt.Tooltip("hi95:Q", title="95% Hi", format=_fmt),
+            ],
         )
 
         _charts.append(
-            (_bg_band + _bg_line + _fg_band + _fg_line).properties(width=420, height=230, title=_title)
+            (_bg_band + _bg_line + _fg_band95 + _fg_band68 + _fg_line).properties(width=420, height=230, title=_title)
         )
 
     _grid = alt.vconcat(
@@ -425,7 +597,7 @@ def _(alt, mo, null_summary_df, sim_summary_df):
         alt.hconcat(_charts[2], _charts[3]),
     )
     mo.vstack([
-        mo.md("### 2. 8-Week Adaptation Trajectory — 95% CI (Gray: 0 Info / All `null` · Color: With Your Info)"),
+        mo.md("### 2. 8-Week Adaptation Trajectory — 68% & 95% CI (Gray: 0 Info / All `null` · Color: With Your Info)"),
         mo.md(" · ".join(_wk8_badges)),
         _grid,
     ])
