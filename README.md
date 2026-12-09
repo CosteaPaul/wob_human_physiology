@@ -1,3 +1,5 @@
+> **🐝 Want to play around right in your browser (no setup needed)? Check out [webofbees.com](https://webofbees.com)** — try the instant [VO2max & Mitochondrial Planner](https://webofbees.com/adaptations/planner/), explore [Group Priors & CI Narrowing](https://webofbees.com/adaptations/priors/), or launch a live Marimo sandbox and plug in your own AI key.
+
 # `wob_human_physiology`
 
 Mechanistic state-space ODE suite of **human acute exercise bioenergetics** (`models/main.ant`, time unit = 1 min) and **daily/multi-week training adaptation** (`models/adaptation.ant`, time unit = 1 day), paired with standalone population group intervals (`models/priors.yaml`) and interactive **Marimo** applications.
