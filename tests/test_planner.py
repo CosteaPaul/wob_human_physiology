@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from utils.planner import (
+from wob_physio.planner import (
     AthleteProfileInput,
     PlanConstraints,
     compute_vo2max_plan,

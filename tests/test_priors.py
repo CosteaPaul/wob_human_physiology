@@ -2,7 +2,7 @@
 import math
 import yaml
 
-from utils.priors import (
+from wob_physio.priors import (
     PRIORS_ARTIFACT_PATH,
     Observation,
     load_model_priors,

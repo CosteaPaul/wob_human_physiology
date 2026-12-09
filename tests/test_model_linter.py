@@ -3,10 +3,12 @@ import os
 import glob
 import tellurium as te
 
+from wob_physio import get_models_dir
+
+
 def get_all_antimony_files():
     """Helper to grab all .ant files in the models directory."""
-    # Adjust path depending on where you run pytest
-    return glob.glob("models/*.ant")
+    return [str(p) for p in sorted(get_models_dir().glob("*.ant"))]
 
 def test_enforce_annotations_and_naming():
     """
