@@ -1,7 +1,7 @@
 """wob_physio: Mechanistic human exercise physiology & training adaptation ODE suite."""
 
-from utils.model import SEGMENTS, get_models_dir, load_adaptation_model, load_global_model
-from utils.planner import (
+from wob_physio.model import SEGMENTS, get_models_dir, load_adaptation_model, load_global_model
+from wob_physio.planner import (
     OBJECTIVE_PROFILES,
     PLANNER_MODALITIES,
     SESSION_MENU,
@@ -13,7 +13,7 @@ from utils.planner import (
     replan_next_week_from_feedback,
     run_plan_mc_uncertainty,
 )
-from utils.priors import (
+from wob_physio.priors import (
     AGE_GROUPS,
     PRIORS_ARTIFACT_PATH,
     GroupPrior,
@@ -28,7 +28,7 @@ from utils.priors import (
     resolve_mixture_prior,
     resolve_prior,
 )
-from utils.training import (
+from wob_physio.training import (
     ADAPTATION_PARAM_UNCERTAINTY_CV,
     COHORT_BASELINES,
     DEFAULT_MEASUREMENT_CV,
