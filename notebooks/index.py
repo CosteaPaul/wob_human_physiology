@@ -48,8 +48,13 @@ def _(mo, sandbox_url):
         A **glass-box, continuously falsifiable** ODE model of human exercise metabolism (`models/main.ant`, time unit = 1 min) and multi-week training adaptation (`models/adaptation.ant`, time unit = 1 day), backed by stratified population group intervals (`models/priors.yaml`).
 
         ### Interactive Apps
-        - **`notebooks/vo2max_planner.py`** — Day-by-day endurance training plan optimizer (`REST`, `Z2`, `Z3`, `Z4`, `Z5`) with 68%/95% Monte Carlo uncertainty bands and closed-loop readiness replanning.
-        - **`notebooks/adaptation_priors.py`** — Explore how replacing `null` traits (`Sex`, `Age`, `Cohort`, `VO2max`, `Resting HR`, `Type I %`) narrows `models/priors.yaml` group intervals across an 8-week concurrent, cycling, or heavy resistance block.
+        - [**Per-Session VO2max & Mitochondrial Training Planner (`vo2max_planner.py`) →**](./planner/) — Day-by-day endurance training plan optimizer (`REST`, `Z2`, `Z3`, `Z4`, `Z5`) with 68%/95% Monte Carlo uncertainty bands and closed-loop readiness replanning.
+        - [**8-Week Adaptation & Group-Interval Narrowing (`adaptation_priors.py`) →**](./priors/) — Explore how replacing `null` traits (`Sex`, `Age`, `Cohort`, `VO2max`, `Resting HR`, `Type I %`) narrows `models/priors.yaml` group intervals across an 8-week concurrent, cycling, or heavy resistance block.
+        - **Individual-Participant Biopsy Cohorts:**
+          [Pataky et al. 2025 (HIIT vs. RT)](./papers/pataky_2025_hiit_vs_rt_individual/) ·
+          [Botella et al. 2025 (MICT vs. SIT MitoVD)](./papers/botella_2025_mict_vs_sit_individual/) ·
+          [Moesgaard et al. 2026 (Fiber Hypertrophy)](./papers/moesgaard_2026_individual_hypertrophy/) ·
+          [Seaborne et al. 2018 (Loading/Detraining/Retraining)](./papers/seaborne_2018_individual_retraining/)
 
         ### Using Your Own AI in Sandbox Mode (`marimo edit`)
         When running inside a live sandbox (`marimo edit`), click the **Settings (⚙️) → AI** menu in the top-right corner and paste your **OpenAI, Anthropic, or Google Gemini API key**. `.marimo.toml` pre-loads full model context so you can ask your AI to run custom training blocks, perturb `adaptation.ant` kinetics, or plot acute lactate/PCr dynamics.
