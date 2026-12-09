@@ -7,6 +7,7 @@ name = "wob-human-physiology"
 version = "0.1.0"
 description = "Mechanistic Antimony/RoadRunner human exercise physiology, daily training adaptation ODEs, population priors, and Marimo apps."
 readme = "README.md"
+license = {text = "AGPL-3.0-only"}
 requires-python = ">=3.10"
 dependencies = [
     "tellurium>=2.2.11",

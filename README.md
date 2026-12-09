@@ -42,3 +42,12 @@ marimo run notebooks/adaptation_priors.py
 # Or launch the full reactive Marimo lab (with BYO-AI assistant):
 marimo edit notebooks/
 ```
+
+## License
+
+Copyright © Paul Costea (`CosteaPaul`).
+
+Licensed under the **GNU Affero General Public License v3.0 (`AGPL-3.0-only`)** — see [`LICENSE`](./LICENSE). Free for open-source, academic, educational, and personal use; any network/SaaS deployment or derivative work must release its complete source code under AGPL-3.0.
+
+For **commercial or proprietary licensing** without AGPL-3.0 copyleft obligations, contact Paul Costea via [GitHub (`@CosteaPaul`)](https://github.com/CosteaPaul). See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for contributor licensing terms.
+
