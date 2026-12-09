@@ -29,15 +29,17 @@ def _():
         sample_adaptation_parameter_overrides,
     )
 
+    r_adapt_shared = load_adaptation_model()
+
     return (
         SEGMENTS,
         TrainingPhase,
         TrainingProgram,
         alt,
-        load_adaptation_model,
         mo,
         np,
         pd,
+        r_adapt_shared,
         resolve_initial_state,
         resolve_prior,
         sample_adaptation_parameter_overrides,
@@ -101,16 +103,16 @@ def _(mo):
     )
 
     ui_know_age = mo.ui.checkbox(value=False, label="Know Age?")
-    ui_age = mo.ui.slider(18, 65, value=32, step=1, label="Age (yr)")
+    ui_age = mo.ui.slider(18, 65, value=32, step=1, label="Age (yr)", debounce=True)
 
     ui_know_vo2 = mo.ui.checkbox(value=False, label="Measure VO2max?")
-    ui_vo2 = mo.ui.slider(28.0, 65.0, value=48.0, step=0.5, label="VO2max (mL/kg/min)")
+    ui_vo2 = mo.ui.slider(28.0, 65.0, value=48.0, step=0.5, label="VO2max (mL/kg/min)", debounce=True)
 
     ui_know_hr = mo.ui.checkbox(value=False, label="Measure Resting HR?")
-    ui_hr = mo.ui.slider(42.0, 85.0, value=58.0, step=1.0, label="Resting HR (bpm)")
+    ui_hr = mo.ui.slider(42.0, 85, value=58.0, step=1.0, label="Resting HR (bpm)", debounce=True)
 
     ui_know_alpha = mo.ui.checkbox(value=False, label="Measure Type I % (biopsy)?")
-    ui_alpha = mo.ui.slider(0.25, 0.80, value=0.52, step=0.01, label="VL Type I Fraction")
+    ui_alpha = mo.ui.slider(0.25, 0.80, value=0.52, step=0.01, label="VL Type I Fraction", debounce=True)
 
     controls = mo.vstack([
         mo.hstack([ui_program, ui_sex, ui_cohort], justify="start", gap=1.5),
@@ -214,9 +216,9 @@ def _(
     SEGMENTS,
     TrainingPhase,
     TrainingProgram,
-    load_adaptation_model,
     np,
     pd,
+    r_adapt_shared,
     resolve_initial_state,
     resolve_prior,
     sample_adaptation_parameter_overrides,
@@ -272,8 +274,9 @@ def _(
             ],
         )
 
-    def run_mc_adaptation(prog, cohort_name, priors_dict, seed=42, n_mc=60):
-        _r = load_adaptation_model()
+    def run_mc_adaptation(prog, cohort_name, priors_dict, seed=42, n_mc=50):
+        _r = r_adapt_shared
+        _r.resetToOrigin()
         _param_keys = ["k_vo2_syn", "k_vo2_decay", "f_muscle_FFM"]
         for _seg in SEGMENTS:
             _param_keys.extend([
@@ -296,41 +299,42 @@ def _(
         _rng = np.random.default_rng(seed)
         _weeks_grid = np.arange(0, 9, dtype=float)
         _out_cols = ["VO2_max_scale", "M_legs_A_CSA_total", "legs_Vv_mito", "HR_rest"]
+        _r.timeCourseSelections = ["time", *_out_cols]
         _trajs = {c: np.zeros((n_mc, len(_weeks_grid))) for c in _out_cols}
         _ph = prog.phases[0]
         _shares = _ph.modality_shares()
+        _static_stim = {}
+        for _seg in SEGMENTS:
+            _static_stim[f"w_aero_{_seg}"] = float(_shares.get(_seg, 0.0))
+            _static_stim[f"resist_load_{_seg}"] = float(_ph.resistance_load.get(_seg, 0.0))
+            _static_stim[f"resist_sets_{_seg}"] = float(_ph.resistance_sets_norm.get(_seg, 0.0))
+        _static_stim["aero_intensity"] = float(_ph.aerobic_intensity)
+        _static_stim["aero_session_min"] = float(_ph.aerobic_duration_min or 0.0)
+        _static_stim["aero_sessions_per_wk"] = float(_ph.aerobic_sessions_per_week or 0.0)
+        _static_stim["aero_min_per_day"] = float(_ph.aerobic_duration_min or 0.0) * float(_ph.aerobic_sessions_per_week or 0.0) / 7.0
+        _static_stim["aero_prog_overload"] = 1.0 if _ph.progressive_overload else 0.0
 
         for _i in range(n_mc):
-            _r.resetAll()
-            for _k, _v in _base_init.items():
-                _r[_k] = float(_v)
-
+            _r.resetToOrigin()
             _vo2_draw = float(np.clip(_rng.normal(_vo2_pr["mean"], _vo2_pr["sd"]), 22.0, 80.0)) if _vo2_pr["sd"] > 0 else _vo2_pr["mean"]
             _hr_draw = float(np.clip(_rng.normal(_hr_pr["mean"], _hr_pr["sd"]), 38.0, 100.0)) if _hr_pr["sd"] > 0 else _hr_pr["mean"]
             _alpha_draw = float(np.clip(_rng.normal(_alpha_pr["mean"], _alpha_pr["sd"]), 0.20, 0.85)) if _alpha_pr["sd"] > 0 else _alpha_pr["mean"]
 
             _vo2_scale = _vo2_draw / 43.2
-            _r["VO2_max_scale"] = _vo2_scale
-            _r["VO2_max_basal"] = _vo2_scale
-            _r["HR_rest"] = _hr_draw
-            _r["HR_rest_basal"] = _hr_draw
-
             _k_ovr = sample_adaptation_parameter_overrides(_rng, _base_defaults, sample_alpha_slow=False)
-            for _k, _v in _k_ovr.items():
-                _r[_k] = float(_v)
-            _r["M_legs_alpha_slow"] = _alpha_draw
+            _all_ovr = {
+                **_base_init,
+                **_k_ovr,
+                **_static_stim,
+                "VO2_max_scale": _vo2_scale,
+                "VO2_max_basal": _vo2_scale,
+                "HR_rest": _hr_draw,
+                "HR_rest_basal": _hr_draw,
+                "M_legs_alpha_slow": _alpha_draw,
+            }
+            _r.setValues(list(_all_ovr.keys()), [float(v) for v in _all_ovr.values()])
 
-            for _seg in SEGMENTS:
-                _r[f"w_aero_{_seg}"] = float(_shares.get(_seg, 0.0))
-                _r[f"resist_load_{_seg}"] = float(_ph.resistance_load.get(_seg, 0.0))
-                _r[f"resist_sets_{_seg}"] = float(_ph.resistance_sets_norm.get(_seg, 0.0))
-            _r.aero_intensity = float(_ph.aerobic_intensity)
-            _r.aero_session_min = float(_ph.aerobic_duration_min or 0.0)
-            _r.aero_sessions_per_wk = float(_ph.aerobic_sessions_per_week or 0.0)
-            _r.aero_min_per_day = float(_ph.aerobic_duration_min or 0.0) * float(_ph.aerobic_sessions_per_week or 0.0) / 7.0
-            _r.aero_prog_overload = 1.0 if _ph.progressive_overload else 0.0
-
-            _sim = _r.simulate(0.0, 56.0, len(_weeks_grid), ["time"] + _out_cols)
+            _sim = _r.simulate(0.0, 56.0, len(_weeks_grid))
             for _j, _c in enumerate(_out_cols, start=1):
                 _trajs[_c][_i, :] = _sim[:, _j]
 

@@ -97,16 +97,16 @@ def _(OBJECTIVE_PROFILES, PLANNER_MODALITIES, mo):
         label="Current Fitness Level",
     )
     ui_know_age = mo.ui.checkbox(value=False, label="Know Age?")
-    ui_age = mo.ui.slider(18, 70, value=30, step=1, label="Age (yr)")
+    ui_age = mo.ui.slider(18, 70, value=30, step=1, label="Age (yr)", debounce=True)
 
     ui_know_vo2 = mo.ui.checkbox(value=False, label="Know VO2max (watch/lab)?")
-    ui_vo2 = mo.ui.slider(26.0, 90.0, value=62.0, step=0.5, label="VO2max (mL/kg/min)")
+    ui_vo2 = mo.ui.slider(26.0, 90.0, value=62.0, step=0.5, label="VO2max (mL/kg/min)", debounce=True)
 
     ui_know_hr_rest = mo.ui.checkbox(value=False, label="Know Resting HR?")
-    ui_hr_rest = mo.ui.slider(38.0, 88.0, value=50.0, step=1.0, label="Resting HR (bpm)")
+    ui_hr_rest = mo.ui.slider(38.0, 88.0, value=50.0, step=1.0, label="Resting HR (bpm)", debounce=True)
 
     ui_know_hr_max = mo.ui.checkbox(value=False, label="Know Max HR?")
-    ui_hr_max = mo.ui.slider(150.0, 210.0, value=192.0, step=1.0, label="Max HR (bpm)")
+    ui_hr_max = mo.ui.slider(150.0, 210.0, value=192.0, step=1.0, label="Max HR (bpm)", debounce=True)
 
     # --- Goal & Schedule Constraints ---
     _mod_options = {v["label"]: k for k, v in PLANNER_MODALITIES.items()}
@@ -123,9 +123,9 @@ def _(OBJECTIVE_PROFILES, PLANNER_MODALITIES, mo):
         label="Training Goal",
     )
 
-    ui_weeks = mo.ui.slider(4, 16, value=8, step=1, label="Block Length (weeks)")
-    ui_sessions = mo.ui.slider(2, 7, value=6, step=1, label="Max Sessions / Week")
-    ui_duration = mo.ui.slider(30, 180, value=120, step=15, label="Max Session Duration (min)")
+    ui_weeks = mo.ui.slider(4, 16, value=8, step=1, label="Block Length (weeks)", debounce=True)
+    ui_sessions = mo.ui.slider(2, 7, value=6, step=1, label="Max Sessions / Week", debounce=True)
+    ui_duration = mo.ui.slider(30, 180, value=120, step=15, label="Max Session Duration (min)", debounce=True)
     ui_taper = mo.ui.checkbox(value=True, label="Include 1-Week Supercompensation Taper")
     ui_guardrail = mo.ui.dropdown(
         options={
@@ -223,7 +223,7 @@ def _(
     )
 
     computed_plan = compute_vo2max_plan(athlete_in, constraints)
-    mc_results = run_plan_mc_uncertainty(computed_plan, n_samples=55, seed=42)
+    mc_results = run_plan_mc_uncertainty(computed_plan, n_samples=35, seed=42)
     return computed_plan, mc_results
 
 
@@ -311,8 +311,9 @@ def _(computed_plan, mo):
         value=min(4, max(1, computed_plan.constraints.total_weeks - 1)),
         step=1,
         label="Check-In Week",
+        debounce=True,
     )
-    ui_fb_sleep = mo.ui.slider(-10, 5, value=-8, step=1, label="Sleep / Readiness Score Δ (-10 = awful, 0 = normal)")
+    ui_fb_sleep = mo.ui.slider(-10, 5, value=-8, step=1, label="Sleep / Readiness Score Δ (-10 = awful, 0 = normal)", debounce=True)
     ui_fb_session = mo.ui.dropdown(
         options={
             "As planned": "as_planned",

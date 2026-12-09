@@ -38,24 +38,22 @@ def _get_adaptation_model(r_adapt=None):
     if r_adapt is not None:
         return r_adapt
     if _CACHED_ADAPTATION_MODEL is None:
-        _r = load_adaptation_model()
-        _tunable = {}
-        for _pid in _r.model.getGlobalParameterIds():
-            _v = float(_r[_pid])
-            try:
-                _r[_pid] = _v
-                _tunable[_pid] = _v
-            except RuntimeError:
-                pass
-        _init_sp = {sid: float(_r[sid]) for sid in _r.model.getFloatingSpeciesIds()}
-        _CACHED_ADAPTATION_MODEL = (_r, _tunable, _init_sp)
-    _r, _tunable, _init_sp = _CACHED_ADAPTATION_MODEL
-    _r.resetAll()
-    for _k, _v in _tunable.items():
-        _r[_k] = _v
-    for _k, _v in _init_sp.items():
-        _r[_k] = _v
-    return _r
+        _CACHED_ADAPTATION_MODEL = load_adaptation_model()
+    return _CACHED_ADAPTATION_MODEL
+
+
+def _planner_tracked_keys(primary_seg: str) -> Tuple[str, ...]:
+    return (
+        "VO2_max_scale",
+        "Modality_Vv_mito",
+        "Maintained_Power_scale",
+        "HR_rest",
+        f"{primary_seg}_Q_mito",
+        "Overtraining_load",
+        "Additive_Scope",
+        "SusMS_ceiling",
+        "Systemic_Adaptation_Eff",
+    )
 
 
 DAY_NAMES = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -609,6 +607,7 @@ def _safe_simulate(
     cohort: str,
     initial_state: Dict[str, float],
     steps_per_day: int = 1,
+    tracked_keys: Optional[Sequence[str]] = None,
 ) -> Optional[Dict[str, Any]]:
     try:
         return simulate_training_program(
@@ -617,6 +616,8 @@ def _safe_simulate(
             cohort=cohort,
             initial_state=initial_state,
             steps_per_day=steps_per_day,
+            tracked_keys=tracked_keys,
+            include_snapshots=False,
         )
     except RuntimeError:
         return None
@@ -638,6 +639,7 @@ def compute_vo2max_plan(
     resolved = resolve_generic_athlete_priors(athlete_in, observations=observations)
     init_state = build_initial_state_from_priors(resolved)
     primary_seg = PLANNER_MODALITIES[constraints.modality_key]["primary_segment"]
+    fast_keys = _planner_tracked_keys(primary_seg)
     r = _get_adaptation_model(r_adapt)
 
     base_wk, build_wk, taper_wk = _phase_week_split(constraints.total_weeks, constraints.include_taper)
@@ -666,7 +668,7 @@ def compute_vo2max_plan(
                 w_build = build_weekly_microcycle(max_s, h_build, "Z5_VO2MAX", filler, max_d)
                 weeks = [w_base] * base_wk + [w_build] * build_wk + ([taper_week] * taper_wk if taper_wk else [])
                 prog = _assemble_program_from_weeks("Candidate Plan", weeks, constraints.modality_key)
-                sim = _safe_simulate(prog, r, resolved.cohort_effective, init_state, steps_per_day=1)
+                sim = _safe_simulate(prog, r, resolved.cohort_effective, init_state, steps_per_day=1, tracked_keys=fast_keys)
                 if sim is None:
                     continue
                 sc, guard = _score_simulation(
@@ -766,7 +768,7 @@ def compute_vo2max_plan(
     for b_name, bw1, bw2, bwt in bench_defs:
         b_weeks = [bw1] * base_wk + [bw2] * build_wk + ([bwt] * taper_wk if taper_wk else [])
         b_prog = _assemble_program_from_weeks(b_name, b_weeks, constraints.modality_key)
-        b_sim = _safe_simulate(b_prog, r, resolved.cohort_effective, init_state, steps_per_day=1)
+        b_sim = _safe_simulate(b_prog, r, resolved.cohort_effective, init_state, steps_per_day=1, tracked_keys=fast_keys)
         if b_sim is None:
             continue
         _, b_guard = _score_simulation(
@@ -909,7 +911,10 @@ def replan_next_week_from_feedback(
                 if (ot_after > 0.28 or q_after < 0.90) and cand_wk[0][0] == "Z5_VO2MAX":
                     cand_wk = cand_wk[2:] + cand_wk[:2]
                 prog_7d = _assemble_program_from_weeks("Replan 7d", [cand_wk], plan.constraints.modality_key)
-                sim_7d = _safe_simulate(prog_7d, r, plan.priors.cohort_effective, state_now, steps_per_day=1)
+                sim_7d = _safe_simulate(
+                    prog_7d, r, plan.priors.cohort_effective, state_now,
+                    steps_per_day=1, tracked_keys=_planner_tracked_keys(seg),
+                )
                 if sim_7d is None:
                     continue
                 sc, _ = _score_simulation(
@@ -976,7 +981,7 @@ def run_plan_mc_uncertainty(
             f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
             f"M_{seg}_k_aero_neural",
         ])
-    r.resetAll()
+    r.resetToOrigin()
     base_defaults = {k: float(r[k]) for k in param_keys}
 
     total_weeks = int(plan.constraints.total_weeks)
@@ -1021,10 +1026,16 @@ def run_plan_mc_uncertainty(
                 init_ovr.update(k_ovr)
                 init_ovr["M_legs_alpha_slow"] = alpha_d
 
-            sim = _safe_simulate(plan.program, r, plan.priors.cohort_effective, init_ovr, steps_per_day=1)
+            sim = _safe_simulate(
+                plan.program, r, plan.priors.cohort_effective, init_ovr,
+                steps_per_day=1, tracked_keys=tracked,
+            )
             if sim is None:
                 r_fresh = load_adaptation_model()
-                sim = _safe_simulate(plan.program, r_fresh, plan.priors.cohort_effective, init_ovr, steps_per_day=1)
+                sim = _safe_simulate(
+                    plan.program, r_fresh, plan.priors.cohort_effective, init_ovr,
+                    steps_per_day=1, tracked_keys=tracked,
+                )
             if sim is None:
                 continue
             t_wk = sim["time_weeks"]

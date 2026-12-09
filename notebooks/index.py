@@ -22,8 +22,10 @@ def _():
 
     from wob_physio import load_global_model, load_model_priors
 
+    r_global = load_global_model()
+    r_global.timeCourseSelections = ["time", "[B_lactate]", "HR", "[M_legs_Fast_PCr]", "[M_legs_Slow_PCr]"]
     sandbox_url = os.getenv("WOB_SANDBOX_URL", "").strip()
-    return alt, load_global_model, load_model_priors, mo, np, os, pd, sandbox_url
+    return alt, load_model_priors, mo, np, os, pd, r_global, sandbox_url
 
 
 @app.cell(hide_code=True)
@@ -76,13 +78,11 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(alt, load_global_model, mo, pd, ui_minutes, ui_mito, ui_power):
-    _r = load_global_model()
-    _r.resetAll()
-    _r.athlete_mito_scale = float(ui_mito.value)
-    _r.GlobalPower = float(ui_power.value)
-    _cols = ["time", "[B_lactate]", "HR", "[M_legs_Fast_PCr]", "[M_legs_Slow_PCr]"]
-    _sim = _r.simulate(0.0, float(ui_minutes.value), 120, _cols)
+def _(alt, mo, pd, r_global, ui_minutes, ui_mito, ui_power):
+    r_global.resetToOrigin()
+    r_global.athlete_mito_scale = float(ui_mito.value)
+    r_global.GlobalPower = float(ui_power.value)
+    _sim = r_global.simulate(0.0, float(ui_minutes.value), 120)
     _df = pd.DataFrame(_sim, columns=["Time (min)", "Blood Lactate (mM)", "Heart Rate (bpm)", "Fast-Pool PCr (mM)", "Slow-Pool PCr (mM)"])
 
     _c_lac = (

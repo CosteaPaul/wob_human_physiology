@@ -240,72 +240,12 @@ class TrainingProgram:
         return cls(name=str(spec.get("name", "Training Program")), phases=phases)
 
 
-# Cache pristine parameter + floating-species values per RoadRunner id() so repeated
-# simulate_training_program(..., r_adapt=r) calls never leak modified initial conditions!
-_PRISTINE_ADAPT_DEFAULTS: Dict[int, Tuple[Dict[str, float], Dict[str, float]]] = {}
-
-
 def _reset_roadrunner_pristine(r_adapt) -> None:
-    rid = id(r_adapt)
-    if rid not in _PRISTINE_ADAPT_DEFAULTS:
-        r_ref = load_adaptation_model()
-        tunable: Dict[str, float] = {}
-        for pid in r_ref.model.getGlobalParameterIds():
-            val = float(r_ref[pid])
-            try:
-                r_ref[pid] = val
-                tunable[pid] = val
-            except RuntimeError:
-                pass
-        init_sp = {sid: float(r_ref[sid]) for sid in r_ref.model.getFloatingSpeciesIds()}
-        _PRISTINE_ADAPT_DEFAULTS[rid] = (tunable, init_sp)
-
-    tunable, init_sp = _PRISTINE_ADAPT_DEFAULTS[rid]
-    r_adapt.resetAll()
-    for k, v in tunable.items():
-        r_adapt[k] = v
-    for k, v in init_sp.items():
-        r_adapt[k] = v
+    r_adapt.resetToOrigin()
 
 
-def simulate_training_program(
-    program: TrainingProgram,
-    r_adapt=None,
-    cohort: Optional[str] = None,
-    athlete: Optional[Any] = None,
-    initial_state: Optional[Dict[str, float]] = None,
-    steps_per_day: int = 4,
-) -> Dict[str, Any]:
-    """Simulate a ``TrainingProgram`` through ``models/adaptation.ant``.
-
-    Initializes the athlete's baseline state from ``cohort`` (e.g. ``'untrained'``,
-    ``'trained'``, ``'elite'``), ``athlete`` (``AthleteProfile`` or JSON path),
-    and/or explicit ``initial_state`` overrides.
-
-    Returns a dictionary containing:
-    - ``cohort``: Baseline cohort name used
-    - ``initial_state``: Dict of baseline state at day 0
-    - ``time_days``: 1D array of time in days
-    - ``time_weeks``: 1D array of time in weeks
-    - ``trajectory``: Dict of time-series arrays for key adaptation variables
-    - ``final_state``: Dict of final adapted per-muscle & systemic values
-    - ``fold_changes``: Dict of relative fold changes (final / initial) for key readouts
-    - ``phase_snapshots``: List of snapshot dicts at the end of each ``TrainingPhase``
-    """
-    if r_adapt is None:
-        r_adapt = load_adaptation_model()
-    else:
-        _reset_roadrunner_pristine(r_adapt)
-
-    resolved_init = resolve_initial_state(
-        cohort=cohort,
-        athlete=athlete,
-        overrides=initial_state,
-    )
-    for k, v in resolved_init.items():
-        r_adapt[k] = float(v)
-
-    tracked_keys = [
+_DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
+    [
         "VO2_max_scale",
         "VO2_max_cap",
         "SV_scale",
@@ -322,8 +262,10 @@ def simulate_training_program(
         "Overtraining_load",
         "Systemic_Adaptation_Eff",
     ]
-    for seg in SEGMENTS:
-        tracked_keys.extend([
+    + [
+        k
+        for seg in SEGMENTS
+        for k in (
             f"M_{seg}_Slow_V_mito",
             f"M_{seg}_Fast_V_mito",
             f"M_{seg}_Slow_A_CSA",
@@ -340,57 +282,143 @@ def simulate_training_program(
             f"M_{seg}_Cap_density",
             f"{seg}_MaxPower",
             f"{seg}_AeroCap",
-        ])
+        )
+    ]
+)
 
-    t_all: List[float] = [0.0]
-    series: Dict[str, List[float]] = {k: [float(r_adapt[k])] for k in tracked_keys}
+
+def simulate_training_program(
+    program: TrainingProgram,
+    r_adapt=None,
+    cohort: Optional[str] = None,
+    athlete: Optional[Any] = None,
+    initial_state: Optional[Dict[str, float]] = None,
+    steps_per_day: int = 4,
+    tracked_keys: Optional[Sequence[str]] = None,
+    include_snapshots: bool = True,
+) -> Dict[str, Any]:
+    """Simulate a ``TrainingProgram`` through ``models/adaptation.ant``.
+
+    Initializes the athlete's baseline state from ``cohort`` (e.g. ``'untrained'``,
+    ``'trained'``, ``'elite'``), ``athlete`` (``AthleteProfile`` or JSON path),
+    and/or explicit ``initial_state`` overrides.
+    """
+    if r_adapt is None:
+        r_adapt = load_adaptation_model()
+    else:
+        r_adapt.resetToOrigin()
+
+    resolved_init = resolve_initial_state(
+        cohort=cohort,
+        athlete=athlete,
+        overrides=initial_state,
+    )
+    if resolved_init:
+        r_adapt.setValues(list(resolved_init.keys()), [float(v) for v in resolved_init.values()])
+
+    keys_tuple = tuple(tracked_keys) if tracked_keys is not None else _DEFAULT_TRACKED_KEYS
+    if getattr(r_adapt, "_cached_tc_keys", None) != keys_tuple:
+        r_adapt.timeCourseSelections = ["time", *keys_tuple]
+        r_adapt._cached_tc_keys = keys_tuple
+
+    # Bulk C++ initial readout of all selected columns in one SWIG call
+    init_vals = np.asarray(r_adapt.getSelectedValues(), dtype=float)[1:]
+    init_row = np.empty((1, 1 + len(keys_tuple)), dtype=float)
+    init_row[0, 0] = 0.0
+    init_row[0, 1:] = init_vals
+    blocks: List[np.ndarray] = [init_row]
     phase_snapshots: List[Dict[str, Any]] = []
 
+    # When phase_snapshots are not requested, coalesce consecutive phases with identical stimulus
+    if not include_snapshots and len(program.phases) > 1:
+        exec_phases: List[Tuple[TrainingPhase, float]] = []
+        for ph in program.phases:
+            d = ph.duration_days
+            if d <= 0:
+                continue
+            if exec_phases:
+                prev_ph, prev_d = exec_phases[-1]
+                if (
+                    not ph.progressive_overload
+                    and not prev_ph.progressive_overload
+                    and ph.modality == prev_ph.modality
+                    and ph.custom_modality_shares == prev_ph.custom_modality_shares
+                    and ph.aerobic_intensity == prev_ph.aerobic_intensity
+                    and (ph.aerobic_duration_min or 0.0) == (prev_ph.aerobic_duration_min or 0.0)
+                    and (ph.aerobic_sessions_per_week or 0.0) == (prev_ph.aerobic_sessions_per_week or 0.0)
+                    and ph.resistance_load == prev_ph.resistance_load
+                    and ph.resistance_sets_norm == prev_ph.resistance_sets_norm
+                ):
+                    exec_phases[-1] = (prev_ph, prev_d + d)
+                    continue
+            exec_phases.append((ph, d))
+    else:
+        exec_phases = [(ph, ph.duration_days) for ph in program.phases]
+
+    prev_shares: Optional[Dict[str, float]] = None
+    prev_rload: Optional[Dict[str, float]] = None
+    prev_rsets: Optional[Dict[str, float]] = None
+    prev_aero: Optional[Tuple[float, float, float, float]] = None
+
     t_cur = 0.0
-    for phase in program.phases:
+    last_vals = init_vals
+    for phase, days in exec_phases:
         shares = phase.modality_shares()
-        for seg in SEGMENTS:
-            r_adapt[f"w_aero_{seg}"] = float(shares.get(seg, 0.0))
-            r_adapt[f"resist_load_{seg}"] = float(phase.resistance_load.get(seg, 0.0))
-            r_adapt[f"resist_sets_{seg}"] = float(phase.resistance_sets_norm.get(seg, 0.0))
+        if shares != prev_shares:
+            for seg in SEGMENTS:
+                r_adapt[f"w_aero_{seg}"] = float(shares.get(seg, 0.0))
+            prev_shares = shares
+        if phase.resistance_load != prev_rload:
+            for seg in SEGMENTS:
+                r_adapt[f"resist_load_{seg}"] = float(phase.resistance_load.get(seg, 0.0))
+            prev_rload = phase.resistance_load
+        if phase.resistance_sets_norm != prev_rsets:
+            for seg in SEGMENTS:
+                r_adapt[f"resist_sets_{seg}"] = float(phase.resistance_sets_norm.get(seg, 0.0))
+            prev_rsets = phase.resistance_sets_norm
 
-        r_adapt.aero_intensity = float(phase.aerobic_intensity)
-        r_adapt.aero_session_min = float(phase.aerobic_duration_min or 0.0)
-        r_adapt.aero_sessions_per_wk = float(phase.aerobic_sessions_per_week or 0.0)
-        r_adapt.aero_min_per_day = (
-            float(phase.aerobic_duration_min or 0.0) * float(phase.aerobic_sessions_per_week or 0.0) / 7.0
-        )
-        r_adapt.aero_prog_overload = 1.0 if phase.progressive_overload else 0.0
+        a_int = float(phase.aerobic_intensity)
+        a_dur = float(phase.aerobic_duration_min or 0.0)
+        a_swk = float(phase.aerobic_sessions_per_week or 0.0)
+        a_pov = 1.0 if phase.progressive_overload else 0.0
+        aero_cfg = (a_int, a_dur, a_swk, a_pov)
+        if aero_cfg != prev_aero:
+            r_adapt.aero_intensity = a_int
+            r_adapt.aero_session_min = a_dur
+            r_adapt.aero_sessions_per_wk = a_swk
+            r_adapt.aero_min_per_day = a_dur * a_swk / 7.0
+            r_adapt.aero_prog_overload = a_pov
+            prev_aero = aero_cfg
 
-        days = phase.duration_days
         if days > 0:
             n_pts = max(2, int(round(days * steps_per_day)) + 1)
-            sim = r_adapt.simulate(t_cur, t_cur + days, n_pts, ["time"] + tracked_keys)
-            for row_idx in range(1, sim.shape[0]):
-                t_all.append(float(sim[row_idx, 0]))
-                for col_idx, k in enumerate(tracked_keys, start=1):
-                    series[k].append(float(sim[row_idx, col_idx]))
+            sim = np.asarray(r_adapt.simulate(t_cur, t_cur + days, n_pts), dtype=float)
+            blocks.append(sim[1:, :])
+            last_vals = sim[-1, 1:]
             t_cur += days
 
-        snap = {k: float(r_adapt[k]) for k in tracked_keys}
-        snap["phase_name"] = phase.name
-        snap["time_days"] = t_cur
-        snap["time_weeks"] = t_cur / 7.0
-        phase_snapshots.append(snap)
+        if include_snapshots:
+            snap = {k: float(last_vals[idx]) for idx, k in enumerate(keys_tuple)}
+            snap["phase_name"] = phase.name
+            snap["time_days"] = t_cur
+            snap["time_weeks"] = t_cur / 7.0
+            phase_snapshots.append(snap)
 
-    init_snapshot = {k: float(series[k][0]) for k in tracked_keys}
-    final_state = {k: float(r_adapt[k]) for k in tracked_keys}
+    mat = np.vstack(blocks) if len(blocks) > 1 else init_row
+    t_arr = mat[:, 0]
+    init_snapshot = {k: float(init_vals[idx]) for idx, k in enumerate(keys_tuple)}
+    final_state = {k: float(last_vals[idx]) for idx, k in enumerate(keys_tuple)}
     fold_changes = {
-        k: float(final_state[k]) / max(float(init_snapshot[k]), 1e-9)
-        for k in tracked_keys
+        k: float(last_vals[idx]) / max(float(init_vals[idx]), 1e-9)
+        for idx, k in enumerate(keys_tuple)
     }
     return {
         "program_name": program.name,
-        "cohort": cohort or (getattr(athlete, "fitness_cohort", None) if athlete is not None else "untrained"),
+        "cohort": cohort or (_athlete_attr(athlete, "fitness_cohort") if athlete is not None else "untrained") or "untrained",
         "initial_state": init_snapshot,
-        "time_days": np.array(t_all, dtype=float),
-        "time_weeks": np.array(t_all, dtype=float) / 7.0,
-        "trajectory": {k: np.array(v, dtype=float) for k, v in series.items()},
+        "time_days": t_arr,
+        "time_weeks": t_arr / 7.0,
+        "trajectory": {k: mat[:, idx + 1] for idx, k in enumerate(keys_tuple)},
         "final_state": final_state,
         "fold_changes": fold_changes,
         "phase_snapshots": phase_snapshots,
