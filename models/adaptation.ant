@@ -244,10 +244,11 @@ model AdaptationMuscleModule()
     // Intrinsic mitochondrial respiratory quality Q_mito [0.35, 1.0] (Flockhart 2021; Cardinale 2021):
     // 1.0 = healthy/rested; transiently depressed by excess severe-domain or near-ceiling ROS
     // (aconitase oxidation) while mitochondrial mass V_mito stays intact, recovering on taper (t_1/2 ~ 2-3 d).
-    Q_mito  = 1.0;
-    k_q_dmg = 2.60;  // Oxidative mitochondrial quality impairment rate per unit excess ROS (day^-1)
-    k_q_rec = 0.30;  // Mitochondrial quality-control / LON-protease recovery rate (day^-1, t_1/2 ~ 2.3 d)
-    Q_mito' = -k_q_dmg * ros_excess * max(0.0, Q_mito - 0.35) + k_q_rec * (1.0 - Q_mito);
+    Q_mito       = 1.0;
+    Q_mito_basal = 1.0;  // Chronic baseline intrinsic mitochondrial respiratory quality (Jacobs & Lundby 2013)
+    k_q_dmg = 2.60;      // Oxidative mitochondrial quality impairment rate per unit excess ROS (day^-1)
+    k_q_rec = 0.34;      // Mitochondrial quality-control / LON-protease recovery rate (day^-1, t_1/2 ~ 2.0 d)
+    Q_mito' = -k_q_dmg * ros_excess * max(0.0, Q_mito - 0.35 * Q_mito_basal) + k_q_rec * (Q_mito_basal - Q_mito);
 
     // Adapted whole-muscle peak mechanical power & sustainable aerobic capacity
     var MaxPower          := base_MaxPower * A_CSA_total;
@@ -410,7 +411,7 @@ model AthleteAdaptationModel()
     k_scope_ros       = 1.60;  // Scaling of near-ceiling glycolytic flux into excess ROS load
     k_ros_ot          = 1.20;  // Coupling of severe-domain excess ROS into systemic Overtraining_load
 
-    var glyc_burn         := dur_norm_global * c_cho_fast * Modality_GlycoFlux;
+    var glyc_burn         := dur_norm_global * c_cho_fast * Modality_GlycoFlux / max(1.0, Body_AeroCap^0.5);
     Glycogen'             = k_glyc_refill * (1.0 - Glycogen) - glyc_burn * Glycogen;
 
     // Smooth all non-differentiable hinges around ~0.02 width so CVODE never hits MXNCF stiffness on extreme MC draws
@@ -484,11 +485,12 @@ model AthleteAdaptationModel()
     VO2_max_basal   = 1.0;     // Individual's habitual/constitutional baseline VO2max set-point
     base_VO2_max    = 3.2;     // Baseline VO2_max_cap in models/main.ant
     k_vo2_syn       = 0.0096;  // Submaximal plasma-volume / central O2 adaptation rate (day^-1)
-    k_vo2_stretch   = 0.31;    // Ventricular wall-stretch eccentric remodeling rate near SV ceiling (day^-1, Laplace law)
+    k_vo2_stretch   = 0.40;    // Ventricular wall-stretch eccentric remodeling rate near SV ceiling (day^-1, Laplace law)
     theta_sv_0      = 0.84;    // Ventricular stroke-volume plateau / pericardial stretch onset (Gledhill 1994; Levine 2008)
     Km_dur_stretch  = 0.78;    // Half-saturation session duration (~23 min) for sustained ventricular stretch signaling
-    k_vo2_decay     = 0.0045;  // Slow central VO2max detraining decay rate (day^-1, Henriksson 1977)
-    gamma_vo2_dim   = 2.20;    // Exponent of central VO2max ceiling diminishing returns
+    k_vo2_decay     = 0.0032;  // Slow central VO2max detraining decay rate (day^-1, Henriksson 1977: +19% -> +16% over 6 wk)
+    R_vo2_submax_ceil  = 1.22; // Relative plasma-volume / preload saturation ratio above constitutional VO2_max_basal (Gledhill 1994)
+    R_vo2_stretch_ceil = 1.40; // Relative pericardial compliance / eccentric LV remodeling ceiling above VO2_max_basal (Levine 2008)
     k_ot_vo2_cat    = 0.062;   // Overtraining central VO2max regression rate when Overtraining_load > 0.35 (day^-1)
 
     var d_sv_plat       := VO2_max_scale - 1.0;
@@ -498,8 +500,11 @@ model AthleteAdaptationModel()
     var lv_wall_stretch := d_lv_pos^2;
     var dur_eff_central := freq_norm_global * (1.85 * sess_dur_global) / (0.85 + sess_dur_global);
     var dur_eff_stretch := freq_norm_global * (sess_dur_global^3) / (Km_dur_stretch^3 + sess_dur_global^3);
-    var submax_vo2_drv  := dur_eff_central * (aero_int_eff^1.35) / (max(0.5, VO2_max_scale)^gamma_vo2_dim);
-    var stretch_vo2_drv := (k_vo2_stretch / k_vo2_syn) * dur_eff_stretch * lv_wall_stretch / (max(0.5, VO2_max_scale)^gamma_vo2_dim);
+    var R_vo2_rel       := max(0.5, VO2_max_scale / max(0.5, VO2_max_basal));
+    var vo2_sub_head    := max(0.0, 1.0 - max(0.0, R_vo2_rel - 1.0) / (R_vo2_submax_ceil - 1.0));
+    var vo2_str_head    := max(0.0, 1.0 - max(0.0, R_vo2_rel - 1.0) / (R_vo2_stretch_ceil - 1.0));
+    var submax_vo2_drv  := dur_eff_central * (aero_int_eff^1.35) * vo2_sub_head;
+    var stretch_vo2_drv := (k_vo2_stretch / k_vo2_syn) * dur_eff_stretch * lv_wall_stretch * vo2_str_head;
     var central_cardio_drive := (submax_vo2_drv + stretch_vo2_drv) * Systemic_Adaptation_Eff;
     var d_vo2_floor     := VO2_max_scale - 0.85 * VO2_max_basal;
     var vo2_above_floor := 0.5 * (d_vo2_floor + sqrt(d_vo2_floor^2 + 0.0004));

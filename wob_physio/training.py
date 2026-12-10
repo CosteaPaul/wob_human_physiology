@@ -36,36 +36,42 @@ COHORT_BASELINES: Dict[str, Dict[str, float]] = {
         "A_CSA": 1.00,
         "Cap_ratio": 1.00,
         "VO2_max_scale": 1.00,
+        "Q_mito": 1.00,
     },
     "sedentary": {
         "V_mito": 0.92,
         "A_CSA": 0.95,
         "Cap_ratio": 0.94,
         "VO2_max_scale": 0.92,
+        "Q_mito": 1.00,
     },
     "untrained": {
         "V_mito": 1.00,
         "A_CSA": 1.00,
         "Cap_ratio": 1.00,
         "VO2_max_scale": 1.00,
+        "Q_mito": 1.00,
     },
     "recreationally_active": {
         "V_mito": 1.15,
         "A_CSA": 1.04,
         "Cap_ratio": 1.10,
         "VO2_max_scale": 1.08,
+        "Q_mito": 1.02,
     },
     "trained": {
         "V_mito": 1.45,
         "A_CSA": 1.12,
         "Cap_ratio": 1.30,
         "VO2_max_scale": 1.20,
+        "Q_mito": 1.10,
     },
     "elite": {
         "V_mito": 1.65,
         "A_CSA": 1.12,
         "Cap_ratio": 1.48,
-        "VO2_max_scale": 1.45,
+        "VO2_max_scale": 1.48,
+        "Q_mito": 1.24,
     },
 }
 
@@ -134,6 +140,9 @@ def resolve_initial_state(
         state[f"M_{seg}_Slow_A_CSA_basal"] = csa
         state[f"M_{seg}_Fast_A_CSA_basal"] = csa
         state[f"M_{seg}_Cap_ratio"] = cap
+        q_basal = float(preset.get("Q_mito", 1.0))
+        state[f"{seg}_Q_mito"] = q_basal
+        state[f"M_{seg}_Q_mito_basal"] = q_basal
 
     vo2_sc = _athlete_attr(prof, "vo2_max_scale")
     if vo2_sc is not None:
@@ -150,6 +159,10 @@ def resolve_initial_state(
     if overrides:
         for k, v in overrides.items():
             state[k] = float(v)
+    if "VO2_max_basal" not in (overrides or {}):
+        v0 = float(state["VO2_max_scale"])
+        r0 = 1.0 + 0.48 * max(0.0, v0 - 1.0)
+        state["VO2_max_basal"] = v0 / r0
     return state
 
 
