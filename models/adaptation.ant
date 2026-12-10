@@ -105,11 +105,11 @@ model AdaptationMuscleModule()
     alpha_slow    = 0.50;
     base_MaxPower = 216.0;
 
-    // --- Capillary-to-Fiber Ratio State (Hoppeler 1985: +26% in 6 wk cycling) ---
-    // Shear-stress & VEGF angiogenesis attenuates as capillary supply normalizes perfusion (~ 1 / Cap_ratio^1.2)
+    // --- Capillary-to-Fiber Ratio State (Hoppeler 1985: +26% in 6 wk; Coyle 1984: persists >84 d detraining) ---
+    // Shear-stress & VEGF angiogenesis attenuates as capillary supply normalizes perfusion (~ 1 / Cap_ratio^1.35)
     Cap_ratio     = 1.0;    // Normalized capillary-to-fiber ratio (1.0 = 1.26 C/F untrained baseline)
-    k_cap_syn     = 0.032;  // Angiogenesis rate constant (day^-1)
-    k_cap_decay   = 0.045;  // Capillary regression rate constant (day^-1)
+    k_cap_syn     = 0.0095; // Angiogenesis rate constant (day^-1)
+    k_cap_decay   = 0.008;  // Slow capillary regression rate (day^-1, t_1/2 ~ 87 d; Coyle 1984)
 
     // --- Daily Training Regimen Inputs to this Muscle ---
     var mod_share      = 0.48; // Fraction of whole-body aerobic exercise load borne by this muscle
@@ -179,7 +179,8 @@ model AdaptationMuscleModule()
     Fast_ot      := overtrain;
 
     // --- Shear-Stress & Metabolic VEGF Angiogenesis ODE ---
-    var dur_eff_cap := aero_freq_norm * (1.85 * aero_dur_norm) / (0.85 + aero_dur_norm);
+    // Shear-stress VEGF signaling scales across long endurance durations (Km ~ 84 min vs 30 min AMPK)
+    var dur_eff_cap := aero_freq_norm * (3.50 * aero_dur_norm) / (2.50 + aero_dur_norm);
     var muscle_aero_drive := (alpha_slow * Slow_u_aero + (1.0 - alpha_slow) * Fast_u_aero) * dur_eff_cap * int_factor * sys_eff;
     Cap_ratio' = k_cap_syn * (muscle_aero_drive / (max(0.5, Cap_ratio)^1.35)) - k_cap_decay * (Cap_ratio - 1.0);
 
@@ -384,8 +385,12 @@ model AthleteAdaptationModel()
     var excess_res_sets   := max(0.0, resist_sets_legs - 1.5) + max(0.0, resist_sets_lower_back - 1.5) + max(0.0, resist_sets_upper_back - 1.5) + max(0.0, resist_sets_arms - 1.5);
     var E_resist_cost     := c_resist_work_bmr * weighted_res_sets + c_resist_excess_bmr * (excess_res_sets^1.4);
 
-    // Unconstrained (Additive) Daily Metabolic Demand vs Constrained TEE (x BMR):
+    // Unconstrained (Additive) Daily Metabolic Demand vs Multi-Week Sustained Scope (Thurber & Pontzer 2019):
+    // The 2.5-3.0x BMR alimentary ceiling applies to multi-week sustained scope (~14 d), not single-day long rides.
     var Additive_Scope := SusMS_base_rest + E_aero_work + E_aero_repair + E_resist_cost;
+    SusMS_chronic      = 1.60;  // Rolling ~14-day sustained metabolic scope (x BMR)
+    k_susms_tau        = 0.07;  // ~14-day metabolic-scope averaging rate constant (day^-1)
+    SusMS_chronic'     = k_susms_tau * (Additive_Scope - SusMS_chronic);
 
     // 2c. Conserved Locomotor Muscle Glycogen Pool & Severe-Domain Mitochondrial ROS Stress
     //     (Brooks & Mercier 1994; Flockhart 2021; Cardinale 2021; Stoggl & Sperlich 2014):
@@ -409,7 +414,7 @@ model AthleteAdaptationModel()
     theta_ros_scav    = 0.28;  // Local antioxidant scavenging capacity per unit structural aerobic capacity
     theta_scope_ros   = 0.85;  // Fraction of SusMS_ceiling above which sustained glycolytic flux adds ROS stress
     k_scope_ros       = 1.60;  // Scaling of near-ceiling glycolytic flux into excess ROS load
-    k_ros_ot          = 1.20;  // Coupling of severe-domain excess ROS into systemic Overtraining_load
+    k_ros_ot          = 1.35;  // Coupling of severe-domain excess ROS into systemic Overtraining_load
 
     var glyc_burn         := dur_norm_global * c_cho_fast * Modality_GlycoFlux / max(1.0, Body_AeroCap^0.5);
     Glycogen'             = k_glyc_refill * (1.0 - Glycogen) - glyc_burn * Glycogen;
@@ -420,14 +425,14 @@ model AthleteAdaptationModel()
     var ros_severe        := dur_norm_global * (d_cp_pos^2);
     var d_ros_ex          := ros_severe - theta_ros_scav * max(0.75, Body_AeroCap);
     var ros_severe_excess := 0.5 * (d_ros_ex + sqrt(d_ros_ex^2 + 0.0004));
-    var d_scope_ros       := (Additive_Scope / max(1.0, SusMS_ceiling)) - theta_scope_ros;
+    var d_scope_ros       := (SusMS_chronic / max(1.0, SusMS_ceiling)) - theta_scope_ros;
     var d_scope_ros_pos   := 0.5 * (d_scope_ros + sqrt(d_scope_ros^2 + 0.0004));
     var ros_scope_excess  := k_scope_ros * (Modality_GlycoFlux / (0.04 + Modality_GlycoFlux)) * d_scope_ros_pos;
     var ros_excess_global := ros_severe_excess + ros_scope_excess;
 
     // Cumulative systemic overreaching / energy-reserve debt ODE (t_1/2 ~ 5 days):
     var glyc_stress        := k_glyc_ot * ((1.0 - Glycogen)^3);
-    var d_scope_ot         := Additive_Scope - (SusMS_ceiling - 0.08);
+    var d_scope_ot         := SusMS_chronic - (SusMS_ceiling - 0.08);
     var daily_scope_excess := 0.5 * (d_scope_ot + sqrt(d_scope_ot^2 + 0.0004));
     Overtraining_load' = k_ot_acc * (daily_scope_excess + k_ros_ot * ros_severe_excess + glyc_stress) - k_ot_clear * Overtraining_load;
 
