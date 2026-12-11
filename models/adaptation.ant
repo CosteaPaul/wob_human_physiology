@@ -49,7 +49,7 @@ model AdaptationPool()
     k_mito_decay  = 0.065;
     k_csa_syn     = 0.0031;
     k_csa_decay   = 0.0040;
-    k_interf      = 0.35;    // AMPK -> mTORC1 concurrent signaling inhibition
+    k_interf      = 0.85;    // AMPK -> mTORC1 concurrent signaling inhibition
     gamma_csa_dim = 1.50;    // Cross-bridge mechanical tension dilution as A_CSA expands
     k_ot_mito_cat = 0.008;
     k_ot_csa_cat  = 0.004;
@@ -107,7 +107,7 @@ model AdaptationMuscleModule()
     // concentrates into a smaller muscle fraction, and -> 0 smoothly when a segment is unloaded.
     K_focus       = 0.25;
     Km_dur_periph = 2.80;
-    S_sets_max    = 2.60;
+    S_sets_max    = 2.00;
 
     var w_mass     := base_MaxPower / max(1.0, ref_Total_Power);
     var r_mod      := max(0.0, w_aero) / max(0.01, w_mass);
@@ -175,6 +175,7 @@ model AdaptationMuscleModule()
     k_neural_syn       = 0.0068;
     k_neural_decay     = 0.015;
     k_aero_neural      = 0.72;
+    k_interf_neural    = 0.45;
     gamma_neural_dim   = 2.50;
     theta_neural_gate  = 0.94;
     gamma_neural_gate  = 4.00;
@@ -182,7 +183,7 @@ model AdaptationMuscleModule()
 
     var S_neural_res  := (alpha_slow * Slow_u_res + (1.0 - alpha_slow) * Fast_u_res) * sets_eff;
     var S_neural_aero := k_aero_neural * (0.25 * alpha_slow * Slow_u_aero + (1.0 - alpha_slow) * Fast_u_aero) * dur_eff * int_factor;
-    var S_neural      := (S_neural_res + S_neural_aero) * sys_eff;
+    var S_neural      := (S_neural_res / (1.0 + k_interf_neural * aero_drive) + S_neural_aero / (1.0 + 2.0 * S_neural_res)) * sys_eff;
     Neural_drive' = k_neural_syn * (S_neural / (max(0.75, Neural_drive)^gamma_neural_dim)) - k_neural_decay * (Neural_drive - Neural_drive_basal) - k_ot_neural_cat * overtrain * smooth_pos(Neural_drive - 0.80 * Neural_drive_basal, 0.02);
 
     var ngate_val    := min(1.0, (max(0.30, Neural_drive) / theta_neural_gate)^gamma_neural_gate);
@@ -284,7 +285,7 @@ model AthleteAdaptationModel()
     var E_aero_work   := c_aero_work_bmr * dur_norm_global * (aero_int_eff^1.2);
     var Mod_RelInt    := w_aero_legs * legs_RelInt + w_aero_lower_back * lower_back_RelInt + w_aero_upper_back * upper_back_RelInt + w_aero_arms * arms_RelInt;
     var E_aero_repair := c_aero_repair_bmr * dur_norm_global * (Mod_RelInt^2.6) / max(0.70, Body_AeroCap^1.10);
-    var E_resist_cost := c_resist_work_bmr * (legs_w_mass * ((resist_load_legs * resist_sets_legs)^1.5) + lower_back_w_mass * ((resist_load_lower_back * resist_sets_lower_back)^1.5) + upper_back_w_mass * ((resist_load_upper_back * resist_sets_upper_back)^1.5) + arms_w_mass * ((resist_load_arms * resist_sets_arms)^1.5));
+    var E_resist_cost := c_resist_work_bmr * (legs_w_mass * ((resist_load_legs * resist_sets_legs)^2.0) + lower_back_w_mass * ((resist_load_lower_back * resist_sets_lower_back)^2.0) + upper_back_w_mass * ((resist_load_upper_back * resist_sets_upper_back)^2.0) + arms_w_mass * ((resist_load_arms * resist_sets_arms)^2.0));
 
     var E_exercise             := E_aero_work + E_aero_repair + E_resist_cost;
     var Additive_Scope         := SusMS_base_rest + E_exercise;
@@ -305,7 +306,7 @@ model AthleteAdaptationModel()
     k_ros_ot           = 1.35;
     k_ot_acc           = 0.35;
     k_ot_clear         = 0.14;
-    k_ot_eff_suppress  = 0.55;
+    k_ot_eff_suppress  = 1.25;
     theta_ot_catabolic = 0.35;
     eps_smooth         = 0.02;
 
