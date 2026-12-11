@@ -343,26 +343,28 @@ def resolve_prior(
     tiers only if an exact ``(sex, age_group, fitness_cohort)`` group is absent.
     """
     if observations is None:
-        if param == "VO2max_rel" and priors_path == PRIORS_ARTIFACT_PATH:
-            from wob_physio.acute import resolve_fick_vo2max_prior
+        if priors_path == PRIORS_ARTIFACT_PATH:
+            from wob_physio.acute import DERIVED_BIOLOGICAL_PRIORS, resolve_derived_prior
 
-            q_sex = None if sex in (None, "all") else sex
-            q_ag = age_group if age_group is not None else (age_to_group(age_yr) if age_yr is not None else None)
-            if q_ag == "all":
-                q_ag = None
-            q_fc = None if fitness_cohort in (None, "all") else fitness_cohort
-            age_key = f"yr={float(age_yr):.1f}" if age_yr is not None else f"ag={q_ag}"
-            ckey = ("__fick__", 0, param, q_sex, age_key, q_fc)
-            if ckey in _RESOLVED_PRIOR_CACHE:
-                return _RESOLVED_PRIOR_CACHE[ckey]
-            prior = resolve_fick_vo2max_prior(
-                sex=q_sex or "all",
-                age_yr=age_yr,
-                fitness_cohort=q_fc or "all",
-                age_group=q_ag,
-            )
-            _RESOLVED_PRIOR_CACHE[ckey] = prior
-            return prior
+            if param in DERIVED_BIOLOGICAL_PRIORS:
+                q_sex = None if sex in (None, "all") else sex
+                q_ag = age_group if age_group is not None else (age_to_group(age_yr) if age_yr is not None else None)
+                if q_ag == "all":
+                    q_ag = None
+                q_fc = None if fitness_cohort in (None, "all") else fitness_cohort
+                age_key = f"yr={float(age_yr):.1f}" if age_yr is not None else f"ag={q_ag}"
+                ckey = ("__bio__", 0, param, q_sex, age_key, q_fc)
+                if ckey in _RESOLVED_PRIOR_CACHE:
+                    return _RESOLVED_PRIOR_CACHE[ckey]
+                prior = resolve_derived_prior(
+                    param,
+                    sex=q_sex or "all",
+                    age_yr=age_yr,
+                    fitness_cohort=q_fc or "all",
+                    age_group=q_ag,
+                )
+                _RESOLVED_PRIOR_CACHE[ckey] = prior
+                return prior
 
         if not priors_path.exists():
             return None

@@ -2,8 +2,10 @@
 
 from wob_physio.acute import (
     ACUTE_OUTPUTS,
+    DERIVED_BIOLOGICAL_PRIORS,
     AcuteObservation,
     AcuteStep,
+    resolve_derived_prior,
     resolve_fick_vo2max_prior,
     sample_biophysical_prior,
     sample_fick_population_prior,
@@ -63,6 +65,7 @@ __all__ = [
     "COHORT_BASELINES",
     "ComputedPlan",
     "DEFAULT_MEASUREMENT_CV",
+    "DERIVED_BIOLOGICAL_PRIORS",
     "GroupPrior",
     "MODALITY_SHARES",
     "MixturePrior",
@@ -94,6 +97,7 @@ __all__ = [
     "resolve_mixture_prior",
     "resolve_prior",
     "run_plan_mc_uncertainty",
+    "resolve_derived_prior",
     "resolve_fick_vo2max_prior",
     "sample_adaptation_parameter_overrides",
     "sample_biophysical_prior",

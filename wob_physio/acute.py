@@ -171,7 +171,27 @@ def sample_fick_population_prior(
     }
 
 
-def resolve_fick_vo2max_prior(
+DERIVED_BIOLOGICAL_PRIORS = (
+    "VO2max_rel",
+    "HR_50W",
+    "state3_resp",
+    "MaxPower_rowing",
+    "lp_1rm_kg",
+    "leg_press_1rm_rel",
+)
+
+_DERIVED_UNITS = {
+    "VO2max_rel": "mL/kg/min",
+    "HR_50W": "bpm",
+    "state3_resp": "pmol/s/mg",
+    "MaxPower_rowing": "W",
+    "lp_1rm_kg": "kg",
+    "leg_press_1rm_rel": "lb/kg_ffm",
+}
+
+
+def resolve_derived_prior(
+    param: str,
     sex: Optional[str] = "all",
     age_yr: Optional[float] = None,
     fitness_cohort: Optional[str] = "recreationally_active",
@@ -179,7 +199,9 @@ def resolve_fick_vo2max_prior(
     n_mc: int = 4000,
     seed: int = 42,
 ) -> PooledPrior:
-    """Return a mechanistic Fick pushforward ``PooledPrior`` for ``VO2max_rel``."""
+    """Resolve a derived functional observable prior from the shared latent biological draw."""
+    if param not in _DERIVED_UNITS:
+        raise ValueError(f"Unsupported derived biological prior: {param}")
     sx = "all" if sex in (None, "all") else sex
     rng = np.random.default_rng(seed)
 
@@ -204,7 +226,7 @@ def resolve_fick_vo2max_prior(
     for idx, fc in enumerate(cohorts):
         if fc not in _COHORT_FICK_LATENTS:
             raise ValueError(f"Unknown fitness_cohort: {fc}")
-        sv_base, bf_m, bf_f, mito_base, _ = _COHORT_FICK_LATENTS[fc]
+        sv_base, bf_m, bf_f, mito_base, hr_rest_base = _COHORT_FICK_LATENTS[fc]
         c_rng = np.random.default_rng(seed + 101 * idx)
         sub_ages = ages[idx * per_c : (idx + 1) * per_c]
         if len(sub_ages) < per_c:
@@ -214,39 +236,89 @@ def resolve_fick_vo2max_prior(
             is_male = c_rng.random(per_c) < 0.5
         else:
             is_male = np.full(per_c, sx_l in {"m", "male"})
+
         age_excess = np.maximum(0.0, sub_ages - 30.0)
         bf_age_shift = (0.0020 if fc in {"sedentary", "untrained"} else 0.0008) * age_excess
         hr_max = np.clip(c_rng.normal(208.0 - 0.7 * sub_ages, 7.0), 110.0, 225.0)
+        hr_rest = np.clip(c_rng.normal(hr_rest_base, 6.0, size=per_c), 38.0, hr_max - 30.0)
         hb = np.clip(c_rng.normal(np.where(is_male, 15.0, 13.4), 0.65), 10.0, 18.5)
         ffm_frac = np.clip(1.0 - c_rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03), 0.45, 0.95)
+        mass = np.clip(c_rng.normal(np.where(is_male, 75.0, 62.0), np.where(is_male, 8.0, 7.0), size=per_c), 42.0, 120.0)
+        ffm_kg = mass * ffm_frac
         sv_per_ffm = np.clip(
             c_rng.normal(sv_base * (1.0 - 0.0025 * age_excess), _FICK_SV_WITHIN_CV * sv_base, size=per_c),
             0.7,
             4.0,
         )
+        sv_max_ml = sv_per_ffm * ffm_kg
+        alpha_slow = np.clip(c_rng.normal(0.50, 0.08, size=per_c), 0.22, 0.82)
         mito = np.clip(c_rng.normal(mito_base, 0.12 * mito_base, size=per_c), 0.50, 2.60)
         e_o2 = _mito_to_e_o2(mito)
-        vo2_rel = sv_per_ffm * ffm_frac * hr_max * (0.0134 * hb * 0.97) * e_o2
-        chunks.append(vo2_rel)
+        vo2_abs = sv_max_ml * hr_max * (0.0134 * hb * 0.97) * e_o2 / 1000.0
+
+        if param == "VO2max_rel":
+            vals_c = 1000.0 * vo2_abs / mass
+        elif param == "HR_50W":
+            vo2_rest = 0.0035 * mass
+            vo2_50w = vo2_rest + 0.18 + 0.0105 * 50.0
+            f_vo2r = np.clip((vo2_50w - vo2_rest) / np.maximum(0.4, vo2_abs - vo2_rest), 0.0, 1.0)
+            f_hrr = np.clip(f_vo2r / 0.88, 0.0, 1.0)
+            vals_c = hr_rest + (hr_max - hr_rest) * f_hrr
+        elif param == "state3_resp":
+            q_mito = np.clip(c_rng.normal(1.0, 0.16, size=per_c), 0.5, 1.6)
+            vals_c = 605.0 * mito * q_mito
+        elif param == "MaxPower_rowing":
+            spec_pwr = np.clip(c_rng.normal(6.35, 0.45, size=per_c), 4.0, 9.0)
+            vals_c = ffm_kg * spec_pwr * (1.0 + 0.25 * (0.50 - alpha_slow))
+        elif param == "lp_1rm_kg":
+            lbm_legs = ffm_kg * np.clip(c_rng.normal(0.352, 0.022, size=per_c), 0.28, 0.42)
+            spec_force = np.clip(c_rng.normal(8.7, 1.8, size=per_c), 4.0, 16.0)
+            vals_c = lbm_legs * spec_force
+        else:  # leg_press_1rm_rel (45-deg sled, lb / kg FFM)
+            lbm_legs = ffm_kg * np.clip(c_rng.normal(0.352, 0.022, size=per_c), 0.28, 0.42)
+            spec_force = np.clip(c_rng.normal(8.7, 1.8, size=per_c), 4.0, 16.0)
+            vals_c = (lbm_legs * spec_force * 1.95 * 2.20462) / ffm_kg
+        chunks.append(vals_c)
 
     vals = np.concatenate(chunks)
     mean = float(np.mean(vals))
     sd_within = float(np.std(vals))
-    sd_total = float(np.sqrt(sd_within ** 2 + _FICK_BETWEEN_STUDY_TAU ** 2))
-    lo = max(10.0, mean - 1.959964 * sd_total)
+    tau = _FICK_BETWEEN_STUDY_TAU if param == "VO2max_rel" else 0.0
+    sd_total = float(np.sqrt(sd_within ** 2 + tau ** 2))
+    lo = max(0.0, mean - 1.959964 * sd_total)
     hi = mean + 1.959964 * sd_total
     fc_tag = fitness_cohort or "all"
     n_comp = (2 if sx == "all" else 1) * len(cohorts)
     return PooledPrior(
-        param="VO2max_rel",
-        unit="mL/kg/min",
-        stratum_label=f"fick(sex={sx}, {age_tag}, cohort={fc_tag})",
+        param=param,
+        unit=_DERIVED_UNITS[param],
+        stratum_label=f"bio(sex={sx}, {age_tag}, cohort={fc_tag})",
         mean=mean,
         sd_individual=sd_total,
-        tau2=_FICK_BETWEEN_STUDY_TAU ** 2,
+        tau2=tau ** 2,
         n_studies=n_comp,
         n_total=n_comp,
         interval_95=(lo, hi),
+    )
+
+
+def resolve_fick_vo2max_prior(
+    sex: Optional[str] = "all",
+    age_yr: Optional[float] = None,
+    fitness_cohort: Optional[str] = "recreationally_active",
+    age_group: Optional[str] = None,
+    n_mc: int = 4000,
+    seed: int = 42,
+) -> PooledPrior:
+    """Return a mechanistic Fick pushforward ``PooledPrior`` for ``VO2max_rel``."""
+    return resolve_derived_prior(
+        "VO2max_rel",
+        sex=sex,
+        age_yr=age_yr,
+        fitness_cohort=fitness_cohort,
+        age_group=age_group,
+        n_mc=n_mc,
+        seed=seed,
     )
 
 
