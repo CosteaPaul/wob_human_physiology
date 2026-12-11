@@ -37,7 +37,7 @@ dev = [
 packages = ["wob_physio", "utils", "models"]
 
 [tool.setuptools.package-data]
-models = ["*.ant", "*.yaml", "*.json"]
+models = ["*.ant", "*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

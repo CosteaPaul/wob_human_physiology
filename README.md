@@ -45,6 +45,20 @@ marimo run notebooks/adaptation_priors.py
 marimo edit notebooks/
 ```
 
+### Acute ensembles (experimental)
+
+`wob_physio.simulate_acute_mc` simulates sequential `AcuteStep`s using caller-supplied
+joint samples of writable model parameters. It can condition those draws on lactate,
+phosphate, oxygen or heart-rate `AcuteObservation`s with explicit Gaussian error SDs,
+and reports weighted 68%/95% intervals and effective sample size. Optional measurement
+noise is applied to future observations; omitted parameters and noise are fixed at
+their defaults. The caller must provide defensible joint priors, including correlations,
+and observation/model-discrepancy errors. Low effective sample size is warned about.
+
+These are assumption-conditional intervals, **not calibrated predictive intervals**.
+The Coyle extract is a group comparison, not a held-out individual coverage test.
+Calibrating these intervals requires suitable independent individual step-test data.
+
 ## License
 
 Copyright © Paul Costea (`CosteaPaul`).

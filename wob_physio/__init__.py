@@ -1,5 +1,6 @@
 """wob_physio: Mechanistic human exercise physiology & training adaptation ODE suite."""
 
+from wob_physio.acute import ACUTE_OUTPUTS, AcuteObservation, AcuteStep, simulate_acute_mc
 from wob_physio.model import SEGMENTS, get_models_dir, load_adaptation_model, load_global_model
 from wob_physio.planner import (
     OBJECTIVE_PROFILES,
@@ -46,7 +47,10 @@ from wob_physio.training import (
 
 __all__ = [
     "ADAPTATION_PARAM_UNCERTAINTY_CV",
+    "ACUTE_OUTPUTS",
     "AGE_GROUPS",
+    "AcuteObservation",
+    "AcuteStep",
     "AthleteProfileInput",
     "COHORT_BASELINES",
     "ComputedPlan",
@@ -83,6 +87,7 @@ __all__ = [
     "resolve_prior",
     "run_plan_mc_uncertainty",
     "sample_adaptation_parameter_overrides",
+    "simulate_acute_mc",
     "simulate_training_program",
     "simulate_training_program_mc",
 ]
