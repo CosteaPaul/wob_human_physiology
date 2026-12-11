@@ -1,6 +1,13 @@
 """wob_physio: Mechanistic human exercise physiology & training adaptation ODE suite."""
 
-from wob_physio.acute import ACUTE_OUTPUTS, AcuteObservation, AcuteStep, simulate_acute_mc
+from wob_physio.acute import (
+    ACUTE_OUTPUTS,
+    AcuteObservation,
+    AcuteStep,
+    sample_biophysical_prior,
+    sample_fick_population_prior,
+    simulate_acute_mc,
+)
 from wob_physio.model import SEGMENTS, get_models_dir, load_adaptation_model, load_global_model
 from wob_physio.planner import (
     OBJECTIVE_PROFILES,
@@ -87,6 +94,8 @@ __all__ = [
     "resolve_prior",
     "run_plan_mc_uncertainty",
     "sample_adaptation_parameter_overrides",
+    "sample_biophysical_prior",
+    "sample_fick_population_prior",
     "simulate_acute_mc",
     "simulate_training_program",
     "simulate_training_program_mc",

@@ -79,6 +79,8 @@ model BrooksLactateShuttle()
     H_O2_demand is H.O2_demand_norm;
     H_lac_in    is H.blood_lac_in;
     H_lac_mult  is H.heart_lac_mult;
+    H_SV_scale  is H.SV_scale;
+    H_HR_max    is H.HR_max;
 
     VO2_max_cap      = 3.2;   // Whole-body convective O2 delivery ceiling (L/min)
     VO2_somatic_rest = 0.30;  // Non-muscle organ resting O2 consumption (L/min)
@@ -86,8 +88,16 @@ model BrooksLactateShuttle()
     var FiO2_mod     = 1.0;   // Inspired O2 perturbation factor (1.0 = normoxia)
     c_atp_to_vo2     = 0.38;  // Stoichiometric conversion from myocyte mM ATP/min to whole-body L O2/min
 
+    // Optional Fick convective O2 delivery law: VO2_max_fick = SV_max * HR_max * CaO2 * E_O2_max (L/min)
+    var UseFickVO2max = 0.0;
+    SV_max_base       = 110.0; // Reference maximal stroke volume (mL/beat) at H.SV_scale = 1.0
+    Hb_conc           = 14.5;  // Arterial hemoglobin concentration (g/dL)
+    SaO2_base         = 0.97;  // Arterial O2 saturation fraction
+    E_O2_max          = 0.80;  // Maximal systemic a-v O2 extraction fraction
+    var VO2_max_fick := (SV_max_base * H_SV_scale) * H_HR_max * (0.0134 * Hb_conc * SaO2_base) * E_O2_max / 1000.0;
+
     var base_O2_sat := min(0.98, O2_sat_normox * FiO2_mod);
-    var eff_VO2_cap := VO2_max_cap * FiO2_mod;
+    var eff_VO2_cap := piecewise(VO2_max_fick, UseFickVO2max > 0.5, VO2_max_cap) * FiO2_mod;
     var act_O2_dem  := c_atp_to_vo2 * base_O2_sat * (0.48 * dem_legs + 0.22 * dem_lower_back + 0.18 * dem_upper_back + 0.12 * dem_arms);
     var raw_O2_dem  := VO2_somatic_rest + act_O2_dem;
     var sys_O2_sat  := base_O2_sat / ((1.0 + (act_O2_dem / max(0.3, eff_VO2_cap - VO2_somatic_rest))^6)^(1.0 / 6.0));

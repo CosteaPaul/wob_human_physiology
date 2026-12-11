@@ -1,7 +1,15 @@
 import numpy as np
 import pytest
 
-from wob_physio.acute import ACUTE_OUTPUTS, AcuteObservation, AcuteStep, simulate_acute_mc
+from wob_physio.acute import (
+    ACUTE_OUTPUTS,
+    AcuteObservation,
+    AcuteStep,
+    sample_biophysical_prior,
+    sample_fick_population_prior,
+    simulate_acute_mc,
+)
+from wob_physio.model import load_global_model
 
 
 def test_joint_draws_propagate_and_step_observation_conditions_future():
@@ -45,3 +53,28 @@ def test_acute_input_validation_and_observation_noise():
     hr = ACUTE_OUTPUTS.index("HR")
     assert not np.array_equal(result["samples"][:, :, hr], result["predictive_samples"][:, :, hr])
     assert np.array_equal(result["samples"][:, :, 0], result["predictive_samples"][:, :, 0])
+
+
+def test_fick_vo2max_and_generative_priors_condition_acute_mc():
+    r = load_global_model()
+    assert np.isclose(float(r["VO2_max_fick"]), 3.218, atol=0.05)
+    r["UseFickVO2max"] = 1.0
+    r["H_SV_scale"] = 1.5
+    assert np.isclose(float(r["eff_VO2_cap"]), 1.5 * float(r["VO2_max_fick"]) / 1.5, rtol=1e-4)
+
+    pop_m = sample_fick_population_prior(40, sex="M", age_yr=26, fitness_cohort="endurance_trained", seed=7)
+    pop_f = sample_fick_population_prior(40, sex="F", age_yr=26, fitness_cohort="endurance_trained", seed=7)
+    assert np.mean(pop_m["derived"]["vo2max_rel_mL_kg_min"]) > np.mean(pop_f["derived"]["vo2max_rel_mL_kg_min"])
+
+    bio = sample_biophysical_prior(40, center="model", seed=7)
+    joint = {**bio, **pop_m["parameter_samples"]}
+    steps = [AcuteStep(150, 8), AcuteStep(230, 8)]
+    prior = simulate_acute_mc(steps, joint)
+    lac_idx = ACUTE_OUTPUTS.index("[B_lactate]")
+    obs_val = float(np.median(prior["samples"][:, 0, lac_idx]))
+    obs_sd = max(0.3, float(np.std(prior["samples"][:, 0, lac_idx])) * 0.4)
+    post = simulate_acute_mc(steps, joint, [AcuteObservation(0, "[B_lactate]", obs_val, obs_sd)])
+    prior_w = prior["prior"][1]["[B_lactate]"]["ci95_hi"] - prior["prior"][1]["[B_lactate]"]["ci95_lo"]
+    post_w = post["posterior"][1]["[B_lactate]"]["ci95_hi"] - post["posterior"][1]["[B_lactate]"]["ci95_lo"]
+    assert post_w < prior_w
+

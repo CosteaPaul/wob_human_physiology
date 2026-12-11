@@ -21,6 +21,144 @@ ACUTE_OUTPUTS = (
     "HR",
 )
 
+_ALL_MUSCLE_MODULES = ("M", "M_legs", "M_lower_back", "M_upper_back", "M_arms")
+
+# Shared biophysical constants: (key, targets, model_default, lit_mean, lit_se)
+_BIOPHYSICAL_SPECS = (
+    ("v_mito_unit", tuple(f"{m}_{p}_v_mito_unit" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 14.0, 10.5, 1.5),
+    ("Km_ADP", tuple(f"{m}_{p}_Km_ADP" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 0.030, 0.025, 0.008),
+    ("Km_Pi", tuple(f"{m}_{p}_Km_Pi" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 2.0, 2.5, 0.5),
+    ("V_gly_max", tuple(f"{m}_{p}_V_gly_max" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 22.0, 22.0, 4.0),
+    ("Km_ADP_gly", tuple(f"{m}_{p}_Km_ADP_gly" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 0.065, 0.070, 0.020),
+    ("Ki_lac_gly", tuple(f"{m}_{p}_Ki_lac_gly" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 26.0, 26.0, 3.0),
+    ("k_lac_ox", tuple(f"{m}_{p}_k_lac_ox" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 0.37, 0.25, 0.06),
+    ("Km_MCT1", tuple(f"{m}_Km_MCT1" for m in _ALL_MUSCLE_MODULES), 4.4, 4.4, 0.6),
+    ("Km_MCT4", tuple(f"{m}_Km_MCT4" for m in _ALL_MUSCLE_MODULES), 28.0, 28.0, 3.5),
+    ("f_interstitial", tuple(f"{m}_f_interstitial" for m in _ALL_MUSCLE_MODULES), 0.16, 0.16, 0.025),
+    ("k_mct4", ("k_mct4",), 0.40, 0.25, 0.08),
+    ("k_mct1", ("k_mct1",), 0.55, 0.35, 0.10),
+    ("H_k_clear", ("H_k_clear",), 0.35, 0.30, 0.08),
+    ("O2_sat_normox", ("O2_sat_normox",), 0.80, 0.80, 0.06),
+)
+
+_COHORT_FICK_LATENTS = {
+    # (sv_per_ffm [mL/kg_FFM], e_o2_max, bf_male, bf_female, mito_scale, hr_rest)
+    "sedentary": (1.65, 0.75, 0.21, 0.30, 0.90, 68.0),
+    "untrained": (1.80, 0.77, 0.19, 0.28, 1.00, 64.0),
+    "recreationally_active": (2.02, 0.80, 0.15, 0.24, 1.15, 58.0),
+    "trained": (2.38, 0.83, 0.12, 0.20, 1.45, 52.0),
+    "endurance_trained": (2.38, 0.83, 0.12, 0.20, 1.45, 52.0),
+    "elite": (2.65, 0.86, 0.09, 0.17, 1.65, 46.0),
+}
+
+
+def sample_biophysical_prior(
+    n: int,
+    center: str = "model",
+    seed: int = 42,
+) -> Dict[str, np.ndarray]:
+    """Sample shared cellular/transport biophysical constants from published SEs.
+
+    ``center="model"`` centers draws on the current ``main.ant`` / ``muscle.ant`` defaults;
+    ``center="literature"`` centers draws on raw published means for overfitting/drift audits.
+    """
+    if n < 2:
+        raise ValueError("n must be at least 2")
+    if center not in {"model", "literature"}:
+        raise ValueError("center must be 'model' or 'literature'")
+    rng = np.random.default_rng(seed)
+    draws: Dict[str, np.ndarray] = {}
+    for name, targets, model_val, lit_mean, lit_se in _BIOPHYSICAL_SPECS:
+        mu = model_val if center == "model" else lit_mean
+        sd = mu * (lit_se / lit_mean)
+        vals = rng.normal(mu, sd, size=n)
+        if name == "O2_sat_normox":
+            vals = np.clip(vals, 0.50, 0.96)
+        else:
+            vals = np.clip(vals, 0.25 * mu, 2.5 * mu)
+        for target in targets:
+            draws[target] = vals.copy()
+    return draws
+
+
+def sample_fick_population_prior(
+    n: int,
+    sex: str = "all",
+    age_yr: float = 28.0,
+    fitness_cohort: str = "recreationally_active",
+    body_mass_kg: Optional[float] = None,
+    seed: int = 42,
+) -> Dict[str, Dict[str, np.ndarray]]:
+    """Generate joint anatomical/cardiac/muscle draws via the Fick convective O2 model.
+
+    Returns ``{"parameter_samples": ..., "derived": ...}`` where ``parameter_samples``
+    can be passed directly to :func:`simulate_acute_mc` with ``UseFickVO2max = 1.0``.
+    """
+    if n < 2:
+        raise ValueError("n must be at least 2")
+    if fitness_cohort not in _COHORT_FICK_LATENTS:
+        raise ValueError(f"Unknown fitness_cohort: {fitness_cohort}")
+    sx = sex.strip().lower()
+    if sx not in {"m", "male", "f", "female", "all"}:
+        raise ValueError(f"Unknown sex: {sex}")
+
+    rng = np.random.default_rng(seed)
+    sv_base, e_o2_base, bf_m, bf_f, mito_base, hr_rest_base = _COHORT_FICK_LATENTS[fitness_cohort]
+
+    if sx == "all":
+        is_male = rng.random(n) < 0.5
+    else:
+        is_male = np.full(n, sx in {"m", "male"})
+
+    hr_max = np.clip(rng.normal(208.0 - 0.7 * float(age_yr), 10.0, size=n), 110.0, 225.0)
+    hr_rest = np.clip(rng.normal(hr_rest_base, 6.0, size=n), 38.0, hr_max - 30.0)
+    hb = np.clip(rng.normal(np.where(is_male, 15.0, 13.4), 0.9, size=n), 10.0, 18.5)
+    ffm_frac = np.clip(1.0 - rng.normal(np.where(is_male, bf_m, bf_f), 0.04, size=n), 0.50, 0.95)
+
+    if body_mass_kg is not None:
+        mass = np.full(n, float(body_mass_kg), dtype=float)
+    else:
+        mass = np.clip(rng.normal(np.where(is_male, 75.0, 62.0), np.where(is_male, 8.0, 7.0), size=n), 42.0, 120.0)
+    ffm_kg = mass * ffm_frac
+
+    age_sv_factor = 1.0 - 0.0025 * max(0.0, float(age_yr) - 30.0)
+    sv_per_ffm = np.clip(rng.normal(sv_base * age_sv_factor, 0.10 * sv_base, size=n), 0.7, 4.0)
+    sv_max_ml = sv_per_ffm * ffm_kg
+    sv_scale = sv_max_ml / 110.0
+
+    e_o2 = np.clip(rng.normal(e_o2_base, 0.035, size=n), 0.55, 0.94)
+    sao2 = 0.97
+    vo2_abs = sv_max_ml * hr_max * (0.0134 * hb * sao2) * e_o2 / 1000.0
+    vo2_rel = 1000.0 * vo2_abs / mass
+
+    alpha_slow = np.clip(rng.normal(0.50, 0.08, size=n), 0.22, 0.82)
+    mito_scale = np.clip(rng.normal(mito_base, 0.12 * mito_base, size=n), 0.50, 2.60)
+
+    params: Dict[str, np.ndarray] = {
+        "UseFickVO2max": np.ones(n, dtype=float),
+        "H_SV_scale": sv_scale,
+        "H_HR_max": hr_max,
+        "H_HR_rest": hr_rest,
+        "Hb_conc": hb,
+        "E_O2_max": e_o2,
+        "M_legs_alpha_slow": alpha_slow,
+    }
+    for mod in _ALL_MUSCLE_MODULES:
+        params[f"{mod}_mito_scale"] = mito_scale.copy()
+
+    return {
+        "parameter_samples": params,
+        "derived": {
+            "body_mass_kg": mass,
+            "ffm_kg": ffm_kg,
+            "ffm_frac": ffm_frac,
+            "sv_per_ffm_mL_kg": sv_per_ffm,
+            "sv_max_mL": sv_max_ml,
+            "vo2max_abs_L_min": vo2_abs,
+            "vo2max_rel_mL_kg_min": vo2_rel,
+        },
+    }
+
 
 @dataclass(frozen=True)
 class AcuteStep:
