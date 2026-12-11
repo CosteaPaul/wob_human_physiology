@@ -45,12 +45,12 @@ _BIOPHYSICAL_SPECS = (
 _COHORT_FICK_LATENTS = {
     # Posterior-calibrated (sv_per_ffm [mL/kg_FFM], bf_male, bf_female, mito_scale, hr_rest)
     # E_O2_max emerges from mito_scale via Michaelis-Menten extraction: 0.94 * mito / (0.20 + mito)
-    "sedentary": (1.84, 0.21, 0.30, 0.90, 68.0),
-    "untrained": (1.94, 0.17, 0.26, 1.00, 64.0),
-    "recreationally_active": (2.02, 0.15, 0.24, 1.15, 58.0),
-    "trained": (2.26, 0.12, 0.20, 1.45, 52.0),
-    "endurance_trained": (2.26, 0.12, 0.20, 1.45, 52.0),
-    "elite": (2.42, 0.09, 0.17, 1.65, 46.0),
+    "sedentary": (1.68, 0.21, 0.30, 0.90, 68.0),
+    "untrained": (1.92, 0.18, 0.27, 1.00, 64.0),
+    "recreationally_active": (2.04, 0.15, 0.24, 1.15, 58.0),
+    "trained": (2.34, 0.12, 0.20, 1.45, 52.0),
+    "endurance_trained": (2.34, 0.12, 0.20, 1.45, 52.0),
+    "elite": (2.62, 0.09, 0.17, 1.65, 46.0),
 }
 
 _FICK_SV_WITHIN_CV = 0.096
@@ -119,10 +119,12 @@ def sample_fick_population_prior(
     else:
         is_male = np.full(n, sx in {"m", "male"})
 
+    age_excess = max(0.0, float(age_yr) - 30.0)
+    bf_age_shift = 0.0020 * age_excess if fitness_cohort in {"sedentary", "untrained"} else 0.0008 * age_excess
     hr_max = np.clip(rng.normal(208.0 - 0.7 * float(age_yr), 7.0, size=n), 110.0, 225.0)
     hr_rest = np.clip(rng.normal(hr_rest_base, 6.0, size=n), 38.0, hr_max - 30.0)
     hb = np.clip(rng.normal(np.where(is_male, 15.0, 13.4), 0.65, size=n), 10.0, 18.5)
-    ffm_frac = np.clip(1.0 - rng.normal(np.where(is_male, bf_m, bf_f), 0.03, size=n), 0.50, 0.95)
+    ffm_frac = np.clip(1.0 - rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03, size=n), 0.45, 0.95)
 
     if body_mass_kg is not None:
         mass = np.full(n, float(body_mass_kg), dtype=float)
@@ -130,7 +132,8 @@ def sample_fick_population_prior(
         mass = np.clip(rng.normal(np.where(is_male, 75.0, 62.0), np.where(is_male, 8.0, 7.0), size=n), 42.0, 120.0)
     ffm_kg = mass * ffm_frac
 
-    sv_per_ffm = np.clip(rng.normal(sv_base, _FICK_SV_WITHIN_CV * sv_base, size=n), 0.7, 4.0)
+    age_sv_factor = 1.0 - 0.0025 * age_excess
+    sv_per_ffm = np.clip(rng.normal(sv_base * age_sv_factor, _FICK_SV_WITHIN_CV * sv_base, size=n), 0.7, 4.0)
     sv_max_ml = sv_per_ffm * ffm_kg
     sv_scale = sv_max_ml / 110.0
 
@@ -169,29 +172,80 @@ def sample_fick_population_prior(
 
 
 def resolve_fick_vo2max_prior(
-    sex: str = "all",
-    age_yr: float = 28.0,
-    fitness_cohort: str = "recreationally_active",
+    sex: Optional[str] = "all",
+    age_yr: Optional[float] = None,
+    fitness_cohort: Optional[str] = "recreationally_active",
+    age_group: Optional[str] = None,
     n_mc: int = 4000,
     seed: int = 42,
 ) -> PooledPrior:
     """Return a mechanistic Fick pushforward ``PooledPrior`` for ``VO2max_rel``."""
-    pop = sample_fick_population_prior(
-        n=n_mc, sex=sex, age_yr=age_yr, fitness_cohort=fitness_cohort, seed=seed
+    sx = "all" if sex in (None, "all") else sex
+    rng = np.random.default_rng(seed)
+
+    if age_yr is not None:
+        ages = np.full(n_mc, float(age_yr), dtype=float)
+        age_tag = f"age={float(age_yr):.0f}"
+    elif age_group in {"young_adult", "middle_aged", "older_adult"}:
+        lo_a, hi_a = {"young_adult": (18.0, 39.0), "middle_aged": (40.0, 59.0), "older_adult": (60.0, 80.0)}[age_group]
+        ages = rng.uniform(lo_a, hi_a, size=n_mc)
+        age_tag = f"age_group={age_group}"
+    else:
+        ages = rng.uniform(20.0, 40.0, size=n_mc)
+        age_tag = "age_group=all"
+
+    cohorts = (
+        ("sedentary", "untrained", "recreationally_active", "endurance_trained", "elite")
+        if fitness_cohort in (None, "all")
+        else (fitness_cohort,)
     )
-    vals = pop["derived"]["vo2max_rel_mL_kg_min"]
+    per_c = max(2, n_mc // len(cohorts))
+    chunks = []
+    for idx, fc in enumerate(cohorts):
+        if fc not in _COHORT_FICK_LATENTS:
+            raise ValueError(f"Unknown fitness_cohort: {fc}")
+        sv_base, bf_m, bf_f, mito_base, _ = _COHORT_FICK_LATENTS[fc]
+        c_rng = np.random.default_rng(seed + 101 * idx)
+        sub_ages = ages[idx * per_c : (idx + 1) * per_c]
+        if len(sub_ages) < per_c:
+            sub_ages = rng.choice(ages, size=per_c)
+        sx_l = sx.strip().lower()
+        if sx_l == "all":
+            is_male = c_rng.random(per_c) < 0.5
+        else:
+            is_male = np.full(per_c, sx_l in {"m", "male"})
+        age_excess = np.maximum(0.0, sub_ages - 30.0)
+        bf_age_shift = (0.0020 if fc in {"sedentary", "untrained"} else 0.0008) * age_excess
+        hr_max = np.clip(c_rng.normal(208.0 - 0.7 * sub_ages, 7.0), 110.0, 225.0)
+        hb = np.clip(c_rng.normal(np.where(is_male, 15.0, 13.4), 0.65), 10.0, 18.5)
+        ffm_frac = np.clip(1.0 - c_rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03), 0.45, 0.95)
+        sv_per_ffm = np.clip(
+            c_rng.normal(sv_base * (1.0 - 0.0025 * age_excess), _FICK_SV_WITHIN_CV * sv_base, size=per_c),
+            0.7,
+            4.0,
+        )
+        mito = np.clip(c_rng.normal(mito_base, 0.12 * mito_base, size=per_c), 0.50, 2.60)
+        e_o2 = _mito_to_e_o2(mito)
+        vo2_rel = sv_per_ffm * ffm_frac * hr_max * (0.0134 * hb * 0.97) * e_o2
+        chunks.append(vo2_rel)
+
+    vals = np.concatenate(chunks)
     mean = float(np.mean(vals))
     sd_within = float(np.std(vals))
     sd_total = float(np.sqrt(sd_within ** 2 + _FICK_BETWEEN_STUDY_TAU ** 2))
     lo = max(10.0, mean - 1.959964 * sd_total)
     hi = mean + 1.959964 * sd_total
+    fc_tag = fitness_cohort or "all"
+    n_comp = (2 if sx == "all" else 1) * len(cohorts)
     return PooledPrior(
         param="VO2max_rel",
         unit="mL/kg/min",
-        stratum_label=f"fick({sex}, age={age_yr:.0f}, {fitness_cohort})",
+        stratum_label=f"fick(sex={sx}, {age_tag}, cohort={fc_tag})",
         mean=mean,
-        sd_individual=sd_within,
+        sd_individual=sd_total,
         tau2=_FICK_BETWEEN_STUDY_TAU ** 2,
+        n_studies=n_comp,
+        n_total=n_comp,
         interval_95=(lo, hi),
     )
 
