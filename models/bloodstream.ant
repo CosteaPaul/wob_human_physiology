@@ -2,6 +2,10 @@ model BloodstreamModule()
     compartment blood = 1.0;
     species lactate in blood;
     lactate identity "http://identifiers.org/chebi/CHEBI:422"
-    
+
     lactate = 1.0;
+
+    // Obligate basal glycolytic lactate release from mitochondria-free erythrocytes and non-muscle tissues
+    k_basal_lac = 0.48;
+    J_basal_lac: -> lactate; k_basal_lac;
 end

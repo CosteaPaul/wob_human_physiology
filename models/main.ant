@@ -64,31 +64,57 @@ model BrooksLactateShuttle()
     F_arms       is M_arms.F_fatigue;
     HR           is H.HR;
 
-    // 4. Whole-Body O2 Demand, Capillary Perfusion & Cardiac VO2max Coupling
+    // 4. Whole-Body O2 Demand, Convective O2 Delivery & Cardiac VO2max Coupling
     VO2_legs       is M_legs.VO2_flux;
     VO2_lower_back is M_lower_back.VO2_flux;
     VO2_upper_back is M_upper_back.VO2_flux;
     VO2_arms       is M_arms.VO2_flux;
-    B_lactate      is B.lactate;
-    H_O2_demand    is H.O2_demand_norm;
-    H_lac_in       is H.blood_lac_in;
 
-    VO2_max_cap = 3.2;   // Whole-body maximal mitochondrial O2 flux ceiling
-    var total_VO2_flux := 0.48 * VO2_legs + 0.22 * VO2_lower_back + 0.18 * VO2_upper_back + 0.12 * VO2_arms;
-    H_O2_demand := total_VO2_flux / VO2_max_cap;
+    dem_legs       is M_legs.O2_demand_unthrottled;
+    dem_lower_back is M_lower_back.O2_demand_unthrottled;
+    dem_upper_back is M_upper_back.O2_demand_unthrottled;
+    dem_arms       is M_arms.O2_demand_unthrottled;
+
+    B_lactate   is B.lactate;
+    H_O2_demand is H.O2_demand_norm;
+    H_lac_in    is H.blood_lac_in;
+    H_lac_mult  is H.heart_lac_mult;
+
+    VO2_max_cap      = 3.2;   // Whole-body convective O2 delivery ceiling (L/min)
+    VO2_somatic_rest = 0.30;  // Non-muscle organ resting O2 consumption (L/min)
+    O2_sat_normox    = 0.80;  // Normoxic tissue O2 saturation relative to hyperoxic Vmax
+    var FiO2_mod     = 1.0;   // Inspired O2 perturbation factor (1.0 = normoxia)
+    c_atp_to_vo2     = 0.38;  // Stoichiometric conversion from myocyte mM ATP/min to whole-body L O2/min
+
+    var base_O2_sat := min(0.98, O2_sat_normox * FiO2_mod);
+    var eff_VO2_cap := VO2_max_cap * FiO2_mod;
+    var act_O2_dem  := c_atp_to_vo2 * base_O2_sat * (0.48 * dem_legs + 0.22 * dem_lower_back + 0.18 * dem_upper_back + 0.12 * dem_arms);
+    var raw_O2_dem  := VO2_somatic_rest + act_O2_dem;
+    var sys_O2_sat  := base_O2_sat / ((1.0 + (act_O2_dem / max(0.3, eff_VO2_cap - VO2_somatic_rest))^6)^(1.0 / 6.0));
+
+    M.O2_sys            := sys_O2_sat;
+    M_legs.O2_sys       := sys_O2_sat;
+    M_lower_back.O2_sys := sys_O2_sat;
+    M_upper_back.O2_sys := sys_O2_sat;
+    M_arms.O2_sys       := sys_O2_sat;
+
+    var total_VO2_flux := VO2_somatic_rest + c_atp_to_vo2 * (0.48 * VO2_legs + 0.22 * VO2_lower_back + 0.18 * VO2_upper_back + 0.12 * VO2_arms);
+    H_O2_demand := max(raw_O2_dem, total_VO2_flux) / max(0.5, eff_VO2_cap);
     H_lac_in    := B_lactate;
 
-    // 5. Systemic Transport Kinetics (Brooks Cell-to-Cell Lactate Shuttle)
-    //    Each muscle group exchanges lactate with the shared bloodstream (reversible MCT),
-    //    and systemic clearance into Heart/oxidative tissues saturates above MLSS.
-    k_mct4 = 0.25;
-    k_mct1 = 0.35;
-    Km_sys_lac = 4.0;
+    // 5. Systemic Cell-to-Cell Lactate Shuttle
+    //    Active muscles export interstitial lactate into blood; less-active muscles and
+    //    workload-scaled myocardium import and oxidize blood lactate.
+    k_mct4          = 0.40;
+    k_mct1          = 0.55;
+    Km_sys_lac      = 4.0;
+    f_blood_to_musc = 0.28;
 
-    J_export_ref:        M.lactate            -> ;          k_mct4 * (M.lactate - B.lactate);
-    J_export_legs:       M_legs.lactate       -> B.lactate; 0.48 * k_mct4 * (M_legs.lactate       - B.lactate);
-    J_export_lower_back: M_lower_back.lactate -> B.lactate; 0.22 * k_mct4 * (M_lower_back.lactate - B.lactate);
-    J_export_upper_back: M_upper_back.lactate -> B.lactate; 0.18 * k_mct4 * (M_upper_back.lactate - B.lactate);
-    J_export_arms:       M_arms.lactate       -> B.lactate; 0.12 * k_mct4 * (M_arms.lactate       - B.lactate);
-    J_import:            B.lactate            -> H.lactate; k_mct1 * B.lactate / (1.0 + B.lactate / Km_sys_lac);
+    J_export_ref:     M.lactate            -> ; (k_mct4 / 0.16) * (M.lactate            - B.lactate);
+    J_out_legs:       M_legs.lactate       -> ; (k_mct4 / 0.16) * (M_legs.lactate       - B.lactate);
+    J_out_lower_back: M_lower_back.lactate -> ; (k_mct4 / 0.16) * (M_lower_back.lactate - B.lactate);
+    J_out_upper_back: M_upper_back.lactate -> ; (k_mct4 / 0.16) * (M_upper_back.lactate - B.lactate);
+    J_out_arms:       M_arms.lactate       -> ; (k_mct4 / 0.16) * (M_arms.lactate       - B.lactate);
+    J_in_blood:       -> B.lactate; (k_mct4 / f_blood_to_musc) * (0.48 * (M_legs.lactate - B.lactate) + 0.22 * (M_lower_back.lactate - B.lactate) + 0.18 * (M_upper_back.lactate - B.lactate) + 0.12 * (M_arms.lactate - B.lactate));
+    J_import:         B.lactate -> H.lactate; H_lac_mult * k_mct1 * B.lactate / (1.0 + B.lactate / Km_sys_lac);
 end

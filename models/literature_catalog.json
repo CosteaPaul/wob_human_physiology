@@ -171,13 +171,13 @@
     "url": "https://doi.org/10.1249/MSS.0000000000002095",
     "human_verified": false,
     "study_quality": "standard",
-    "status": "resolved_discrepancy",
+    "status": "open_discrepancy",
     "discrepancy_note": "Open Q_mito overreaching compression target (Bellinger 2020 FOR vs AF oxidative attenuation).",
     "records": [
       {
         "param_key": "af_hvtr_oxidative_capacity_fold",
         "model_param": "Dynamic(adaptation.ant): Bellinger_AF_HVTr_over_NormTr_legs_AeroCap",
-        "model_value": 1.0538715480519503,
+        "model_value": 1.0555102523576643,
         "reported_value": 1.151,
         "ci": [
           1.05,
@@ -189,14 +189,14 @@
       {
         "param_key": "for_hvtr_oxidative_capacity_fold",
         "model_param": "Dynamic(adaptation.ant): Bellinger_FOR_HVTr_over_NormTr_legs_AeroCap",
-        "model_value": 0.8748079574116963,
+        "model_value": 1.0807704019766295,
         "reported_value": 1.0,
         "ci": [
           0.75,
           1.05
         ],
         "unit": "fold_change",
-        "passed": true
+        "passed": false
       }
     ]
   },
@@ -259,6 +259,45 @@
           72.0
         ],
         "unit": "bpm",
+        "passed": true
+      }
+    ]
+  },
+  {
+    "paper_id": "bergman_1999_training_lactate_kinetics",
+    "title": "Active muscle and whole body lactate kinetics after endurance training in men.",
+    "authors": "Bergman BC, Wolfel EE, Butterfield GE, Lopaschuk GD, Casazza GA, Horning MA, Brooks GA",
+    "year": 1999,
+    "journal": "Journal of applied physiology (Bethesda, Md. : 1985), 87(5), 1684-96",
+    "doi": "10.1152/jappl.1999.87.5.1684",
+    "url": "https://doi.org/10.1152/jappl.1999.87.5.1684",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "abt_lactate_reduction_pct",
+        "model_param": "Dynamic: % drop in [B_lactate] post-training at same absolute 65% pre-VO2peak power",
+        "model_value": 65.53184788921472,
+        "reported_value": 41.0,
+        "ci": [
+          25.0,
+          68.0
+        ],
+        "unit": "%",
+        "passed": true
+      },
+      {
+        "param_key": "rlt_lactate_reduction_pct",
+        "model_param": "Dynamic: % drop in [B_lactate] post-training at 65% post-VO2peak power",
+        "model_value": 18.81538384869808,
+        "reported_value": 21.0,
+        "ci": [
+          8.0,
+          38.0
+        ],
+        "unit": "%",
         "passed": true
       }
     ]
@@ -411,7 +450,7 @@
       {
         "param_key": "Km_ADP_gly",
         "model_param": "M_Slow_Km_ADP_gly",
-        "model_value": 0.07,
+        "model_value": 0.065,
         "reported_value": 0.07,
         "ci": [
           0.04,
@@ -423,7 +462,7 @@
       {
         "param_key": "Km_ADP_gly",
         "model_param": "M_Fast_Km_ADP_gly",
-        "model_value": 0.07,
+        "model_value": 0.065,
         "reported_value": 0.07,
         "ci": [
           0.04,
@@ -618,7 +657,7 @@
       {
         "param_key": "v_mito_unit",
         "model_param": "M_Slow_v_mito_unit",
-        "model_value": 10.5,
+        "model_value": 14.0,
         "reported_value": 10.5,
         "ci": [
           7.5,
@@ -630,7 +669,7 @@
       {
         "param_key": "v_mito_unit",
         "model_param": "M_Fast_v_mito_unit",
-        "model_value": 10.5,
+        "model_value": 14.0,
         "reported_value": 10.5,
         "ci": [
           7.5,
@@ -738,7 +777,7 @@
       {
         "param_key": "PCr_90s_recovery_fraction",
         "model_param": "Dynamic: (PCr_90s - PCr_sprint) / (PCr_0 - PCr_sprint)",
-        "model_value": 0.5241776283649352,
+        "model_value": 0.5127416211507411,
         "reported_value": 0.56,
         "ci": [
           0.5,
@@ -765,7 +804,7 @@
       {
         "param_key": "mict_individual_mitovd_fold_8wk",
         "model_param": "Individual(Botella2025_MICT_n10): legs_Vv_mito_8wk_fold",
-        "model_value": 1.2169892853683204,
+        "model_value": 1.224437178486213,
         "reported_value": 1.193,
         "ci": [
           1.08,
@@ -777,7 +816,7 @@
       {
         "param_key": "sit_individual_mitovd_fold_8wk",
         "model_param": "Individual(Botella2025_SIT_n12): legs_Vv_mito_8wk_fold",
-        "model_value": 1.1001891610957217,
+        "model_value": 1.1005903333187195,
         "reported_value": 1.158,
         "ci": [
           1.03,
@@ -789,7 +828,7 @@
       {
         "param_key": "mict_group_20km_tt_power_fold_8wk",
         "model_param": "GroupMean(Botella2025_MICT): Maintained_Power_scale_8wk_fold",
-        "model_value": 1.1349659156412484,
+        "model_value": 1.1399099589212671,
         "reported_value": 1.116,
         "ci": [
           1.05,
@@ -801,7 +840,7 @@
       {
         "param_key": "sit_group_20km_tt_power_fold_8wk",
         "model_param": "GroupMean(Botella2025_SIT): Maintained_Power_scale_8wk_fold",
-        "model_value": 1.0626092516238894,
+        "model_value": 1.063072223227392,
         "reported_value": 1.067,
         "ci": [
           1.02,
@@ -828,7 +867,7 @@
       {
         "param_key": "k_lac_ox",
         "model_param": "M_Slow_k_lac_ox",
-        "model_value": 0.25,
+        "model_value": 0.37,
         "reported_value": 0.25,
         "ci": [
           0.12,
@@ -840,7 +879,7 @@
       {
         "param_key": "k_lac_ox",
         "model_param": "M_Fast_k_lac_ox",
-        "model_value": 0.25,
+        "model_value": 0.37,
         "reported_value": 0.25,
         "ci": [
           0.12,
@@ -876,7 +915,7 @@
       {
         "param_key": "systemic_k_mct4",
         "model_param": "k_mct4",
-        "model_value": 0.25,
+        "model_value": 0.4,
         "reported_value": 0.25,
         "ci": [
           0.1,
@@ -888,7 +927,7 @@
       {
         "param_key": "systemic_k_mct1",
         "model_param": "k_mct1",
-        "model_value": 0.35,
+        "model_value": 0.55,
         "reported_value": 0.35,
         "ci": [
           0.15,
@@ -900,7 +939,7 @@
       {
         "param_key": "H_k_clear",
         "model_param": "H_k_clear",
-        "model_value": 0.3,
+        "model_value": 0.35,
         "reported_value": 0.3,
         "ci": [
           0.15,
@@ -1008,7 +1047,7 @@
       {
         "param_key": "post_4wk_permeabilized_fiber_mito_respiration_fold",
         "model_param": "Dynamic(adaptation.ant): Cardinale_4wk_legs_AeroCap_fold",
-        "model_value": 1.022217646566573,
+        "model_value": 1.162861866599941,
         "reported_value": 0.8,
         "ci": [
           0.68,
@@ -1020,19 +1059,19 @@
       {
         "param_key": "post_4wk_vl_citrate_synthase_content_fold",
         "model_param": "Dynamic(adaptation.ant): Cardinale_4wk_legs_Vv_mito_fold",
-        "model_value": 1.00593503756834,
+        "model_value": 1.125940828248589,
         "reported_value": 1.11,
         "ci": [
           1.01,
           1.21
         ],
         "unit": "fold_change",
-        "passed": false
+        "passed": true
       },
       {
         "param_key": "post_4wk_vo2max_fold",
         "model_param": "Dynamic(adaptation.ant): Cardinale_4wk_VO2_max_scale_fold",
-        "model_value": 0.8586115201970387,
+        "model_value": 0.9856799131878916,
         "reported_value": 1.05,
         "ci": [
           1.02,
@@ -1044,7 +1083,7 @@
       {
         "param_key": "post_4wk_tt30_power_fold",
         "model_param": "Dynamic(adaptation.ant): Cardinale_4wk_Maintained_Power_scale_fold",
-        "model_value": 0.8808162857066675,
+        "model_value": 1.006148778594945,
         "reported_value": 1.05,
         "ci": [
           1.02,
@@ -1052,6 +1091,45 @@
         ],
         "unit": "fold_change",
         "passed": false
+      }
+    ]
+  },
+  {
+    "paper_id": "casey_1996_creatine_sprint_atp",
+    "title": "Creatine ingestion favorably affects performance and muscle metabolism during maximal exercise in humans.",
+    "authors": "Casey A, Constantin-Teodosiu D, Howell S, Hultman E, Greenhaff PL",
+    "year": 1996,
+    "journal": "The American journal of physiology, 271(1 Pt 1), E31-7",
+    "doi": "10.1152/ajpendo.1996.271.1.E31",
+    "url": "https://doi.org/10.1152/ajpendo.1996.271.1.E31",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "resting_total_creatine_mM",
+        "model_param": "[M_Fast_PCr] + [M_Fast_Cr]",
+        "model_value": 35.75,
+        "reported_value": 37.9,
+        "ci": [
+          32.0,
+          43.0
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "relative_sprint_atp_loss_reduction_pct",
+        "model_param": "Dynamic: 100 * (dATP_placebo - dATP_Cr) / dATP_placebo",
+        "model_value": 36.84117083933714,
+        "reported_value": 30.7,
+        "ci": [
+          12.0,
+          52.0
+        ],
+        "unit": "%",
+        "passed": true
       }
     ]
   },
@@ -1078,6 +1156,45 @@
           78.2
         ],
         "unit": "mL/kg/min",
+        "passed": true
+      }
+    ]
+  },
+  {
+    "paper_id": "coyle_1988_fiber_type_lactate_step",
+    "title": "Determinants of endurance in well-trained cyclists.",
+    "authors": "Coyle EF, Coggan AR, Hopper MK, Walters TJ",
+    "year": 1988,
+    "journal": "Journal of applied physiology (Bethesda, Md. : 1985), 64(6), 2622-30",
+    "doi": "10.1152/jappl.1988.64.6.2622",
+    "url": "https://doi.org/10.1152/jappl.1988.64.6.2622",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "legs_alpha_slow_reference",
+        "model_param": "M_legs_alpha_slow",
+        "model_value": 0.5,
+        "reported_value": 0.5,
+        "ci": [
+          0.38,
+          0.68
+        ],
+        "unit": "fraction",
+        "passed": true
+      },
+      {
+        "param_key": "group_L_over_H_blood_lactate_ratio",
+        "model_param": "Dynamic: [B_lactate](alpha_slow=0.469) / [B_lactate](alpha_slow=0.667) at submaximal cycling",
+        "model_value": 2.432042015501071,
+        "reported_value": 2.0,
+        "ci": [
+          1.3,
+          2.8
+        ],
+        "unit": "ratio",
         "passed": true
       }
     ]
@@ -1179,7 +1296,7 @@
       {
         "param_key": "hit_6wk_vo2max_fold",
         "model_param": "Dynamic(adaptation.ant): Dohlmann_6wk_VO2_max_scale_fold",
-        "model_value": 1.113246670767354,
+        "model_value": 1.1132819639028475,
         "reported_value": 1.077,
         "ci": [
           1.02,
@@ -1191,7 +1308,7 @@
       {
         "param_key": "hit_6wk_muscle_respiration_fold",
         "model_param": "Dynamic(adaptation.ant): Dohlmann_6wk_legs_AeroCap_fold",
-        "model_value": 1.13139011250802,
+        "model_value": 1.1321442199312473,
         "reported_value": 1.175,
         "ci": [
           1.07,
@@ -1203,7 +1320,7 @@
       {
         "param_key": "hit_6wk_intrinsic_mito_quality",
         "model_param": "Dynamic(adaptation.ant): Dohlmann_6wk_legs_Q_mito",
-        "model_value": 0.9927417732148818,
+        "model_value": 0.9927832864423749,
         "reported_value": 1.0,
         "ci": [
           0.92,
@@ -1257,7 +1374,7 @@
       {
         "param_key": "pyr_vo2peak_16wk_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_PYR_VO2_max_scale_16wk",
-        "model_value": 1.031183370110476,
+        "model_value": 1.0313248296274313,
         "reported_value": 1.013,
         "ci": [
           1.001,
@@ -1269,7 +1386,7 @@
       {
         "param_key": "pol_vo2peak_16wk_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_POL_VO2_max_scale_16wk",
-        "model_value": 1.0469077569882212,
+        "model_value": 1.0515448545803063,
         "reported_value": 1.021,
         "ci": [
           1.004,
@@ -1281,19 +1398,19 @@
       {
         "param_key": "pyr_to_pol_vo2peak_16wk_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_PYR_POL_VO2_max_scale_16wk",
-        "model_value": 1.0437901953319433,
+        "model_value": 1.0475849570213753,
         "reported_value": 1.03,
         "ci": [
           1.015,
           1.045
         ],
         "unit": "fold_change",
-        "passed": true
+        "passed": false
       },
       {
         "param_key": "pol_to_pyr_vo2peak_16wk_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_POL_PYR_VO2_max_scale_16wk",
-        "model_value": 1.039152195637453,
+        "model_value": 1.0401989926673587,
         "reported_value": 1.03,
         "ci": [
           1.015,
@@ -1305,7 +1422,7 @@
       {
         "param_key": "pol_vo2peak_mid_to_post_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_POL_VO2_max_scale_wk9_16",
-        "model_value": 1.0041557699858632,
+        "model_value": 1.0063162553041427,
         "reported_value": 1.0,
         "ci": [
           0.993,
@@ -1317,7 +1434,7 @@
       {
         "param_key": "pyr_to_pol_vo2peak_mid_to_post_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_PYR_POL_VO2_max_scale_wk9_16",
-        "model_value": 1.020884188011777,
+        "model_value": 1.0245108426041525,
         "reported_value": 1.027,
         "ci": [
           1.018,
@@ -1329,7 +1446,7 @@
       {
         "param_key": "pyr_vbla4_16wk_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_PYR_Maintained_Power_scale_16wk",
-        "model_value": 1.017135519657538,
+        "model_value": 1.021764386426822,
         "reported_value": 1.006,
         "ci": [
           1.003,
@@ -1341,19 +1458,19 @@
       {
         "param_key": "pol_vbla4_16wk_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_POL_Maintained_Power_scale_16wk",
-        "model_value": 1.0125996330610576,
+        "model_value": 1.0195366488180169,
         "reported_value": 1.012,
         "ci": [
           1.006,
           1.018
         ],
         "unit": "fold_change",
-        "passed": true
+        "passed": false
       },
       {
         "param_key": "pyr_to_pol_vbla4_16wk_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_PYR_POL_Maintained_Power_scale_16wk",
-        "model_value": 1.0123178573789071,
+        "model_value": 1.0188294566987197,
         "reported_value": 1.015,
         "ci": [
           1.011,
@@ -1365,7 +1482,7 @@
       {
         "param_key": "pol_to_pyr_vbla4_16wk_fold",
         "model_param": "Dynamic(adaptation.ant): Filipas_POL_PYR_Maintained_Power_scale_16wk",
-        "model_value": 1.0198144475871427,
+        "model_value": 1.0248973042712057,
         "reported_value": 1.009,
         "ci": [
           1.005,
@@ -1392,7 +1509,7 @@
       {
         "param_key": "et_wk3_intrinsic_mito_respiration_fold",
         "model_param": "Dynamic(adaptation.ant): Flockhart_ET_legs_AeroCap_fold",
-        "model_value": 0.7040838473552065,
+        "model_value": 0.7134320962687987,
         "reported_value": 0.6,
         "ci": [
           0.45,
@@ -1404,7 +1521,7 @@
       {
         "param_key": "re_wk4_intrinsic_mito_recovery_ratio",
         "model_param": "Dynamic(adaptation.ant): Flockhart_RE_over_ET_legs_AeroCap_ratio",
-        "model_value": 1.5427671317615839,
+        "model_value": 1.5375842291032678,
         "reported_value": 1.67,
         "ci": [
           1.25,
@@ -1416,7 +1533,7 @@
       {
         "param_key": "et_wk3_overtraining_load_triggered",
         "model_param": "Dynamic(adaptation.ant): Flockhart_ET_Overtraining_load",
-        "model_value": 0.7394536729331953,
+        "model_value": 0.6225865603603709,
         "reported_value": 0.5,
         "ci": [
           0.2,
@@ -1455,6 +1572,45 @@
     ]
   },
   {
+    "paper_id": "gertz_1988_myocardial_lactate_exercise",
+    "title": "Myocardial substrate utilization during exercise in humans. Dual carbon-labeled carbohydrate isotope experiments.",
+    "authors": "Gertz EW, Wisneski JA, Stanley WC, Neese RA",
+    "year": 1988,
+    "journal": "The Journal of clinical investigation, 82(6), 2017-25",
+    "doi": "10.1172/JCI113822",
+    "url": "https://doi.org/10.1172/JCI113822",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "resting_blood_lactate_mM",
+        "model_param": "Dynamic: [B_lactate] at rest (0 W)",
+        "model_value": 0.8141519082107288,
+        "reported_value": 0.95,
+        "ci": [
+          0.65,
+          1.35
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "myocardial_lactate_uptake_fold_40pct",
+        "model_param": "Dynamic: J_import(40% VO2max, 5 min) / J_import(rest)",
+        "model_value": 2.076200830857351,
+        "reported_value": 3.45,
+        "ci": [
+          1.8,
+          5.1
+        ],
+        "unit": "fold",
+        "passed": true
+      }
+    ]
+  },
+  {
     "paper_id": "granata_2016_sit_vs_hiit_mict",
     "title": "Training intensity modulates changes in PGC-1α and p53 protein content and mitochondrial respiration, but not markers of mitochondrial content in human skeletal muscle",
     "authors": "Granata C, Oliveira RSF, Little JP, Renner K, Bishop DJ",
@@ -1470,7 +1626,7 @@
       {
         "param_key": "sit_4wk_mito_respiration_fold",
         "model_param": "Dynamic(adaptation.ant): GranataSIT_4wk_legs_AeroCap_fold",
-        "model_value": 0.9399656905454916,
+        "model_value": 0.9402389065234643,
         "reported_value": 1.25,
         "ci": [
           1.13,
@@ -1482,7 +1638,7 @@
       {
         "param_key": "sit_4wk_cs_content_fold",
         "model_param": "Dynamic(adaptation.ant): GranataSIT_4wk_legs_Vv_mito_fold",
-        "model_value": 0.9425711723554575,
+        "model_value": 0.9428379561862629,
         "reported_value": 1.0,
         "ci": [
           0.88,
@@ -1494,7 +1650,7 @@
       {
         "param_key": "sit_4wk_intrinsic_quality_fold",
         "model_param": "Dynamic(adaptation.ant): GranataSIT_4wk_legs_Q_mito",
-        "model_value": 1.0179804345256052,
+        "model_value": 1.0179881918777904,
         "reported_value": 1.25,
         "ci": [
           1.1,
@@ -1521,7 +1677,7 @@
       {
         "param_key": "hvt_20d_vl_mito_fold",
         "model_param": "Dynamic(adaptation.ant): Granata_HVT_legs_Vv_mito_fold",
-        "model_value": 1.4469816019258332,
+        "model_value": 1.5058201771293351,
         "reported_value": 1.42,
         "ci": [
           1.3,
@@ -1533,7 +1689,7 @@
       {
         "param_key": "rvt_2wk_taper_vl_mito_fold",
         "model_param": "Dynamic(adaptation.ant): Granata_RVT_legs_Vv_mito_fold",
-        "model_value": 1.2085330308548916,
+        "model_value": 1.2339824630522653,
         "reported_value": 1.25,
         "ci": [
           1.14,
@@ -1560,7 +1716,7 @@
       {
         "param_key": "continuous_mod_vl_mito_8wk_fold",
         "model_param": "Dynamic(adaptation.ant): Gunnarsson_C_legs_Vv_mito_8wk",
-        "model_value": 1.0189947615969785,
+        "model_value": 1.0225157505084488,
         "reported_value": 1.0,
         "ci": [
           0.93,
@@ -1572,13 +1728,151 @@
       {
         "param_key": "sprint_included_type2_fast_mito_8wk_fold",
         "model_param": "Dynamic(adaptation.ant): Gunnarsson_CS_Fast_V_mito_8wk",
-        "model_value": 1.1011837638035433,
+        "model_value": 1.1033212191183532,
         "reported_value": 1.13,
         "ci": [
           1.07,
           1.2
         ],
         "unit": "fold_change",
+        "passed": true
+      }
+    ]
+  },
+  {
+    "paper_id": "halestrap_2000_mct4_efflux",
+    "title": "Characterisation of human monocarboxylate transporter 4 substantiates its role in lactic acid efflux from skeletal muscle.",
+    "authors": "Manning Fox JE, Meredith D, Halestrap AP",
+    "year": 2000,
+    "journal": "The Journal of physiology, 529 Pt 2(Pt 2), 285-93",
+    "doi": "10.1111/j.1469-7793.2000.00285.x",
+    "url": "https://doi.org/10.1111/j.1469-7793.2000.00285.x",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "Km_MCT1",
+        "model_param": "M_Km_MCT1",
+        "model_value": 4.4,
+        "reported_value": 4.4,
+        "ci": [
+          3.0,
+          6.0
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "Km_MCT1",
+        "model_param": "M_legs_Km_MCT1",
+        "model_value": 4.4,
+        "reported_value": 4.4,
+        "ci": [
+          3.0,
+          6.0
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "Km_MCT4",
+        "model_param": "M_Km_MCT4",
+        "model_value": 28.0,
+        "reported_value": 28.0,
+        "ci": [
+          20.0,
+          36.0
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "Km_MCT4",
+        "model_param": "M_legs_Km_MCT4",
+        "model_value": 28.0,
+        "reported_value": 28.0,
+        "ci": [
+          20.0,
+          36.0
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "mct4_to_mct1_km_ratio",
+        "model_param": "M_legs_Km_MCT4 / M_legs_Km_MCT1",
+        "model_value": 6.363636363636363,
+        "reported_value": 6.36,
+        "ci": [
+          4.5,
+          9.5
+        ],
+        "unit": "dimensionless",
+        "passed": true
+      }
+    ]
+  },
+  {
+    "paper_id": "haseler_1999_fio2_pcr_recovery",
+    "title": "Skeletal muscle phosphocreatine recovery in exercise-trained humans is dependent on O2 availability.",
+    "authors": "Haseler LJ, Hogan MC, Richardson RS",
+    "year": 1999,
+    "journal": "Journal of applied physiology (Bethesda, Md. : 1985), 86(6), 2013-8",
+    "doi": "10.1152/jappl.1999.86.6.2013",
+    "url": "https://doi.org/10.1152/jappl.1999.86.6.2013",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "O2_sat_normox",
+        "model_param": "O2_sat_normox",
+        "model_value": 0.8,
+        "reported_value": 0.8,
+        "ci": [
+          0.7,
+          0.9
+        ],
+        "unit": "fraction",
+        "passed": true
+      },
+      {
+        "param_key": "tau_pcr_hyperoxia_s",
+        "model_param": "Dynamic: passive PCr recovery tau (FiO2 = 1.00, trained muscle)",
+        "model_value": 24.599938613751863,
+        "reported_value": 20.0,
+        "ci": [
+          15.5,
+          25.5
+        ],
+        "unit": "s",
+        "passed": true
+      },
+      {
+        "param_key": "tau_pcr_normoxia_s",
+        "model_param": "Dynamic: passive PCr recovery tau (FiO2 = 0.21, trained muscle)",
+        "model_value": 30.157936758560286,
+        "reported_value": 25.0,
+        "ci": [
+          19.0,
+          31.5
+        ],
+        "unit": "s",
+        "passed": true
+      },
+      {
+        "param_key": "tau_pcr_hypoxia_s",
+        "model_param": "Dynamic: passive PCr recovery tau (FiO2 = 0.10, trained muscle)",
+        "model_value": 41.00094031114635,
+        "reported_value": 33.5,
+        "ci": [
+          25.0,
+          42.5
+        ],
+        "unit": "s",
         "passed": true
       }
     ]
@@ -1599,7 +1893,7 @@
       {
         "param_key": "for_overload_sleep_efficiency_rel_change",
         "model_param": "Dynamic(adaptation.ant): Hausswirth_FOR_Sleep_eff_rel_change",
-        "model_value": -0.024533085674344944,
+        "model_value": -0.020393690875283234,
         "reported_value": -0.016,
         "ci": [
           -0.028,
@@ -1611,7 +1905,7 @@
       {
         "param_key": "for_overload_sleep_duration_rel_change",
         "model_param": "Dynamic(adaptation.ant): Hausswirth_FOR_Sleep_duration_rel_change",
-        "model_value": -0.04822215077557418,
+        "model_value": -0.04016933913685296,
         "reported_value": -0.079,
         "ci": [
           -0.14,
@@ -1665,7 +1959,7 @@
       {
         "param_key": "vl_oxidative_capacity_8wk_fold",
         "model_param": "Dynamic(adaptation.ant): legs_Vv_mito_8wk",
-        "model_value": 1.3940546448157052,
+        "model_value": 1.4008479444495603,
         "reported_value": 1.335,
         "ci": [
           1.24,
@@ -1677,7 +1971,7 @@
       {
         "param_key": "vo2max_8wk_fold",
         "model_param": "Dynamic(adaptation.ant): VO2_max_scale_8wk",
-        "model_value": 1.1400841648920224,
+        "model_value": 1.1408823209942707,
         "reported_value": 1.19,
         "ci": [
           1.12,
@@ -1689,7 +1983,7 @@
       {
         "param_key": "vl_oxidative_capacity_6wk_detrain_fold",
         "model_param": "Dynamic(adaptation.ant): legs_Vv_mito_6wk_detrain",
-        "model_value": 1.0257091695935199,
+        "model_value": 1.0261520172354226,
         "reported_value": 1.0,
         "ci": [
           0.95,
@@ -1701,7 +1995,7 @@
       {
         "param_key": "vo2max_6wk_detrain_fold",
         "model_param": "Dynamic(adaptation.ant): VO2_max_scale_6wk_detrain",
-        "model_value": 1.1222359797071513,
+        "model_value": 1.122933905193716,
         "reported_value": 1.16,
         "ci": [
           1.1,
@@ -1755,7 +2049,7 @@
       {
         "param_key": "e_only_vo2max_fold",
         "model_param": "Dynamic(adaptation.ant): Hickson_E_VO2max_fold",
-        "model_value": 1.224861918916525,
+        "model_value": 1.247024632131044,
         "reported_value": 1.225,
         "ci": [
           1.14,
@@ -1767,7 +2061,7 @@
       {
         "param_key": "se_concurrent_vo2max_fold",
         "model_param": "Dynamic(adaptation.ant): Hickson_SE_VO2max_fold",
-        "model_value": 1.2000186602360743,
+        "model_value": 1.2466824089682642,
         "reported_value": 1.225,
         "ci": [
           1.13,
@@ -1818,7 +2112,7 @@
       {
         "param_key": "vl_mito_density_6wk_fold",
         "model_param": "Dynamic(adaptation.ant): legs_Vv_mito_6wk",
-        "model_value": 1.4201648241559242,
+        "model_value": 1.4273618571527527,
         "reported_value": 1.404,
         "ci": [
           1.3,
@@ -1830,7 +2124,7 @@
       {
         "param_key": "vl_capillary_to_fiber_6wk_fold",
         "model_param": "Dynamic(adaptation.ant): M_legs_Cap_ratio_6wk",
-        "model_value": 1.2029454242925444,
+        "model_value": 1.2036863025152433,
         "reported_value": 1.262,
         "ci": [
           1.18,
@@ -1842,7 +2136,7 @@
       {
         "param_key": "vo2max_6wk_fold",
         "model_param": "Dynamic(adaptation.ant): VO2_max_scale_6wk",
-        "model_value": 1.1348835779228341,
+        "model_value": 1.1356651519778516,
         "reported_value": 1.141,
         "ci": [
           1.08,
@@ -1854,7 +2148,7 @@
       {
         "param_key": "maintained_power_6wk_fold",
         "model_param": "Dynamic(adaptation.ant): Maintained_Power_scale_6wk",
-        "model_value": 1.288983563943936,
+        "model_value": 1.2928993736417398,
         "reported_value": 1.33,
         "ci": [
           1.24,
@@ -1881,7 +2175,7 @@
       {
         "param_key": "type1_slow_mito_6wk_fold",
         "model_param": "Dynamic(adaptation.ant): M_legs_Slow_V_mito_6wk",
-        "model_value": 1.376867184818925,
+        "model_value": 1.3828889036477954,
         "reported_value": 1.35,
         "ci": [
           1.25,
@@ -1893,7 +2187,7 @@
       {
         "param_key": "type2_fast_mito_6wk_fold",
         "model_param": "Dynamic(adaptation.ant): M_legs_Fast_V_mito_6wk",
-        "model_value": 1.5494563860650197,
+        "model_value": 1.5601630377578342,
         "reported_value": 1.48,
         "ci": [
           1.35,
@@ -2010,6 +2304,81 @@
     ]
   },
   {
+    "paper_id": "jeneson_1996_adp_cooperativity",
+    "title": "The signal transduction function for oxidative phosphorylation is at least second order in ADP.",
+    "authors": "Jeneson JA, Wiseman RW, Westerhoff HV, Kushmerick MJ",
+    "year": 1996,
+    "journal": "The Journal of biological chemistry, 271(45), 27995-8",
+    "doi": "10.1074/jbc.271.45.27995",
+    "url": "https://doi.org/10.1074/jbc.271.45.27995",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "n_H_ADP",
+        "model_param": "M_Slow_n_H_ADP",
+        "model_value": 2.0,
+        "reported_value": 2.0,
+        "ci": [
+          1.8,
+          2.5
+        ],
+        "unit": "dimensionless",
+        "passed": true
+      },
+      {
+        "param_key": "n_H_ADP",
+        "model_param": "M_Fast_n_H_ADP",
+        "model_value": 2.0,
+        "reported_value": 2.0,
+        "ci": [
+          1.8,
+          2.5
+        ],
+        "unit": "dimensionless",
+        "passed": true
+      },
+      {
+        "param_key": "Km_ADP",
+        "model_param": "M_Slow_Km_ADP",
+        "model_value": 0.03,
+        "reported_value": 0.03,
+        "ci": [
+          0.02,
+          0.045
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "Km_ADP",
+        "model_param": "M_Fast_Km_ADP",
+        "model_value": 0.03,
+        "reported_value": 0.03,
+        "ci": [
+          0.02,
+          0.045
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "apparent_hill_slope_in_vivo",
+        "model_param": "Dynamic: Hill plot slope of J_mito vs [ADP] (24-80 uM)",
+        "model_value": 2.3250669521610567,
+        "reported_value": 2.15,
+        "ci": [
+          1.85,
+          2.6
+        ],
+        "unit": "dimensionless",
+        "passed": true
+      }
+    ]
+  },
+  {
     "paper_id": "jeppesen_2006_mito_myopathy_training",
     "title": "Aerobic training is safe and improves exercise capacity in patients with mitochondrial myopathy",
     "authors": "Jeppesen TD, Schwartz M, Olsen DB, Wibrand F, Krag T, Dunø M, Hauerslev S, Vissing J",
@@ -2025,7 +2394,7 @@
       {
         "param_key": "healthy_12wk_vo2max_fold",
         "model_param": "Dynamic(adaptation.ant): Jeppesen_Healthy_12wk_VO2_max_scale_fold",
-        "model_value": 1.1583248876540555,
+        "model_value": 1.1592522950762862,
         "reported_value": 1.17,
         "ci": [
           1.1,
@@ -2037,7 +2406,7 @@
       {
         "param_key": "healthy_12wk_cs_mito_fold",
         "model_param": "Dynamic(adaptation.ant): Jeppesen_Healthy_12wk_legs_Vv_mito_fold",
-        "model_value": 1.4641486803860249,
+        "model_value": 1.4711713042793193,
         "reported_value": 1.65,
         "ci": [
           1.4,
@@ -2049,7 +2418,7 @@
       {
         "param_key": "decond_8wk_cs_return_fold",
         "model_param": "Dynamic(adaptation.ant): Jeppesen_Decond_8wk_legs_Vv_mito_fold",
-        "model_value": 1.0968733911866577,
+        "model_value": 1.0970576288050613,
         "reported_value": 1.0,
         "ci": [
           0.92,
@@ -2083,6 +2452,57 @@
           85.4
         ],
         "unit": "mL/kg/min",
+        "passed": true
+      }
+    ]
+  },
+  {
+    "paper_id": "jones_2008_31p_mrs_critical_power",
+    "title": "Muscle metabolic responses to exercise above and below the \"critical power\" assessed using 31P-MRS.",
+    "authors": "Jones AM, Wilkerson DP, DiMenna F, Fulford J, Poole DC",
+    "year": 2008,
+    "journal": "American journal of physiology. Regulatory, integrative and comparative physiology, 294(2), R585-93",
+    "doi": "10.1152/ajpregu.00731.2007",
+    "url": "https://doi.org/10.1152/ajpregu.00731.2007",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "sub_cp_end_pcr_pct_baseline",
+        "model_param": "Dynamic: M_legs_PCr_total (% baseline) at 20 min @ 0.90 * P_CP",
+        "model_value": 76.82365438426949,
+        "reported_value": 68.0,
+        "ci": [
+          55.0,
+          90.0
+        ],
+        "unit": "% baseline",
+        "passed": true
+      },
+      {
+        "param_key": "sub_cp_end_pi_pct_baseline",
+        "model_param": "Dynamic: M_legs_Pi_total (% baseline) at 20 min @ 0.90 * P_CP",
+        "model_value": 402.1191223829556,
+        "reported_value": 314.0,
+        "ci": [
+          150.0,
+          530.0
+        ],
+        "unit": "% baseline",
+        "passed": true
+      },
+      {
+        "param_key": "supra_cp_end_pcr_pct_baseline",
+        "model_param": "Dynamic: M_legs_PCr_total (% baseline) at 15 min @ 1.10 * P_CP",
+        "model_value": 39.35790169725037,
+        "reported_value": 26.0,
+        "ci": [
+          10.0,
+          52.0
+        ],
+        "unit": "% baseline",
         "passed": true
       }
     ]
@@ -2205,7 +2625,7 @@
       {
         "param_key": "Cr_0",
         "model_param": "[M_Slow_Cr]",
-        "model_value": 12.0,
+        "model_value": 9.75,
         "reported_value": 12.0,
         "ci": [
           8.0,
@@ -2217,7 +2637,7 @@
       {
         "param_key": "Cr_0",
         "model_param": "[M_Fast_Cr]",
-        "model_value": 12.0,
+        "model_value": 9.75,
         "reported_value": 12.0,
         "ci": [
           8.0,
@@ -2301,7 +2721,7 @@
       {
         "param_key": "Km_ADP",
         "model_param": "M_Slow_Km_ADP",
-        "model_value": 0.025,
+        "model_value": 0.03,
         "reported_value": 0.025,
         "ci": [
           0.015,
@@ -2313,7 +2733,7 @@
       {
         "param_key": "Km_ADP",
         "model_param": "M_Fast_Km_ADP",
-        "model_value": 0.025,
+        "model_value": 0.03,
         "reported_value": 0.025,
         "ci": [
           0.015,
@@ -2325,7 +2745,7 @@
       {
         "param_key": "Km_Pi",
         "model_param": "M_Slow_Km_Pi",
-        "model_value": 2.5,
+        "model_value": 2.0,
         "reported_value": 2.5,
         "ci": [
           1.0,
@@ -2337,7 +2757,7 @@
       {
         "param_key": "Km_Pi",
         "model_param": "M_Fast_Km_Pi",
-        "model_value": 2.5,
+        "model_value": 2.0,
         "reported_value": 2.5,
         "ci": [
           1.0,
@@ -2349,7 +2769,7 @@
       {
         "param_key": "CK_equilibrium_Keq",
         "model_param": "M_Slow_k_ck_f / M_Slow_k_ck_r",
-        "model_value": 133.33333333333334,
+        "model_value": 200.0,
         "reported_value": 133.3,
         "ci": [
           80.0,
@@ -2361,7 +2781,7 @@
       {
         "param_key": "CK_equilibrium_Keq",
         "model_param": "M_Fast_k_ck_f / M_Fast_k_ck_r",
-        "model_value": 133.33333333333334,
+        "model_value": 200.0,
         "reported_value": 133.3,
         "ci": [
           80.0,
@@ -2388,7 +2808,7 @@
       {
         "param_key": "it_9d_sleep_efficiency_drop_pp",
         "model_param": "Dynamic(adaptation.ant): Killer_IT9d_Sleep_eff_delta_pp",
-        "model_value": -1.724404370303212,
+        "model_value": -1.662338854615264,
         "reported_value": -5.3,
         "ci": [
           -9.5,
@@ -2400,7 +2820,7 @@
       {
         "param_key": "it_9d_pct_sleep_time_drop_pp",
         "model_param": "Dynamic(adaptation.ant): Killer_IT9d_PctSleepTime_delta_pp",
-        "model_value": -3.3587002688114653,
+        "model_value": -3.23906608584017,
         "reported_value": -5.4,
         "ci": [
           -8.0,
@@ -2706,7 +3126,7 @@
       {
         "param_key": "hiit_individual_mito_fold_12wk",
         "model_param": "Individual(Pataky2025_HIIT_n7): legs_Vv_mito_12wk_fold",
-        "model_value": 1.3643940770655434,
+        "model_value": 1.3712865147340916,
         "reported_value": 1.52,
         "ci": [
           1.32,
@@ -2718,7 +3138,7 @@
       {
         "param_key": "hiit_individual_vo2peak_fold_12wk",
         "model_param": "Individual(Pataky2025_HIIT_n7): VO2_max_scale_12wk_fold",
-        "model_value": 1.1648664444924373,
+        "model_value": 1.165681054474438,
         "reported_value": 1.183,
         "ci": [
           1.1,
@@ -2781,7 +3201,7 @@
       {
         "param_key": "placebo_vo2max_fold",
         "model_param": "Dynamic(adaptation.ant): Paulsen_Placebo_VO2max_fold",
-        "model_value": 1.1308690771780545,
+        "model_value": 1.131596821028785,
         "reported_value": 1.08,
         "ci": [
           1.03,
@@ -2793,7 +3213,7 @@
       {
         "param_key": "vit_ce_vo2max_fold",
         "model_param": "Dynamic(adaptation.ant): Paulsen_VitCE_VO2max_fold",
-        "model_value": 1.1305490446194788,
+        "model_value": 1.1315454254144437,
         "reported_value": 1.08,
         "ci": [
           1.03,
@@ -2805,7 +3225,7 @@
       {
         "param_key": "vit_ce_over_placebo_mito_gain_ratio",
         "model_param": "Dynamic(adaptation.ant): Paulsen_VitCE_over_Placebo_Vv_mito_gain_ratio",
-        "model_value": 0.4011414137426195,
+        "model_value": 0.4074699824285937,
         "reported_value": 0.2,
         "ci": [
           -0.25,
@@ -2856,7 +3276,7 @@
       {
         "param_key": "rausa_metabolic_compensation_scope_reduction_bmr",
         "model_param": "Dynamic(adaptation.ant): Metabolic_Compensation_high_load",
-        "model_value": 0.2688628225667129,
+        "model_value": 0.2681277686969361,
         "reported_value": 0.32,
         "ci": [
           0.22,
@@ -2910,7 +3330,7 @@
       {
         "param_key": "mit_vo2max_fold",
         "model_param": "Dynamic(adaptation.ant): Ronnestad2025_MIT_VO2_max_scale",
-        "model_value": 0.9906846761491541,
+        "model_value": 0.9906978275687667,
         "reported_value": 1.016,
         "ci": [
           0.999,
@@ -2922,7 +3342,7 @@
       {
         "param_key": "mit_po4mmol_fold",
         "model_param": "Dynamic(adaptation.ant): Ronnestad2025_MIT_Maintained_Power_scale",
-        "model_value": 1.0054789614667425,
+        "model_value": 1.0082167201870722,
         "reported_value": 1.045,
         "ci": [
           1.025,
@@ -2934,7 +3354,7 @@
       {
         "param_key": "hit_vo2max_fold",
         "model_param": "Dynamic(adaptation.ant): Ronnestad2025_HIT_VO2_max_scale",
-        "model_value": 0.9891515691666098,
+        "model_value": 0.9990043587973126,
         "reported_value": 1.025,
         "ci": [
           1.008,
@@ -2946,7 +3366,7 @@
       {
         "param_key": "hit_po4mmol_fold",
         "model_param": "Dynamic(adaptation.ant): Ronnestad2025_HIT_Maintained_Power_scale",
-        "model_value": 0.9659290303068944,
+        "model_value": 0.973921459480901,
         "reported_value": 1.021,
         "ci": [
           1.009,
@@ -2980,6 +3400,57 @@
           48.9
         ],
         "unit": "mL/kg/min",
+        "passed": true
+      }
+    ]
+  },
+  {
+    "paper_id": "sahlin_1987_step_phosphates_lactate",
+    "title": "Redox state and lactate accumulation in human skeletal muscle during dynamic exercise.",
+    "authors": "Sahlin K, Katz A, Henriksson J",
+    "year": 1987,
+    "journal": "The Biochemical journal, 245(2), 551-6",
+    "doi": "10.1042/bj2450551",
+    "url": "https://doi.org/10.1042/bj2450551",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "pcr_drop_40pct_vo2max_pct",
+        "model_param": "Dynamic: % PCr drop in M_legs after 10 min @ 40% VO2max",
+        "model_value": 9.878274980605758,
+        "reported_value": 11.0,
+        "ci": [
+          5.0,
+          18.0
+        ],
+        "unit": "%",
+        "passed": true
+      },
+      {
+        "param_key": "muscle_lac_40pct_mM",
+        "model_param": "Dynamic: M_legs_Lac_intra after 10 min @ 40% VO2max",
+        "model_value": 2.402074324806617,
+        "reported_value": 1.8,
+        "ci": [
+          0.8,
+          3.5
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "pcr_drop_100pct_vo2max_pct",
+        "model_param": "Dynamic: % PCr drop in M_legs after 4.8 min @ 100% VO2max",
+        "model_value": 63.13801571653421,
+        "reported_value": 68.0,
+        "ci": [
+          48.0,
+          88.0
+        ],
+        "unit": "%",
         "passed": true
       }
     ]
@@ -3051,7 +3522,7 @@
       {
         "param_key": "sr_ex_5d_mito_respiration_fold",
         "model_param": "Dynamic(adaptation.ant): Saner2021_SR_EX_legs_Q_mito_fold",
-        "model_value": 0.9894801924476229,
+        "model_value": 0.9896150659347261,
         "reported_value": 0.991,
         "ci": [
           0.88,
@@ -3252,7 +3723,7 @@
       {
         "param_key": "intrinsic_mito_unit_rate",
         "model_param": "M_Slow_v_mito_unit",
-        "model_value": 10.5,
+        "model_value": 14.0,
         "reported_value": 10.5,
         "ci": [
           7.5,
@@ -3264,7 +3735,7 @@
       {
         "param_key": "intrinsic_mito_unit_rate",
         "model_param": "M_Fast_v_mito_unit",
-        "model_value": 10.5,
+        "model_value": 14.0,
         "reported_value": 10.5,
         "ci": [
           7.5,
@@ -3400,6 +3871,81 @@
           1.17
         ],
         "unit": "fold_change",
+        "passed": true
+      }
+    ]
+  },
+  {
+    "paper_id": "sjogaard_1982_muscle_fluid_spaces",
+    "title": "Extra- and intracellular water spaces in muscles of man at rest and with dynamic exercise.",
+    "authors": "Sjøgaard G, Saltin B",
+    "year": 1982,
+    "journal": "The American journal of physiology, 243(3), R271-80",
+    "doi": "10.1152/ajpregu.1982.243.3.R271",
+    "url": "https://doi.org/10.1152/ajpregu.1982.243.3.R271",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "f_interstitial",
+        "model_param": "M_f_interstitial",
+        "model_value": 0.16,
+        "reported_value": 0.16,
+        "ci": [
+          0.11,
+          0.22
+        ],
+        "unit": "L H2Oe / L H2Oi",
+        "passed": true
+      },
+      {
+        "param_key": "f_interstitial",
+        "model_param": "M_legs_f_interstitial",
+        "model_value": 0.16,
+        "reported_value": 0.16,
+        "ci": [
+          0.11,
+          0.22
+        ],
+        "unit": "L H2Oe / L H2Oi",
+        "passed": true
+      },
+      {
+        "param_key": "vl_intracellular_lactate_120pct_mM",
+        "model_param": "Dynamic: M_legs_Lac_intra after 3x3 min @ 120% P_VO2max",
+        "model_value": 28.577365812121222,
+        "reported_value": 30.6,
+        "ci": [
+          21.0,
+          39.0
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "vl_interstitial_lactate_120pct_mM",
+        "model_param": "Dynamic: [M_legs_lactate] after 3x3 min @ 120% P_VO2max",
+        "model_value": 16.77473753223098,
+        "reported_value": 13.6,
+        "ci": [
+          9.0,
+          20.0
+        ],
+        "unit": "mmol/L",
+        "passed": true
+      },
+      {
+        "param_key": "intra_to_interstitial_lactate_ratio",
+        "model_param": "Dynamic: M_legs_Lac_intra / [M_legs_lactate]",
+        "model_value": 1.7035954069154688,
+        "reported_value": 2.25,
+        "ci": [
+          1.55,
+          2.9
+        ],
+        "unit": "dimensionless",
         "passed": true
       }
     ]
@@ -3551,6 +4097,45 @@
     ]
   },
   {
+    "paper_id": "stockhausen_1997_step_duration_lactate",
+    "title": "Stage duration and increase of work load in incremental testing on a cycle ergometer.",
+    "authors": "Stockhausen W, Grathwohl D, Bürklin C, Spranz P, Keul J",
+    "year": 1997,
+    "journal": "European journal of applied physiology and occupational physiology, 76(4), 295-301",
+    "doi": "10.1007/s004210050251",
+    "url": "https://doi.org/10.1007/s004210050251",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "f_blood_to_musc",
+        "model_param": "f_blood_to_musc",
+        "model_value": 0.28,
+        "reported_value": 0.28,
+        "ci": [
+          0.18,
+          0.42
+        ],
+        "unit": "L blood / L muscle water",
+        "passed": true
+      },
+      {
+        "param_key": "p4mM_overestimation_short_vs_long_step_W",
+        "model_param": "Dynamic: P_4mM(3-min steps) - P_4mM(8-min steps)",
+        "model_value": 26.707760876366393,
+        "reported_value": 24.0,
+        "ci": [
+          10.0,
+          42.0
+        ],
+        "unit": "W",
+        "passed": true
+      }
+    ]
+  },
+  {
     "paper_id": "stoggl_2014_polarized_vs_threshold",
     "title": "Polarized training has greater impact on key endurance variables than threshold, high intensity, or high volume training",
     "authors": "Stöggl T, Sperlich B",
@@ -3566,7 +4151,7 @@
       {
         "param_key": "pol_vo2peak_9wk_fold",
         "model_param": "Dynamic(adaptation.ant): POL_VO2_max_scale_9wk",
-        "model_value": 1.0740940067195484,
+        "model_value": 1.074122029284109,
         "reported_value": 1.117,
         "ci": [
           1.05,
@@ -3578,7 +4163,7 @@
       {
         "param_key": "pol_vp4_9wk_fold",
         "model_param": "Dynamic(adaptation.ant): POL_Maintained_Power_scale_9wk",
-        "model_value": 1.0394241255163212,
+        "model_value": 1.0438216478200348,
         "reported_value": 1.081,
         "ci": [
           1.03,
@@ -3590,7 +4175,7 @@
       {
         "param_key": "hiit_vo2peak_9wk_fold",
         "model_param": "Dynamic(adaptation.ant): HIIT_VO2_max_scale_9wk",
-        "model_value": 1.0499952246602677,
+        "model_value": 1.0740578762806274,
         "reported_value": 1.048,
         "ci": [
           1.0,
@@ -3602,7 +4187,7 @@
       {
         "param_key": "hiit_vp4_9wk_fold",
         "model_param": "Dynamic(adaptation.ant): HIIT_Maintained_Power_scale_9wk",
-        "model_value": 1.0131258356050197,
+        "model_value": 1.0297389939776467,
         "reported_value": 1.056,
         "ci": [
           1.0,
@@ -3614,7 +4199,7 @@
       {
         "param_key": "thr_vo2peak_9wk_fold",
         "model_param": "Dynamic(adaptation.ant): THR_VO2_max_scale_9wk",
-        "model_value": 0.9868171311679514,
+        "model_value": 0.9871776819591147,
         "reported_value": 0.99,
         "ci": [
           0.92,
@@ -3626,7 +4211,7 @@
       {
         "param_key": "thr_vp4_9wk_fold",
         "model_param": "Dynamic(adaptation.ant): THR_Maintained_Power_scale_9wk",
-        "model_value": 1.0166706576339875,
+        "model_value": 1.0229851579185238,
         "reported_value": 1.014,
         "ci": [
           0.94,
@@ -3638,7 +4223,7 @@
       {
         "param_key": "hvt_vo2peak_9wk_fold",
         "model_param": "Dynamic(adaptation.ant): HVT_VO2_max_scale_9wk",
-        "model_value": 0.9866901986634161,
+        "model_value": 0.9868361278687656,
         "reported_value": 1.01,
         "ci": [
           0.96,
@@ -3650,7 +4235,7 @@
       {
         "param_key": "hvt_vp4_9wk_fold",
         "model_param": "Dynamic(adaptation.ant): HVT_Maintained_Power_scale_9wk",
-        "model_value": 1.0293558136607743,
+        "model_value": 1.0341420113264208,
         "reported_value": 1.012,
         "ci": [
           0.95,
@@ -3704,7 +4289,7 @@
       {
         "param_key": "inc_vo2peak_12wk_fold",
         "model_param": "Dynamic(adaptation.ant): Sylta_INC_VO2_max_scale_12wk",
-        "model_value": 1.0681020543337838,
+        "model_value": 1.068123515420988,
         "reported_value": 1.058,
         "ci": [
           1.037,
@@ -3716,7 +4301,7 @@
       {
         "param_key": "dec_vo2peak_12wk_fold",
         "model_param": "Dynamic(adaptation.ant): Sylta_DEC_VO2_max_scale_12wk",
-        "model_value": 1.0501034550673456,
+        "model_value": 1.0500578224378925,
         "reported_value": 1.045,
         "ci": [
           1.023,
@@ -3728,7 +4313,7 @@
       {
         "param_key": "mix_vo2peak_12wk_fold",
         "model_param": "Dynamic(adaptation.ant): Sylta_MIX_VO2_max_scale_12wk",
-        "model_value": 1.0594015369618808,
+        "model_value": 1.0594421472184008,
         "reported_value": 1.038,
         "ci": [
           1.015,
@@ -3740,7 +4325,7 @@
       {
         "param_key": "inc_p4mm_12wk_fold",
         "model_param": "Dynamic(adaptation.ant): Sylta_INC_Maintained_Power_scale_12wk",
-        "model_value": 1.0498700525946878,
+        "model_value": 1.0543431246488706,
         "reported_value": 1.058,
         "ci": [
           1.027,
@@ -3752,7 +4337,7 @@
       {
         "param_key": "dec_p4mm_12wk_fold",
         "model_param": "Dynamic(adaptation.ant): Sylta_DEC_Maintained_Power_scale_12wk",
-        "model_value": 1.0654582116299618,
+        "model_value": 1.0709323356208675,
         "reported_value": 1.059,
         "ci": [
           1.026,
@@ -3764,7 +4349,7 @@
       {
         "param_key": "mix_p4mm_12wk_fold",
         "model_param": "Dynamic(adaptation.ant): Sylta_MIX_Maintained_Power_scale_12wk",
-        "model_value": 1.0560245809834226,
+        "model_value": 1.0609542351582155,
         "reported_value": 1.029,
         "ci": [
           0.996,
@@ -3798,6 +4383,69 @@
           59.4
         ],
         "unit": "mL/kg/min",
+        "passed": true
+      }
+    ]
+  },
+  {
+    "paper_id": "timmons_1998_dca_pdh_activation",
+    "title": "Substrate availability limits human skeletal muscle oxidative ATP regeneration at the onset of ischemic exercise.",
+    "authors": "Timmons JA, Gustafsson T, Sundberg CJ, Jansson E, Hultman E, Kaijser L, Chwalbinska-Moneta J, Constantin-Teodosiu D, Macdonald IA, Greenhaff PL",
+    "year": 1998,
+    "journal": "The Journal of clinical investigation, 101(1), 79-85",
+    "doi": "10.1172/JCI1146",
+    "url": "https://doi.org/10.1172/JCI1146",
+    "human_verified": false,
+    "study_quality": "standard",
+    "status": "passed",
+    "discrepancy_note": null,
+    "records": [
+      {
+        "param_key": "PDHa_basal",
+        "model_param": "M_Slow_PDHa_basal",
+        "model_value": 0.25,
+        "reported_value": 0.25,
+        "ci": [
+          0.15,
+          0.38
+        ],
+        "unit": "fraction",
+        "passed": true
+      },
+      {
+        "param_key": "PDHa_basal",
+        "model_param": "M_Fast_PDHa_basal",
+        "model_value": 0.25,
+        "reported_value": 0.25,
+        "ci": [
+          0.15,
+          0.38
+        ],
+        "unit": "fraction",
+        "passed": true
+      },
+      {
+        "param_key": "dca_resting_pdha_fold",
+        "model_param": "Dynamic: PDHa_rest(DCA) / PDHa_rest(Control)",
+        "model_value": 3.199999952824225,
+        "reported_value": 3.0,
+        "ci": [
+          2.4,
+          3.9
+        ],
+        "unit": "fold",
+        "passed": true
+      },
+      {
+        "param_key": "exhaustion_8min_pcr_convergence_ratio",
+        "model_param": "Dynamic: dPCr_8min(DCA) / dPCr_8min(Control)",
+        "model_value": 0.9973981170338457,
+        "reported_value": 1.0,
+        "ci": [
+          0.85,
+          1.15
+        ],
+        "unit": "ratio",
         "passed": true
       }
     ]
@@ -3923,7 +4571,7 @@
       {
         "param_key": "vo2max_20wk_heritage_fold",
         "model_param": "Dynamic(adaptation.ant): VO2_max_scale_20wk",
-        "model_value": 1.1712679078777728,
+        "model_value": 1.1720928945024833,
         "reported_value": 1.174,
         "ci": [
           1.07,
@@ -3935,7 +4583,7 @@
       {
         "param_key": "hr_50w_pretraining_bpm",
         "model_param": "Dynamic(main.ant): HR_50W_pre",
-        "model_value": 126.60248306944477,
+        "model_value": 114.86706996297255,
         "reported_value": 120.2,
         "ci": [
           105.0,
@@ -3989,7 +4637,7 @@
       {
         "param_key": "low_over_high_mito_fold_ratio",
         "model_param": "Dynamic(adaptation.ant): Yeo2008_Low_over_High_Vv_mito_ratio",
-        "model_value": 0.9347715695185633,
+        "model_value": 0.992227660348449,
         "reported_value": 1.15,
         "ci": [
           1.04,

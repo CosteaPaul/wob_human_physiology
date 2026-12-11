@@ -45,10 +45,10 @@ _WORKOUT_COLS = (
     "time",
     "total_VO2_flux",
     "B_lactate",
-    "M_legs_Slow_AMP_cell",
+    "M_legs_Slow_S_cell_AMPK",
     "M_legs_Slow_J_ROS_nox2",
     "M_legs_Slow_u_drive",
-    "M_legs_Fast_AMP_cell",
+    "M_legs_Fast_S_cell_AMPK",
     "M_legs_Fast_u_drive",
     "M_legs_Fast_J_ROS_excess",
 )
@@ -101,7 +101,7 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
 
     # Rest baseline (GlobalPower = 0)
     rest = _simulate_cellular_workout(r, 0.0, base_vo2_max=base_vo2_max, mito_scale=1.0)
-    amp_rest = 0.5 * rest["M_legs_Slow_AMP_cell"] + 0.5 * rest["M_legs_Fast_AMP_cell"]
+    ampk_rest = 0.5 * rest["M_legs_Slow_S_cell_AMPK"] + 0.5 * rest["M_legs_Fast_S_cell_AMPK"]
 
     # 1. Power sweep [90..260 W] to locate VO2peak power, MLSS Critical Power, and upper Zone 2 onset
     p_grid = np.linspace(90.0, 260.0, 18)
@@ -119,22 +119,22 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
 
     theta_gly_ox = float(np.interp(0.70 * km_sys_lac, lac_arr, ufast_arr))
 
-    # 2. Aerobic intensity exponent across [0.40 .. 0.88] * P_VO2max
-    x_int = np.array([0.40, 0.50, 0.60, 0.70, 0.78, 0.84, 0.88])
+    # 2. Aerobic intensity exponent across [0.40 .. 0.90] * P_VO2max
+    x_int = np.array([0.40, 0.50, 0.60, 0.70, 0.78, 0.84, 0.90])
     int_rows = [_simulate_cellular_workout(r, ri * p_vo2max, base_vo2_max=base_vo2_max, mito_scale=1.0) for ri in x_int]
-    wm_amp = np.array([0.5 * d["M_legs_Slow_AMP_cell"] + 0.5 * d["M_legs_Fast_AMP_cell"] for d in int_rows])
+    wm_ampk = np.array([0.5 * d["M_legs_Slow_S_cell_AMPK"] + 0.5 * d["M_legs_Fast_S_cell_AMPK"] for d in int_rows])
     wm_nox2 = np.array([d["M_legs_Slow_J_ROS_nox2"] for d in int_rows])
     wm_u = np.array([0.5 * d["M_legs_Slow_u_drive"] + 0.5 * d["M_legs_Fast_u_drive"] for d in int_rows])
-    d_amp_int = np.maximum(1e-8, wm_amp - amp_rest)
-    coinc_sig = d_amp_int * np.maximum(1e-4, wm_nox2)
+    d_ampk_int = np.maximum(1e-8, wm_ampk - ampk_rest)
+    coinc_sig = d_ampk_int * np.maximum(1e-4, wm_nox2)
     int_exp_slow = float(np.polyfit(np.log(x_int), np.log(coinc_sig / np.maximum(1e-4, wm_u)), 1)[0])
 
-    # 3. Mitochondrial density buffering sweep at 0.85 * P_VO2max
-    m_grid = np.array([0.80, 1.00, 1.25, 1.50, 1.80, 2.20])
-    m_rows = [_simulate_cellular_workout(r, 0.85 * p_vo2max, base_vo2_max=base_vo2_max, mito_scale=m) for m in m_grid]
-    wm_amp_m = np.array([0.5 * d["M_legs_Slow_AMP_cell"] + 0.5 * d["M_legs_Fast_AMP_cell"] for d in m_rows])
-    d_amp_m = np.maximum(1e-8, wm_amp_m - amp_rest)
-    gamma_mito_dim_slow = float(-np.polyfit(np.log(m_grid), np.log(d_amp_m), 1)[0])
+    # 3. Sub-CP mitochondrial density buffering sweep across trained range [1.00 .. 2.20] at 0.70 * P_VO2max
+    m_grid = np.array([1.00, 1.25, 1.50, 1.80, 2.20])
+    m_rows = [_simulate_cellular_workout(r, 0.70 * p_vo2max, base_vo2_max=base_vo2_max, mito_scale=m) for m in m_grid]
+    wm_ampk_m = np.array([0.5 * d["M_legs_Slow_S_cell_AMPK"] + 0.5 * d["M_legs_Fast_S_cell_AMPK"] for d in m_rows])
+    d_ampk_m = np.maximum(1e-8, wm_ampk_m - ampk_rest)
+    gamma_mito_dim_slow = float(-np.polyfit(np.log(m_grid), np.log(d_ampk_m), 1)[0])
 
     # Leave caller-supplied RoadRunner instance clean at mito_scale = 1.0
     if r_fast is not None:
@@ -161,7 +161,7 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
             "p_vo2max_W": p_vo2max,
             "p_cp_W": p_cp,
             "max_fast_ros_excess": float(np.max(ros_ex_arr)),
-            "wm_dAMP_220_over_080": float(d_amp_m[-1] / max(1e-9, d_amp_m[0])),
+            "wm_dAMPK_220_over_080": float(d_ampk_m[-1] / max(1e-9, d_ampk_m[0])),
         },
     )
 
