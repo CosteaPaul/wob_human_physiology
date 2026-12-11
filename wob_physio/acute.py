@@ -11,6 +11,7 @@ import warnings
 import numpy as np
 
 from wob_physio.model import load_global_model
+from wob_physio.priors import PooledPrior
 
 
 ACUTE_OUTPUTS = (
@@ -42,14 +43,22 @@ _BIOPHYSICAL_SPECS = (
 )
 
 _COHORT_FICK_LATENTS = {
-    # (sv_per_ffm [mL/kg_FFM], e_o2_max, bf_male, bf_female, mito_scale, hr_rest)
-    "sedentary": (1.65, 0.75, 0.21, 0.30, 0.90, 68.0),
-    "untrained": (1.80, 0.77, 0.19, 0.28, 1.00, 64.0),
-    "recreationally_active": (2.02, 0.80, 0.15, 0.24, 1.15, 58.0),
-    "trained": (2.38, 0.83, 0.12, 0.20, 1.45, 52.0),
-    "endurance_trained": (2.38, 0.83, 0.12, 0.20, 1.45, 52.0),
-    "elite": (2.65, 0.86, 0.09, 0.17, 1.65, 46.0),
+    # Posterior-calibrated (sv_per_ffm [mL/kg_FFM], bf_male, bf_female, mito_scale, hr_rest)
+    # E_O2_max emerges from mito_scale via Michaelis-Menten extraction: 0.94 * mito / (0.20 + mito)
+    "sedentary": (1.84, 0.21, 0.30, 0.90, 68.0),
+    "untrained": (1.94, 0.17, 0.26, 1.00, 64.0),
+    "recreationally_active": (2.02, 0.15, 0.24, 1.15, 58.0),
+    "trained": (2.26, 0.12, 0.20, 1.45, 52.0),
+    "endurance_trained": (2.26, 0.12, 0.20, 1.45, 52.0),
+    "elite": (2.42, 0.09, 0.17, 1.65, 46.0),
 }
+
+_FICK_SV_WITHIN_CV = 0.096
+_FICK_BETWEEN_STUDY_TAU = 5.09
+
+
+def _mito_to_e_o2(mito_scale):
+    return np.clip(0.94 * mito_scale / (0.20 + mito_scale), 0.55, 0.92)
 
 
 def sample_biophysical_prior(
@@ -103,17 +112,17 @@ def sample_fick_population_prior(
         raise ValueError(f"Unknown sex: {sex}")
 
     rng = np.random.default_rng(seed)
-    sv_base, e_o2_base, bf_m, bf_f, mito_base, hr_rest_base = _COHORT_FICK_LATENTS[fitness_cohort]
+    sv_base, bf_m, bf_f, mito_base, hr_rest_base = _COHORT_FICK_LATENTS[fitness_cohort]
 
     if sx == "all":
         is_male = rng.random(n) < 0.5
     else:
         is_male = np.full(n, sx in {"m", "male"})
 
-    hr_max = np.clip(rng.normal(208.0 - 0.7 * float(age_yr), 10.0, size=n), 110.0, 225.0)
+    hr_max = np.clip(rng.normal(208.0 - 0.7 * float(age_yr), 7.0, size=n), 110.0, 225.0)
     hr_rest = np.clip(rng.normal(hr_rest_base, 6.0, size=n), 38.0, hr_max - 30.0)
-    hb = np.clip(rng.normal(np.where(is_male, 15.0, 13.4), 0.9, size=n), 10.0, 18.5)
-    ffm_frac = np.clip(1.0 - rng.normal(np.where(is_male, bf_m, bf_f), 0.04, size=n), 0.50, 0.95)
+    hb = np.clip(rng.normal(np.where(is_male, 15.0, 13.4), 0.65, size=n), 10.0, 18.5)
+    ffm_frac = np.clip(1.0 - rng.normal(np.where(is_male, bf_m, bf_f), 0.03, size=n), 0.50, 0.95)
 
     if body_mass_kg is not None:
         mass = np.full(n, float(body_mass_kg), dtype=float)
@@ -121,18 +130,17 @@ def sample_fick_population_prior(
         mass = np.clip(rng.normal(np.where(is_male, 75.0, 62.0), np.where(is_male, 8.0, 7.0), size=n), 42.0, 120.0)
     ffm_kg = mass * ffm_frac
 
-    age_sv_factor = 1.0 - 0.0025 * max(0.0, float(age_yr) - 30.0)
-    sv_per_ffm = np.clip(rng.normal(sv_base * age_sv_factor, 0.10 * sv_base, size=n), 0.7, 4.0)
+    sv_per_ffm = np.clip(rng.normal(sv_base, _FICK_SV_WITHIN_CV * sv_base, size=n), 0.7, 4.0)
     sv_max_ml = sv_per_ffm * ffm_kg
     sv_scale = sv_max_ml / 110.0
 
-    e_o2 = np.clip(rng.normal(e_o2_base, 0.035, size=n), 0.55, 0.94)
+    alpha_slow = np.clip(rng.normal(0.50, 0.08, size=n), 0.22, 0.82)
+    mito_scale = np.clip(rng.normal(mito_base, 0.12 * mito_base, size=n), 0.50, 2.60)
+    e_o2 = _mito_to_e_o2(mito_scale)
+
     sao2 = 0.97
     vo2_abs = sv_max_ml * hr_max * (0.0134 * hb * sao2) * e_o2 / 1000.0
     vo2_rel = 1000.0 * vo2_abs / mass
-
-    alpha_slow = np.clip(rng.normal(0.50, 0.08, size=n), 0.22, 0.82)
-    mito_scale = np.clip(rng.normal(mito_base, 0.12 * mito_base, size=n), 0.50, 2.60)
 
     params: Dict[str, np.ndarray] = {
         "UseFickVO2max": np.ones(n, dtype=float),
@@ -158,6 +166,34 @@ def sample_fick_population_prior(
             "vo2max_rel_mL_kg_min": vo2_rel,
         },
     }
+
+
+def resolve_fick_vo2max_prior(
+    sex: str = "all",
+    age_yr: float = 28.0,
+    fitness_cohort: str = "recreationally_active",
+    n_mc: int = 4000,
+    seed: int = 42,
+) -> PooledPrior:
+    """Return a mechanistic Fick pushforward ``PooledPrior`` for ``VO2max_rel``."""
+    pop = sample_fick_population_prior(
+        n=n_mc, sex=sex, age_yr=age_yr, fitness_cohort=fitness_cohort, seed=seed
+    )
+    vals = pop["derived"]["vo2max_rel_mL_kg_min"]
+    mean = float(np.mean(vals))
+    sd_within = float(np.std(vals))
+    sd_total = float(np.sqrt(sd_within ** 2 + _FICK_BETWEEN_STUDY_TAU ** 2))
+    lo = max(10.0, mean - 1.959964 * sd_total)
+    hi = mean + 1.959964 * sd_total
+    return PooledPrior(
+        param="VO2max_rel",
+        unit="mL/kg/min",
+        stratum_label=f"fick({sex}, age={age_yr:.0f}, {fitness_cohort})",
+        mean=mean,
+        sd_individual=sd_within,
+        tau2=_FICK_BETWEEN_STUDY_TAU ** 2,
+        interval_95=(lo, hi),
+    )
 
 
 @dataclass(frozen=True)

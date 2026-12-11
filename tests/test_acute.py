@@ -5,6 +5,7 @@ from wob_physio.acute import (
     ACUTE_OUTPUTS,
     AcuteObservation,
     AcuteStep,
+    resolve_fick_vo2max_prior,
     sample_biophysical_prior,
     sample_fick_population_prior,
     simulate_acute_mc,
@@ -77,4 +78,12 @@ def test_fick_vo2max_and_generative_priors_condition_acute_mc():
     prior_w = prior["prior"][1]["[B_lactate]"]["ci95_hi"] - prior["prior"][1]["[B_lactate]"]["ci95_lo"]
     post_w = post["posterior"][1]["[B_lactate]"]["ci95_hi"] - post["posterior"][1]["[B_lactate]"]["ci95_lo"]
     assert post_w < prior_w
+
+    young_m = resolve_fick_vo2max_prior(sex="M", age_yr=26, fitness_cohort="endurance_trained", n_mc=500, seed=7)
+    older_m = resolve_fick_vo2max_prior(sex="M", age_yr=65, fitness_cohort="endurance_trained", n_mc=500, seed=7)
+    young_f = resolve_fick_vo2max_prior(sex="F", age_yr=26, fitness_cohort="endurance_trained", n_mc=500, seed=7)
+    assert young_m.mean > older_m.mean
+    assert young_m.mean > young_f.mean
+    assert young_m.ci95_lo < young_m.mean < young_m.ci95_hi
+
 
