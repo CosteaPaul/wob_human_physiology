@@ -300,7 +300,8 @@ model AthleteAdaptationModel()
     Overtraining_load  = 0.0;
     k_glyc_refill      = 0.72;
     c_cho_fast         = 2.40;
-    k_glyc_ot          = 6.80;
+    k_glyc_ot          = 0.95;
+    Km_glyc_ot         = 0.55;
     scale_cp_ros       = 0.10;
     theta_ros_scav     = 0.39;
     k_ros_ot           = 1.35;
@@ -318,7 +319,8 @@ model AthleteAdaptationModel()
     var ros_severe        := dur_norm_global * (d_cp_pos^2);
     var ros_severe_excess := mm_excess(ros_severe, theta_ros_scav * max(0.75, Body_AeroCap), Km_ros_scav);
 
-    var glyc_stress        := k_glyc_ot * ((1.0 - Glycogen)^3);
+    var glyc_def           := max(0.0, 1.0 - Glycogen);
+    var glyc_stress        := k_glyc_ot * (glyc_def^2) / (Km_glyc_ot^2 + glyc_def^2);
     var daily_scope_excess := smooth_pos(SusMS_chronic - SusMS_ceiling, eps_smooth);
     Overtraining_load'      = k_ot_acc * (daily_scope_excess + k_ros_ot * ros_severe_excess + glyc_stress) - k_ot_clear * Overtraining_load;
 

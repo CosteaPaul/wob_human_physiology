@@ -19,7 +19,7 @@ def _():
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
-    from utils.planner import (
+    from wob_physio.planner import (
         OBJECTIVE_PROFILES,
         PLANNER_MODALITIES,
         AthleteProfileInput,
@@ -27,6 +27,7 @@ def _():
         compute_vo2max_plan,
         format_plan_markdown,
         replan_next_week_from_feedback,
+        run_pareto_mc_uncertainty,
         run_plan_mc_uncertainty,
     )
 
@@ -42,6 +43,7 @@ def _():
         np,
         pd,
         replan_next_week_from_feedback,
+        run_pareto_mc_uncertainty,
         run_plan_mc_uncertainty,
     )
 
@@ -66,10 +68,10 @@ def _(mo):
         _banner,
         mo.md("""
     # Per-Session VO2max & Mitochondrial Training Plan Generator
-    Computes a **day-by-day** endurance training plan directly from the daily adaptation ODE (`models/adaptation.ant`) for **any generic athlete (no digital twin required)**.
+    Computes a **day-by-day** endurance training plan directly from the daily adaptation ODE (`models/adaptation.ant`), continuously validated against the empirical literature suite.
 
-    - **Discrete coach-grade session menu (`REST`, `Z2 Base`, `Z3 Tempo`, `Z4 Threshold`, `Z5 VO2max`):** No hardcoded polarized bias — the ODE itself chooses the optimal mix of sessions under **Pontzer energy-budget**, **above-LT1 sympathetic/glycogen**, and **severe-domain ROS (`Q_mito`)** constraints (grounded in Stöggl & Sperlich 2014, Flockhart 2021, Hoppeler 1985).
-    - **Honest confidence bands:** Leave unknown traits blank to use stratified model group priors (`models/priors.yaml`), and see how much uncertainty is reducible by self-measurements vs. biological responder variance.
+    - **Discrete coach-grade session menu (`REST`, `Z2 Base`, `Z3 Tempo`, `Z4 Threshold`, `Z5 VO2max`):** No hardcoded polarized bias — the ODE itself evaluates the full modality space under **sustained metabolic ceiling**, **above-LT1 sympathetic/glycogen**, and **severe-domain ROS (`Q_mito`)** constraints calibrated to empirical exercise physiology literature.
+    - **Honest confidence bands:** Leave unknown traits blank to sample from stratified population priors, and see how much uncertainty is reducible by self-measurements vs. biological responder variance.
     - **Closed-loop daily feedback:** Test how the planner adapts the upcoming week when you log *"Sleep score -10"* or *"Yesterday's session felt awful"*.
     """),
     ])
@@ -131,7 +133,7 @@ def _(OBJECTIVE_PROFILES, PLANNER_MODALITIES, mo):
         options={
             "Conservative (low fatigue, wide safety margin)": "conservative",
             "Standard (balanced performance & safety)": "standard",
-            "Aggressive (push close to ROS/Pontzer limit)": "aggressive",
+            "Aggressive (push close to ROS / metabolic ceiling)": "aggressive",
         },
         value="Standard (balanced performance & safety)",
         label="Fatigue / Overtraining Guardrail",
@@ -184,6 +186,7 @@ def _(
     AthleteProfileInput,
     PlanConstraints,
     compute_vo2max_plan,
+    run_pareto_mc_uncertainty,
     run_plan_mc_uncertainty,
     ui_age,
     ui_cohort,
@@ -224,7 +227,124 @@ def _(
 
     computed_plan = compute_vo2max_plan(athlete_in, constraints)
     mc_results = run_plan_mc_uncertainty(computed_plan, n_samples=35, seed=42)
-    return computed_plan, mc_results
+    pareto_mc = run_pareto_mc_uncertainty(computed_plan, n_samples=24, seed=42)
+    return computed_plan, mc_results, pareto_mc
+
+
+@app.cell(hide_code=True)
+def _(alt, computed_plan, mo, pareto_mc, pd):
+    _cand_df = pd.DataFrame(computed_plan.candidates)
+    _front_mc_df = pd.DataFrame(pareto_mc["frontier_rows"])
+
+    _strict = computed_plan.constraints.guardrail_strictness
+    _ot_lim = 0.25 if _strict == "conservative" else (0.55 if _strict == "aggressive" else 0.38)
+
+    _sel_row = _cand_df[_cand_df["is_selected"]].iloc[0]
+    _z2_rows = _cand_df[_cand_df["style"] == "Pure Z2 (Base)"]
+    _z2_obj = float(_z2_rows.iloc[0]["objective_pct"]) if len(_z2_rows) else float(_cand_df["objective_pct"].min())
+    _sel_obj = float(_sel_row["objective_pct"])
+    _min_obj = float(_cand_df["objective_pct"].min())
+    _max_obj = float(_cand_df["objective_pct"].max())
+    _mu_vs_z2 = _sel_obj - _z2_obj
+    _spread_all = _max_obj - _min_obj
+
+    _prob_z2 = pareto_mc.get("prob_selected_beats_z2")
+    _d_lo = pareto_mc.get("paired_diff_lo68")
+    _d_hi = pareto_mc.get("paired_diff_hi68")
+    _paired_str = (
+        f" (68% CI `{_d_lo:+.1f}%` to `{_d_hi:+.1f}%`, beats Pure Z2 in **`{_prob_z2:.0f}%`** of paired athlete draws)"
+        if _prob_z2 is not None and _d_lo is not None and _d_hi is not None
+        else ""
+    )
+
+    _mu_callout = mo.callout(
+        mo.md(
+            f"**Marginal Utility of Modality (`{computed_plan.priors.cohort_effective}` · "
+            f"{computed_plan.constraints.max_sessions_per_week}×{computed_plan.constraints.max_session_min} min/wk):** "
+            f"Best safe plan (**`{_sel_row['plan_label']}`**) yields **`{_sel_obj:+.1f}%`** weighted gain vs. "
+            f"**`{_z2_obj:+.1f}%`** for Pure Z2 → **`{_mu_vs_z2:+.1f}%`** marginal gain{_paired_str}. "
+            f"Total spread across all {len(_cand_df)} same-time plans is **`{_spread_all:.1f}%`**."
+        ),
+        kind="info",
+    )
+
+    _style_domain = ["Pure Z2 (Base)", "Polarized (Z2 + Z5)", "Tempo (Z3)", "Threshold (Z4)"]
+    _style_range = ["#10b981", "#2563eb", "#f59e0b", "#ef4444"]
+    _color_enc = alt.Color(
+        "style:N",
+        title="Modality",
+        scale=alt.Scale(domain=_style_domain, range=_style_range),
+        legend=alt.Legend(orient="bottom"),
+    )
+    _tt = [
+        alt.Tooltip("plan_label:N", title="Plan"),
+        alt.Tooltip("style:N", title="Style"),
+        alt.Tooltip("objective_pct:Q", title="Objective Gain (%)", format="+.1f"),
+        alt.Tooltip("vo2_pct:Q", title="VO2max Δ (%)", format="+.1f"),
+        alt.Tooltip("mito_pct:Q", title="Mito Density Δ (%)", format="+.1f"),
+        alt.Tooltip("power_pct:Q", title="Sust. Power Δ (%)", format="+.1f"),
+        alt.Tooltip("peak_ot:Q", title="Peak Strain (OT)", format=".2f"),
+        alt.Tooltip("end_q_pct:Q", title="End Q_mito (%)", format=".1f"),
+    ]
+
+    _pf_strain = _cand_df[_cand_df["is_pareto_strain"]].sort_values("peak_ot")
+    _c_err_y = (
+        alt.Chart(_front_mc_df)
+        .mark_rule(strokeWidth=1.8, opacity=0.45)
+        .encode(
+            x="peak_ot:Q",
+            y=alt.Y("obj_lo68:Q", title="Projected Objective Gain (%)", scale=alt.Scale(zero=False)),
+            y2="obj_hi68:Q",
+            color=_color_enc,
+        )
+    )
+    _c_err_x = (
+        alt.Chart(_front_mc_df)
+        .mark_rule(strokeWidth=1.8, opacity=0.45)
+        .encode(
+            x=alt.X("ot_lo68:Q", title="Peak Overtraining Strain (Lower is Safer)"),
+            x2="ot_hi68:Q",
+            y="objective_pct:Q",
+            color=_color_enc,
+        )
+    )
+    _c_strain_pts = (
+        alt.Chart(_cand_df)
+        .mark_circle(size=85, opacity=0.82)
+        .encode(
+            x=alt.X("peak_ot:Q", title="Peak Overtraining Strain (Lower is Safer)"),
+            y=alt.Y("objective_pct:Q", title="Projected Objective Gain (%)", scale=alt.Scale(zero=False)),
+            color=_color_enc,
+            tooltip=_tt,
+        )
+    )
+    _c_strain_front = (
+        alt.Chart(_pf_strain)
+        .mark_line(color="#0f172a", strokeWidth=2.0, strokeDash=[5, 3])
+        .encode(x="peak_ot:Q", y="objective_pct:Q")
+    )
+    _c_strain_sel = (
+        alt.Chart(_cand_df[_cand_df["is_selected"]])
+        .mark_point(shape="diamond", size=220, filled=False, stroke="#0f172a", strokeWidth=2.5)
+        .encode(x="peak_ot:Q", y="objective_pct:Q", tooltip=_tt)
+    )
+    _c_strain_lim = (
+        alt.Chart(pd.DataFrame({"lim": [_ot_lim]}))
+        .mark_rule(color="#dc2626", strokeDash=[3, 3], strokeWidth=1.5)
+        .encode(x="lim:Q")
+    )
+    _chart_strain = (_c_err_x + _c_err_y + _c_strain_front + _c_strain_pts + _c_strain_sel + _c_strain_lim).properties(
+        width=760,
+        height=300,
+        title="Pareto Front: Adaptation Gain vs. Fatigue Strain (68% X/Y CI on Frontier · Dashed Red = Guardrail)",
+    )
+
+    mo.vstack([
+        mo.md("## 2. Pareto Front & Marginal Utility of Modality (Same Time Budget)"),
+        _mu_callout,
+        _chart_strain,
+    ])
+    return
 
 
 @app.cell(hide_code=True)
@@ -235,6 +355,44 @@ def _(computed_plan, format_plan_markdown, mc_results, mo, pd):
     _pwr = _hl["Maintained_Power_scale"]
     _hr = _hl["HR_rest"]
     _zd = computed_plan.zone_distribution
+
+    # Largest-remainder integer rounding so Z2 + Z3/Z4 + Z5 always sums to 100%
+    _z_raw = [
+        ("Z2 Base", float(_zd.get("Z2 Base", 0.0)), "#10b981"),
+        ("Z3/Z4", float(_zd.get("Z3/Z4 Threshold", 0.0)), "#f59e0b"),
+        ("Z5", float(_zd.get("Z5 VO2max", 0.0)), "#ef4444"),
+    ]
+    _z_sum = sum(_v for _, _v, _ in _z_raw)
+    if _z_sum > 0:
+        _z_norm = [100.0 * _v / _z_sum for _, _v, _ in _z_raw]
+        _z_ints = [int(_x) for _x in _z_norm]
+        _z_rem = 100 - sum(_z_ints)
+        for _idx in sorted(range(len(_z_norm)), key=lambda _i: _z_norm[_i] - _z_ints[_i], reverse=True)[:_z_rem]:
+            _z_ints[_idx] += 1
+    else:
+        _z_ints = [0, 0, 0]
+
+    _bar_segs = "".join(
+        f'<div style="width:{_pct}%;background:{_col};height:100%;" title="{_lbl}: {_pct}%"></div>'
+        for (_lbl, _, _col), _pct in zip(_z_raw, _z_ints)
+        if _pct > 0
+    )
+    _legend_items = "".join(
+        f'<span style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:#1e293b;">'
+        f'<span style="width:8px;height:8px;border-radius:2px;background:{_col};display:inline-block;"></span>'
+        f"{_lbl} {_pct}%</span>"
+        for (_lbl, _, _col), _pct in zip(_z_raw, _z_ints)
+    )
+    _zone_card = mo.Html(
+        f'<div style="border:1px solid #e2e8f0;border-radius:8px;padding:16px 20px;height:100%;'
+        f'display:flex;flex-direction:column;justify-content:space-between;background:#ffffff;box-sizing:border-box;">'
+        f'<div style="font-size:12px;color:#64748b;margin-bottom:8px;">Emergent Zone Split (by min)</div>'
+        f'<div style="display:flex;width:100%;height:14px;border-radius:7px;overflow:hidden;background:#f1f5f9;margin-bottom:8px;">'
+        f"{_bar_segs}</div>"
+        f'<div style="display:flex;flex-wrap:wrap;gap:10px;margin-bottom:4px;">{_legend_items}</div>'
+        f'<div style="font-size:11px;color:#64748b;">Rest HR: {_hr["mean"]:.1f} bpm</div>'
+        f"</div>"
+    )
 
     _stats_row = mo.hstack(
         [
@@ -256,12 +414,7 @@ def _(computed_plan, format_plan_markdown, mc_results, mo, pd):
                 caption=f"68% CI [{_pwr['pct_lo68']:+.1f}%, {_pwr['pct_hi68']:+.1f}%] · 95% CI [{_pwr['pct_lo95']:+.1f}%, {_pwr['pct_hi95']:+.1f}%]",
                 bordered=True,
             ),
-            mo.stat(
-                label="Emergent Zone Split (by min)",
-                value=f"{_zd['Z2 Base']:.0f}% Z2 / {_zd['Z5 VO2max']:.0f}% Z5",
-                caption=f"Z3/Z4 Threshold: {_zd['Z3/Z4 Threshold']:.0f}% · Rest HR: {_hr['mean']:.1f} bpm",
-                bordered=True,
-            ),
+            _zone_card,
         ],
         widths="equal",
         gap=1.0,
@@ -273,7 +426,7 @@ def _(computed_plan, format_plan_markdown, mc_results, mo, pd):
         mo.md(
             f"**Confidence Interval Transparency ({computed_plan.priors.measured_count}/{computed_plan.priors.total_count} traits measured):** "
             f"Week-{computed_plan.constraints.total_weeks} VO2max 95% CI width is **`{_vo2['full_width95']:.1f} mL/kg/min`** "
-            f"(~**`{_red_pct:.0f}%`** reducible via baseline measurements / twin · ~**`{_irred_pct:.0f}%`** biological responder spread)."
+            f"(~**`{_red_pct:.0f}%`** reducible via baseline measurements · ~**`{_irred_pct:.0f}%`** biological responder spread)."
         ),
         kind="info" if computed_plan.priors.measured_count > 0 else "warn",
     )
@@ -291,7 +444,7 @@ def _(computed_plan, format_plan_markdown, mc_results, mo, pd):
     )
 
     mo.vstack([
-        mo.md("## 2. Your Computed Per-Session Plan"),
+        mo.md("## 3. Your Computed Per-Session Plan"),
         _stats_row,
         _ci_callout,
         *_warn_blocks,
@@ -324,7 +477,7 @@ def _(computed_plan, mo):
         label="Last Session Feedback",
     )
     mo.vstack([
-        mo.md("## 3. Live Daily Check-In & Replan Simulator (MPC Feedback)"),
+        mo.md("## 4. Live Daily Check-In & Replan Simulator (MPC Feedback)"),
         mo.md("Simulate logging poor sleep or a rough session mid-block — the ODE perturbs today's recovery state (`Overtraining_load`, `Q_mito`) and re-optimizes the upcoming 7 days."),
         mo.hstack([ui_fb_week, ui_fb_sleep, ui_fb_session], justify="start", gap=1.5),
     ])
@@ -430,7 +583,7 @@ def _(alt, computed_plan, mc_results, mo, pd):
     )
 
     mo.vstack([
-        mo.md("## 4. Adaptation Trajectory & Daily Recovery Sawtooth"),
+        mo.md("## 5. Adaptation Trajectory & Daily Recovery Sawtooth"),
         mo.md("Notice the **daily sawtooth** in the bottom-right chart: each `Z5 VO2max` session transiently dips `Q_mito`, and the intervening `Z2 Base` / `REST` days let it rebound before the next hard session."),
         _grid,
     ])
@@ -443,10 +596,10 @@ def _(computed_plan, mo, pd):
     _priors_df = pd.DataFrame(computed_plan.priors.table_rows)
 
     mo.vstack([
-        mo.md("## 5. Why This Plan? — Head-to-Head Strategy Comparison (Same Time Budget)"),
+        mo.md("## 6. Head-to-Head Strategy Comparison (Same Time Budget)"),
         mo.ui.table(_bench_df, selection=None),
         mo.accordion({
-            "6. Transparency: Active Athlete Priors & Literature Strata (click to inspect)": mo.vstack([
+            "Transparency: Active Athlete Priors & Literature Strata (click to inspect)": mo.vstack([
                 mo.md(f"Effective structural cohort: **`{computed_plan.priors.cohort_effective}`**."),
                 mo.ui.table(_priors_df, selection=None),
             ])

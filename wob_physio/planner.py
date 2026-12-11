@@ -12,7 +12,7 @@ Also supports closed-loop daily feedback / receding-horizon replanning
 (e.g. poor sleep score, dead legs, or missed session).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
@@ -219,6 +219,7 @@ class ComputedPlan:
     warnings: List[str]
     priors: ResolvedAthletePriors
     constraints: PlanConstraints
+    candidates: List[Dict[str, Any]] = field(default_factory=list)
 
 
 def resolve_generic_athlete_priors(
@@ -406,12 +407,9 @@ def build_initial_state_from_priors(
     state["VO2_max_scale"] = vo2_scale
     if resolved.cohort_effective in ("sedentary", "untrained"):
         state["VO2_max_basal"] = vo2_scale
-    elif resolved.cohort_effective == "recreationally_active":
-        state["VO2_max_basal"] = min(vo2_scale, 0.92 * vo2_scale)
-    elif resolved.cohort_effective == "trained":
-        state["VO2_max_basal"] = min(vo2_scale, max(1.0, 0.72 * vo2_scale))
-    else:  # elite
-        state["VO2_max_basal"] = min(vo2_scale, max(1.15, 0.72 * vo2_scale))
+    else:
+        r0 = min(1.30, 1.0 + 0.48 * max(0.0, vo2_scale - 1.0))
+        state["VO2_max_basal"] = vo2_scale / r0
 
     state["HR_rest"] = float(np.clip(hr_val, 38.0, 100.0))
     state["HR_rest_basal"] = float(np.clip(hr_val, 38.0, 100.0))
@@ -660,6 +658,13 @@ def compute_vo2max_plan(
 
     best_score = -1e9
     best_choice = None
+    candidates: List[Dict[str, Any]] = []
+
+    _style_names = {
+        "Z2_BASE": "Polarized (Z2 + Z5)",
+        "Z3_TEMPO": "Tempo (Z3)",
+        "Z4_THRESHOLD": "Threshold (Z4)",
+    }
 
     for filler in fillers:
         for h_base in range(0, min(2, max_hard_cand) + 1):
@@ -674,6 +679,26 @@ def compute_vo2max_plan(
                 sc, guard = _score_simulation(
                     sim, constraints.objective_key, primary_seg, constraints.guardrail_strictness
                 )
+                fc_c = sim["fold_changes"]
+                is_pure_z2 = filler == "Z2_BASE" and h_base == 0 and h_build == 0
+                style_lbl = "Pure Z2 (Base)" if is_pure_z2 else _style_names[filler]
+                z5_tag = f"{h_build}×Z5" if h_base == h_build else f"{h_base}→{h_build}×Z5"
+                plan_lbl = "Pure Z2" if is_pure_z2 else f"{SESSION_MENU[filler]['short']} + {z5_tag}"
+                candidates.append({
+                    "plan_label": plan_lbl,
+                    "style": style_lbl,
+                    "filler": filler,
+                    "h_base": h_base,
+                    "h_build": h_build,
+                    "vo2_pct": round((float(fc_c["VO2_max_scale"]) - 1.0) * 100.0, 2),
+                    "mito_pct": round((float(fc_c["Modality_Vv_mito"]) - 1.0) * 100.0, 2),
+                    "power_pct": round((float(fc_c["Maintained_Power_scale"]) - 1.0) * 100.0, 2),
+                    "objective_pct": round(float(guard["raw_score"]) * 100.0, 2),
+                    "peak_ot": round(float(guard["max_ot"]), 3),
+                    "end_q_pct": round(float(guard["end_q"]) * 100.0, 1),
+                    "score": round(float(sc), 4),
+                    "is_selected": False,
+                })
                 if sc > best_score:
                     best_score = sc
                     best_choice = (filler, h_base, h_build, w_base, w_build, weeks, prog, sim, guard)
@@ -681,6 +706,32 @@ def compute_vo2max_plan(
     assert best_choice is not None
     filler_opt, h_base_opt, h_build_opt, w_base_opt, w_build_opt, weeks_opt, opt_program, opt_nominal, opt_guard = best_choice
     opt_program.name = "Recommended Optimal Plan"
+
+    # Mark selected plan and compute non-dominated Pareto fronts across the evaluated grid
+    for _c in candidates:
+        if _c["filler"] == filler_opt and _c["h_base"] == h_base_opt and _c["h_build"] == h_build_opt:
+            _c["is_selected"] = True
+
+    for _i, _ci in enumerate(candidates):
+        _dom_strain = False
+        _dom_vm = False
+        for _j, _cj in enumerate(candidates):
+            if _i == _j:
+                continue
+            if (
+                _cj["objective_pct"] >= _ci["objective_pct"]
+                and _cj["peak_ot"] <= _ci["peak_ot"]
+                and (_cj["objective_pct"] > _ci["objective_pct"] or _cj["peak_ot"] < _ci["peak_ot"])
+            ):
+                _dom_strain = True
+            if (
+                _cj["vo2_pct"] >= _ci["vo2_pct"]
+                and _cj["mito_pct"] >= _ci["mito_pct"]
+                and (_cj["vo2_pct"] > _ci["vo2_pct"] or _cj["mito_pct"] > _ci["mito_pct"])
+            ):
+                _dom_vm = True
+        _ci["is_pareto_strain"] = not _dom_strain
+        _ci["is_pareto_vo2_mito"] = not _dom_vm
 
     weekly_templates: Dict[str, List[Tuple[str, float]]] = {}
     if base_wk > 0:
@@ -818,6 +869,7 @@ def compute_vo2max_plan(
         warnings=warnings,
         priors=resolved,
         constraints=constraints,
+        candidates=candidates,
     )
 
 
@@ -1106,6 +1158,156 @@ def run_plan_mc_uncertainty(
             "HR_rest": _end_stats("HR_rest"),
         },
         "weeks_grid": weeks_grid,
+    }
+
+
+def run_pareto_mc_uncertainty(
+    plan: ComputedPlan,
+    n_samples: int = 24,
+    seed: int = 42,
+    r_adapt=None,
+) -> Dict[str, Any]:
+    """Run paired Monte Carlo uncertainty on the Pareto-front plans (+ Pure Z2 & selected).
+
+    Uses the exact same athlete draws across plans so both marginal 68% X/Y error bars
+    (Peak Overtraining Strain vs. Objective Gain) and paired win-probabilities
+    (``P(selected beats Pure Z2)``) are computed consistently.
+    """
+    r = _get_adaptation_model(r_adapt)
+    param_keys = ["k_vo2_syn", "k_vo2_stretch", "k_vo2_decay", "f_muscle_FFM", "k_ot_clear"]
+    for seg in SEGMENTS:
+        param_keys.extend([
+            f"M_{seg}_alpha_slow",
+            f"M_{seg}_Slow_k_mito_syn", f"M_{seg}_Fast_k_mito_syn",
+            f"M_{seg}_Slow_k_mito_decay", f"M_{seg}_Fast_k_mito_decay",
+            f"M_{seg}_Slow_k_csa_syn", f"M_{seg}_Fast_k_csa_syn",
+            f"M_{seg}_Slow_k_csa_decay", f"M_{seg}_Fast_k_csa_decay",
+            f"M_{seg}_k_cap_syn", f"M_{seg}_k_cap_decay",
+            f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
+            f"M_{seg}_k_aero_neural",
+        ])
+    r.resetToOrigin()
+    base_defaults = {k: float(r[k]) for k in param_keys}
+    base_ot_clear = base_defaults["k_ot_clear"]
+
+    vo2_pr = plan.priors.priors["VO2max_rel"]
+    hr_pr = plan.priors.priors["HR_rest"]
+    alpha_pr = plan.priors.priors["alpha_slow_vl"]
+
+    # Pre-generate paired athlete draws (baseline priors + kinetic responder spread + recovery-rate spread)
+    rng = np.random.default_rng(seed)
+    sigma_ot = float(np.sqrt(np.log(1.0 + 0.15 ** 2)))
+    mu_ot = -0.5 * sigma_ot * sigma_ot
+    draws: List[Dict[str, float]] = []
+    for _ in range(n_samples):
+        vo2_d = float(np.clip(rng.normal(vo2_pr["mean"], vo2_pr["sd"]), 22.0, 90.0)) if vo2_pr["sd"] > 0 else vo2_pr["mean"]
+        hr_d = float(np.clip(rng.normal(hr_pr["mean"], hr_pr["sd"]), 38.0, 98.0)) if hr_pr["sd"] > 0 else hr_pr["mean"]
+        alpha_d = float(np.clip(rng.normal(alpha_pr["mean"], alpha_pr["sd"]), 0.22, 0.82)) if alpha_pr["sd"] > 0 else alpha_pr["mean"]
+        init_ovr = build_initial_state_from_priors(
+            plan.priors, vo2_rel=vo2_d, hr_rest=hr_d, alpha_slow_vl=alpha_d
+        )
+        k_ovr = sample_adaptation_parameter_overrides(rng, base_defaults, sample_alpha_slow=False)
+        init_ovr.update(k_ovr)
+        init_ovr["M_legs_alpha_slow"] = alpha_d
+        init_ovr["k_ot_clear"] = base_ot_clear * float(np.clip(rng.lognormal(mu_ot, sigma_ot), 0.65, 1.55))
+        draws.append(init_ovr)
+
+    # Pick unique target plans: Pareto front + selected + Pure Z2 baseline
+    targets: List[Dict[str, Any]] = []
+    seen_keys = set()
+    for c in plan.candidates:
+        is_z2 = c["filler"] == "Z2_BASE" and c["h_base"] == 0 and c["h_build"] == 0
+        if c.get("is_pareto_strain") or c.get("is_selected") or is_z2:
+            key = (c["filler"], c["h_base"], c["h_build"])
+            if key not in seen_keys:
+                seen_keys.add(key)
+                targets.append(c)
+
+    c_cons = plan.constraints
+    base_wk, build_wk, taper_wk = _phase_week_split(c_cons.total_weeks, c_cons.include_taper)
+    max_s = int(c_cons.max_sessions_per_week)
+    max_d = float(c_cons.max_session_min)
+    taper_sess = max(2, int(round(max_s * 0.60)))
+    taper_week = build_weekly_microcycle(
+        n_sessions=taper_sess,
+        n_hard=1 if taper_sess >= 3 else 0,
+        hard_key="Z5_VO2MAX",
+        filler_key="Z2_BASE",
+        max_session_min=max(25.0, round(max_d * 0.60 / 5.0) * 5.0),
+    )
+
+    seg = plan.primary_segment
+    fast_keys = _planner_tracked_keys(seg)
+    obj = OBJECTIVE_PROFILES[c_cons.objective_key]
+
+    frontier_rows: List[Dict[str, Any]] = []
+    obj_draws_by_key: Dict[Tuple[str, int, int], np.ndarray] = {}
+    selected_key: Optional[Tuple[str, int, int]] = None
+    z2_key: Optional[Tuple[str, int, int]] = None
+
+    for c in targets:
+        key = (c["filler"], int(c["h_base"]), int(c["h_build"]))
+        if c.get("is_selected"):
+            selected_key = key
+        if c["filler"] == "Z2_BASE" and c["h_base"] == 0 and c["h_build"] == 0:
+            z2_key = key
+
+        w_base = build_weekly_microcycle(max_s, key[1], "Z5_VO2MAX", key[0], max_d)
+        w_build = build_weekly_microcycle(max_s, key[2], "Z5_VO2MAX", key[0], max_d)
+        weeks = [w_base] * base_wk + [w_build] * build_wk + ([taper_week] * taper_wk if taper_wk else [])
+        prog = _assemble_program_from_weeks(c["plan_label"], weeks, c_cons.modality_key)
+
+        obj_vals = np.full(n_samples, np.nan, dtype=float)
+        ot_vals = np.full(n_samples, np.nan, dtype=float)
+        for idx, init_ovr in enumerate(draws):
+            sim = _safe_simulate(
+                prog, r, plan.priors.cohort_effective, init_ovr,
+                steps_per_day=1, tracked_keys=fast_keys,
+            )
+            if sim is None:
+                continue
+            fc = sim["fold_changes"]
+            raw = (
+                obj["w_vo2"] * (float(fc["VO2_max_scale"]) - 1.0)
+                + obj["w_mito"] * (float(fc["Modality_Vv_mito"]) - 1.0)
+                + obj["w_power"] * (float(fc["Maintained_Power_scale"]) - 1.0)
+            ) * 100.0
+            obj_vals[idx] = raw
+            ot_vals[idx] = float(np.max(sim["trajectory"]["Overtraining_load"]))
+
+        obj_draws_by_key[key] = obj_vals
+        valid = np.isfinite(obj_vals) & np.isfinite(ot_vals)
+        if not np.any(valid):
+            continue
+        ov = obj_vals[valid]
+        otv = ot_vals[valid]
+        frontier_rows.append({
+            **c,
+            "obj_lo68": round(float(np.percentile(ov, 16.0)), 2),
+            "obj_hi68": round(float(np.percentile(ov, 84.0)), 2),
+            "ot_lo68": round(float(np.percentile(otv, 16.0)), 3),
+            "ot_hi68": round(float(np.percentile(otv, 84.0)), 3),
+        })
+
+    prob_beats_z2: Optional[float] = None
+    paired_diff_lo68: Optional[float] = None
+    paired_diff_hi68: Optional[float] = None
+    if selected_key is not None and z2_key is not None and selected_key != z2_key:
+        s_arr = obj_draws_by_key.get(selected_key)
+        z_arr = obj_draws_by_key.get(z2_key)
+        if s_arr is not None and z_arr is not None:
+            both = np.isfinite(s_arr) & np.isfinite(z_arr)
+            if np.any(both):
+                diff = s_arr[both] - z_arr[both]
+                prob_beats_z2 = float(np.mean(diff > 0.0) * 100.0)
+                paired_diff_lo68 = float(np.percentile(diff, 16.0))
+                paired_diff_hi68 = float(np.percentile(diff, 84.0))
+
+    return {
+        "frontier_rows": frontier_rows,
+        "prob_selected_beats_z2": prob_beats_z2,
+        "paired_diff_lo68": paired_diff_lo68,
+        "paired_diff_hi68": paired_diff_hi68,
     }
 
 

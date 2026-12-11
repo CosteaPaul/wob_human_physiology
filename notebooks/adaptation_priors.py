@@ -71,7 +71,7 @@ def _(mo):
         mo.md("""
     # 8-Week Training Adaptation & Uncertainty Narrowing
     Start with an **unmeasured individual** (`null` across traits) and progressively replace `null`s with known values (`Sex`, `Age`, `Cohort`, or direct measurements of `VO2max`, `HR_rest`, `Type I %`).
-    Watch `models/priors.yaml` (`utils/priors.py`) narrow the stratified group intervals and watch the **68% & 95% Monte Carlo confidence bands** shrink across an 8-week training block.
+    Watch the stratified population priors narrow and the **68% & 95% Monte Carlo confidence bands** shrink across an 8-week training block.
     """),
     ])
     return
@@ -414,10 +414,9 @@ def _(
                 _vo2_scale = float(np.clip(_vo2_draw / _REF_VO2_REL, 0.50, 2.15))
                 if _fc in ("sedentary", "untrained"):
                     _vo2_basal = _vo2_scale
-                elif _fc == "recreationally_active":
-                    _vo2_basal = min(_vo2_scale, 0.92 * _vo2_scale)
                 else:
-                    _vo2_basal = min(_vo2_scale, max(1.0, 0.78 * _vo2_scale))
+                    _r0 = min(1.30, 1.0 + 0.48 * max(0.0, _vo2_scale - 1.0))
+                    _vo2_basal = _vo2_scale / _r0
 
                 _k_ovr = sample_adaptation_parameter_overrides(_rng, _base_defaults, sample_alpha_slow=False)
                 _seg_ovr = dict(_cs["base_init"])
@@ -545,12 +544,10 @@ def _(alt, mo, null_summary_df, sim_summary_df):
         _bg = null_summary_df[null_summary_df["metric"] == _metric]
         _fg = sim_summary_df[sim_summary_df["metric"] == _metric]
 
-        _wk8_bg = _bg[_bg["week"] == 8.0].iloc[0]
         _wk8_fg = _fg[_fg["week"] == 8.0].iloc[0]
-        _pct_narrow = 100.0 * (1.0 - _wk8_fg["width95"] / max(1e-9, _wk8_bg["width95"]))
         _wk8_badges.append(
             f"**{_title.split(' (')[0]}** @ Wk 8: `{_wk8_fg['mean']:{_fmt}}` "
-            f"(95% CI width `{_wk8_bg['width95']:{_fmt}}` → `{_wk8_fg['width95']:{_fmt}}`, **`-{_pct_narrow:.0f}%`**)"
+            f"(95% CI `[{_wk8_fg['lo95']:{_fmt}}, {_wk8_fg['hi95']:{_fmt}}]`)"
         )
 
         _y_min = min(float(_bg["lo95"].min()), float(_fg["lo95"].min()))
@@ -598,7 +595,7 @@ def _(alt, mo, null_summary_df, sim_summary_df):
     )
     mo.vstack([
         mo.md("### 2. 8-Week Adaptation Trajectory — 68% & 95% CI (Gray: 0 Info / All `null` · Color: With Your Info)"),
-        mo.md(" · ".join(_wk8_badges)),
+        mo.md("\n".join(f"- {_b}" for _b in _wk8_badges)),
         _grid,
     ])
     return
