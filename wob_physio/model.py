@@ -48,9 +48,12 @@ def load_global_model(models_dir=None):
         os.chdir(current_dir)
 
 
-def load_adaptation_model(models_dir=None):
+def load_adaptation_model(models_dir=None, sync_from_muscle: bool = True):
     """Load the slow-timescale (day-by-day / multi-week) Antimony training adaptation
     model from ``adaptation.ant`` in an isolated RoadRunner instance (time unit = 1 day).
+
+    When ``sync_from_muscle=True`` (default), automatically injects the cached cellular
+    surrogate parameters derived from ``muscle.ant`` via ``wob_physio.multiscale``.
     """
     import roadrunner
 
@@ -61,6 +64,14 @@ def load_adaptation_model(models_dir=None):
     try:
         os.chdir(models_dir)
         sbml = te.antimonyToSBML("adaptation.ant")
-        return roadrunner.RoadRunner(sbml)
+        r_adapt = roadrunner.RoadRunner(sbml)
     finally:
         os.chdir(current_dir)
+
+    if sync_from_muscle:
+        from wob_physio.multiscale import apply_multiscale_fit, get_cached_multiscale_fit
+
+        fit = get_cached_multiscale_fit(models_dir=models_dir)
+        apply_multiscale_fit(r_adapt, fit)
+        r_adapt._multiscale_fit = fit
+    return r_adapt

@@ -206,6 +206,8 @@ class TrainingPhase:
     resistance_load: Dict[str, float] = field(default_factory=dict)
     resistance_sets_norm: Dict[str, float] = field(default_factory=dict)
     custom_modality_shares: Optional[Dict[str, float]] = None
+    sleep_opportunity_h: float = 8.0
+    antioxidant_supp: float = 0.0
 
     @property
     def duration_days(self) -> float:
@@ -247,6 +249,12 @@ class TrainingProgram:
                 custom_modality_shares=(
                     dict(p["custom_modality_shares"]) if p.get("custom_modality_shares") else None
                 ),
+                sleep_opportunity_h=float(
+                    p.get("sleep_opportunity_h", spec.get("sleep_opportunity_h", 8.0))
+                ),
+                antioxidant_supp=float(
+                    p.get("antioxidant_supp", spec.get("antioxidant_supp", 0.0))
+                ),
             )
             for i, p in enumerate(spec.get("phases", []))
         ]
@@ -255,6 +263,11 @@ class TrainingProgram:
 
 def _reset_roadrunner_pristine(r_adapt) -> None:
     r_adapt.resetToOrigin()
+    fit = getattr(r_adapt, "_multiscale_fit", None)
+    if fit is not None:
+        from wob_physio.multiscale import apply_multiscale_fit
+
+        apply_multiscale_fit(r_adapt, fit)
 
 
 _DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
@@ -263,6 +276,15 @@ _DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
         "VO2_max_cap",
         "SV_scale",
         "HR_rest",
+        "HR_sleep",
+        "Nocturnal_Repair_Heat",
+        "SMR_rel",
+        "Sleep_eff",
+        "Sleep_duration_h",
+        "Sleep_duration_rel",
+        "sleep_opportunity_h",
+        "antioxidant_supp",
+        "ros_biogen_eff",
         "Total_MaxPower",
         "WholeBody_Muscle_CSA_scale",
         "WholeBody_FFM_scale",
@@ -319,7 +341,7 @@ def simulate_training_program(
     if r_adapt is None:
         r_adapt = load_adaptation_model()
     else:
-        r_adapt.resetToOrigin()
+        _reset_roadrunner_pristine(r_adapt)
 
     resolved_init = resolve_initial_state(
         cohort=cohort,
@@ -361,6 +383,8 @@ def simulate_training_program(
                     and (ph.aerobic_sessions_per_week or 0.0) == (prev_ph.aerobic_sessions_per_week or 0.0)
                     and ph.resistance_load == prev_ph.resistance_load
                     and ph.resistance_sets_norm == prev_ph.resistance_sets_norm
+                    and ph.sleep_opportunity_h == prev_ph.sleep_opportunity_h
+                    and ph.antioxidant_supp == prev_ph.antioxidant_supp
                 ):
                     exec_phases[-1] = (prev_ph, prev_d + d)
                     continue
@@ -394,13 +418,17 @@ def simulate_training_program(
         a_dur = float(phase.aerobic_duration_min or 0.0)
         a_swk = float(phase.aerobic_sessions_per_week or 0.0)
         a_pov = 1.0 if phase.progressive_overload else 0.0
-        aero_cfg = (a_int, a_dur, a_swk, a_pov)
+        a_slp = float(phase.sleep_opportunity_h)
+        a_ant = float(phase.antioxidant_supp)
+        aero_cfg = (a_int, a_dur, a_swk, a_pov, a_slp, a_ant)
         if aero_cfg != prev_aero:
             r_adapt.aero_intensity = a_int
             r_adapt.aero_session_min = a_dur
             r_adapt.aero_sessions_per_wk = a_swk
             r_adapt.aero_min_per_day = a_dur * a_swk / 7.0
             r_adapt.aero_prog_overload = a_pov
+            r_adapt.sleep_opportunity_h = a_slp
+            r_adapt.antioxidant_supp = a_ant
             prev_aero = aero_cfg
 
         if days > 0:
@@ -610,7 +638,7 @@ def simulate_training_program_mc(
     )
 
     # Record nominal default kinetic parameters once
-    r_adapt.resetAll()
+    _reset_roadrunner_pristine(r_adapt)
     param_keys = ["k_vo2_syn", "k_vo2_stretch", "k_vo2_decay", "f_muscle_FFM"]
     for seg in SEGMENTS:
         param_keys.extend([

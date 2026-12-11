@@ -107,6 +107,36 @@ model MuscleCell()
     k_lac_ox = 0.25;
     J_lac_prod: -> lactate; 1.35 * v_gly;
     J_lac_ox:   lactate -> ; 0.35 * N_mito * j_mito * k_lac_ox * (lactate / (lactate + 2.0));
+
+    // --- 7. Cellular Adaptation Signaling & Mitohormetic ROS (Micro-to-Macro Bridge) ---
+    // Free [AMP] via Adenylate Kinase equilibrium (2 ADP <-> ATP + AMP, K_AK ~ 1.05)
+    K_AK            = 1.05;
+    Km_AMP_cell     = 0.0005; // 0.5 uM half-activation for cellular AMPK
+    var AMP_cell    := K_AK * (ADP^2) / max(0.1, ATP);
+    var S_cell_AMPK := AMP_cell / (Km_AMP_cell + AMP_cell);
+
+    // Contraction-driven NOX2 ROS (hormetic physiological biogenesis co-signal)
+    // vs. Mitochondrial ETC electron-leak ROS (spikes when ETC approaches saturation / severe domain)
+    var antioxidant_supp = 0.0; // Exogenous high-dose Vit C+E [0 = none, 1 = 1000mg C + 235mg E]
+    k_nox2_ros           = 1.0;
+    k_antiox_cell        = 2.20;
+    f_ros_coact          = 0.72;
+    K_etc_leak           = 0.45; // ETC fractional saturation half-point for Complex I/III electron leak (Hill n=4)
+    k_etc_ros            = 1.20;
+    k_cell_scav          = 0.18; // Endogenous SOD2/GPx Michaelis-Menten scavenging Vmax per unit N_mito
+    Km_cell_scav         = 0.002; // Effective high-affinity SOD2/GPx Michaelis constant (k_dmg * Km << Vmax)
+
+    var ETC_sat          := j_mito / max(0.1, v_mito_unit);
+    var J_ROS_nox2       := k_nox2_ros * a_Ca;
+    var J_ROS_etc        := k_etc_ros * N_mito * (ETC_sat^4 / (K_etc_leak^4 + ETC_sat^4)) / max(0.25, O2_sat);
+    var J_ROS_scav_cap   := k_cell_scav * N_mito;
+    // Exact Michaelis-Menten enzymatic scavenging steady state for unscavenged target-damage flux:
+    // J_etc - Vmax * R/(Km + R) - k_dmg * R = 0  =>  J_dmg = 0.5 * (b + sqrt(b^2 + 4 * kappa * J_etc))
+    var b_ros_mm         := J_ROS_etc - J_ROS_scav_cap - Km_cell_scav;
+    var J_ROS_excess     := 0.5 * (b_ros_mm + sqrt(b_ros_mm^2 + 4.0 * Km_cell_scav * J_ROS_etc));
+    var ros_redox_eff    := (1.0 - f_ros_coact) + f_ros_coact / (1.0 + k_antiox_cell * max(0.0, antioxidant_supp));
+    // Combined cellular mitochondrial biogenesis drive (AMPK + CaMKII co-activated by NOX2 redox signal)
+    var S_cell_biogen    := (0.50 * S_cell_AMPK + 0.50 * a_Ca) * ros_redox_eff;
 end
 
 
@@ -144,7 +174,7 @@ model MuscleModule()
     // Configure Slow & Fast Pool Mitochondrial Densities & Myofibrillar CSA
     // Mitochondrial volume density N_mito = (mito_scale * base_N_mito * V_mito_scale) / A_CSA
     // so myofibrillar hypertrophy (A_CSA > 1) dilutes mitochondrial density unless V_mito_scale also rises.
-    var mito_scale       = 1.0;  // Global / athlete mitochondrial volume density multiplier (Hoppeler 1985)
+    var mito_scale       = 1.0;  // Global / athlete mitochondrial volume density multiplier
     var Slow_V_mito_scale = 1.0; // Pool-specific mitochondrial content multiplier from training adaptation
     var Fast_V_mito_scale = 1.0; // Pool-specific mitochondrial content multiplier from training adaptation
     var Slow_A_CSA        = 1.0; // Normalized Type I fiber cross-sectional area (1.0 = untrained baseline)
@@ -172,9 +202,14 @@ model MuscleModule()
     var fv_slow_weight = 1.0;    // Hill force-velocity effectiveness of Slow fibers at current SPM
     var rec_time_s     = 1.2;    // Available recovery relaxation window per stroke (s)
     var O2_avail       = 0.95;   // Local O2 saturation (capillary perfusion x cardiac VO2max)
+    var antioxidant_supp = 0.0;  // Exogenous high-dose antioxidant supplementation [0, 1]
 
     Slow_O2_sat := O2_avail;
     Fast_O2_sat := O2_avail;
+    Slow_antiox is Slow.antioxidant_supp;
+    Fast_antiox is Fast.antioxidant_supp;
+    Slow_antiox := antioxidant_supp;
+    Fast_antiox := antioxidant_supp;
 
     // --- Smooth Sigmoid Size-Principle Recruitment ---
     var u_raw := min(1.0, max(0.0, Power / max(1.0, EffectiveMaxPower)));

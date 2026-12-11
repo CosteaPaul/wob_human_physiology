@@ -25,7 +25,7 @@ model BrooksLactateShuttle()
     M_upper_back.alpha_slow = 0.55;  M_upper_back.MaxPower = 81.0;
     M_arms.alpha_slow       = 0.42;  M_arms.MaxPower       = 54.0;
 
-    // Global athlete mitochondrial biogenesis scalar (Hoppeler et al., 1985):
+    // Global athlete mitochondrial biogenesis scalar:
     // Scales mitochondrial volume density uniformly across all muscles in the body.
     var athlete_mito_scale = 1.0;
     M_mito_scale            is M.mito_scale;
