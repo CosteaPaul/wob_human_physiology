@@ -29,6 +29,8 @@ class MultiscaleFit:
     f_ros_biogen: float
     k_antiox_quench: float
     Km_ros_scav: float
+    Km_ros_hormetic: float
+    Q_mito_ceil: float
     segment_alpha_slow: Dict[str, float]
     segment_base_MaxPower: Dict[str, float]
     aero_to_max_power: float
@@ -51,6 +53,7 @@ _WORKOUT_COLS = (
     "M_legs_Fast_S_cell_AMPK",
     "M_legs_Fast_u_drive",
     "M_legs_Fast_J_ROS_excess",
+    "M_legs_Fast_S_cell_q_remodel",
 )
 
 
@@ -93,6 +96,8 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
     f_ros_biogen = float(r["M_legs_Slow_f_ros_coact"])
     k_antiox_quench = float(r["M_legs_Slow_k_antiox_cell"])
     km_cell_scav = float(r["M_legs_Slow_Km_cell_scav"])
+    km_ros_hormetic = float(r["M_legs_Slow_Km_ros_hormetic_cell"])
+    q_mito_ceil = float(r["M_legs_Slow_Q_mito_ceil_cell"])
     km_sys_lac = float(r["Km_sys_lac"])
 
     seg_alpha = {seg: float(r[f"M_{seg}_alpha_slow"]) for seg in SEGMENTS}
@@ -110,6 +115,7 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
     lac_arr = np.array([d["B_lactate"] for d in p_rows])
     ufast_arr = np.array([d["M_legs_Fast_u_drive"] for d in p_rows])
     ros_ex_arr = np.array([d["M_legs_Fast_J_ROS_excess"] for d in p_rows])
+    q_rem_arr = np.array([d["M_legs_Fast_S_cell_q_remodel"] for d in p_rows])
 
     p_vo2max = float(np.interp(0.982 * float(np.max(vo2_arr)), vo2_arr, p_grid))
     aero_to_max_power = p_vo2max / max(1.0, total_max_power)
@@ -150,6 +156,8 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
         f_ros_biogen=f_ros_biogen,
         k_antiox_quench=k_antiox_quench,
         Km_ros_scav=km_cell_scav,
+        Km_ros_hormetic=km_ros_hormetic,
+        Q_mito_ceil=q_mito_ceil,
         segment_alpha_slow=seg_alpha,
         segment_base_MaxPower=seg_power,
         aero_to_max_power=aero_to_max_power,
@@ -161,6 +169,7 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
             "p_vo2max_W": p_vo2max,
             "p_cp_W": p_cp,
             "max_fast_ros_excess": float(np.max(ros_ex_arr)),
+            "max_fast_q_remodel": float(np.max(q_rem_arr)),
             "wm_dAMPK_220_over_080": float(d_ampk_m[-1] / max(1e-9, d_ampk_m[0])),
         },
     )
@@ -205,6 +214,8 @@ def apply_multiscale_fit(r_adapt, fit: MultiscaleFit) -> None:
         kv[f"M_{seg}_theta_gly_ox"] = fit.theta_gly_ox
         kv[f"M_{seg}_int_exp_ampk"] = fit.int_exp_slow
         kv[f"M_{seg}_gamma_mito_dim"] = fit.gamma_mito_dim_slow
+        kv[f"M_{seg}_Km_ros_hormetic"] = fit.Km_ros_hormetic
+        kv[f"M_{seg}_Q_mito_ceil"] = fit.Q_mito_ceil
     r_adapt.setValues(list(kv.keys()), [float(v) for v in kv.values()])
 
 

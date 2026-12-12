@@ -134,6 +134,7 @@ model AdaptationMuscleModule()
     Q_mito_basal    = 1.0;
     Q_mito_remodel  = 0.0;
     Q_mito_ceil     = 1.45;
+    Km_ros_hormetic = 0.25;
     k_q_dmg         = 2.10;
     k_q_rec         = 0.34;
     k_q_remodel_syn = 0.012;
@@ -173,7 +174,7 @@ model AdaptationMuscleModule()
     Cap_ratio' = k_cap_syn * (muscle_aero_drive / (max(0.5, Cap_ratio)^1.35)) - k_cap_decay * (Cap_ratio - 1.0);
 
     var ros_excess     := active_mod * ros_severe_gl;
-    var ros_hormetic   := active_mod * sat_unit(ros_severe_flux, 0.25) * ros_signal_eff * sys_eff;
+    var ros_hormetic   := active_mod * sat_unit(ros_severe_flux, Km_ros_hormetic) * ros_signal_eff * sys_eff;
     var q_remodel_head := smooth_pos(Q_mito_ceil - (Q_mito_basal + Q_mito_remodel), 0.02);
     Q_mito_remodel'     = k_q_remodel_syn * ros_hormetic * q_remodel_head - k_q_remodel_dec * Q_mito_remodel;
     var Q_mito_target  := Q_mito_basal + Q_mito_remodel;

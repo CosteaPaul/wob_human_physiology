@@ -117,15 +117,18 @@ model MuscleCell()
     k_etc_ros            = 1.20;
     k_cell_scav          = 0.18;
     Km_cell_scav         = 0.002;
+    Km_ros_hormetic_cell = 0.25;
+    Q_mito_ceil_cell     = 1.45;
 
-    var ETC_sat        := j_mito / max(0.1, v_mito_unit);
-    var J_ROS_nox2     := k_nox2_ros * a_Ca;
-    var J_ROS_etc      := k_etc_ros * N_mito * (ETC_sat^4 / (K_etc_leak^4 + ETC_sat^4)) / max(0.25, O2_sat);
-    var J_ROS_scav_cap := k_cell_scav * N_mito;
-    var b_ros_mm       := J_ROS_etc - J_ROS_scav_cap - Km_cell_scav;
-    var J_ROS_excess   := 0.5 * (b_ros_mm + sqrt(b_ros_mm^2 + 4.0 * Km_cell_scav * J_ROS_etc));
-    var ros_redox_eff  := (1.0 - f_ros_coact) + f_ros_coact / (1.0 + k_antiox_cell * max(0.0, antioxidant_supp));
-    var S_cell_biogen  := (0.50 * S_cell_AMPK + 0.50 * a_Ca) * ros_redox_eff;
+    var ETC_sat          := j_mito / max(0.1, v_mito_unit);
+    var J_ROS_nox2       := k_nox2_ros * a_Ca;
+    var J_ROS_etc        := k_etc_ros * N_mito * (ETC_sat^4 / (K_etc_leak^4 + ETC_sat^4)) / max(0.25, O2_sat);
+    var J_ROS_scav_cap   := k_cell_scav * N_mito;
+    var b_ros_mm         := J_ROS_etc - J_ROS_scav_cap - Km_cell_scav;
+    var J_ROS_excess     := 0.5 * (b_ros_mm + sqrt(b_ros_mm^2 + 4.0 * Km_cell_scav * J_ROS_etc));
+    var ros_redox_eff    := (1.0 - f_ros_coact) + f_ros_coact / (1.0 + k_antiox_cell * max(0.0, antioxidant_supp));
+    var S_cell_biogen    := (0.50 * S_cell_AMPK + 0.50 * a_Ca) * ros_redox_eff;
+    var S_cell_q_remodel := (J_ROS_etc / (Km_ros_hormetic_cell + J_ROS_etc)) * ros_redox_eff;
 end
 
 
