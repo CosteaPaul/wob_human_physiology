@@ -68,7 +68,7 @@ model MuscleCell()
     k_ck_r = 4.0;
     J_CK: PCr + ADP -> Cr + ATP; k_ck_f * PCr * ADP - k_ck_r * Cr * ATP;
 
-    // 5. Mitochondrial Oxidative Phosphorylation (second-order [ADP] + PDH acetyl-CoA inertia)
+    // 5. Mitochondrial Oxidative Phosphorylation (second-order [ADP] + PDH acetyl-CoA inertia)1.08 ± 0.01 
     v_mito_unit = 14.0;
     Km_ADP      = 0.030;
     Km_Pi       = 2.0;
