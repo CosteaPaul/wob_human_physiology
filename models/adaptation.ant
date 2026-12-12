@@ -91,18 +91,18 @@ model AdaptationMuscleModule()
     Slow.base_N_mito := base_Slow_N_mito;
     Fast.base_N_mito := base_Fast_N_mito;
 
-    var w_aero         = 0.48;
-    var theta_cp_loc   = 0.8186;
-    var aero_int_eff   = 0.0;
-    var sess_dur_norm  = 0.0;
-    var freq_norm      = 0.0;
-    var prog_overload  = 1.0;
-    var resist_load    = 0.0;
-    var resist_sets    = 0.0;
-    var sys_eff        = 1.0;
-    var overtrain      = 0.0;
-    var ros_severe_gl  = 0.0;
-    var ros_signal_eff = 1.0;
+    var w_aero          = 0.48;
+    var aero_int_eff    = 0.0;
+    var sess_dur_norm   = 0.0;
+    var freq_norm       = 0.0;
+    var prog_overload   = 1.0;
+    var resist_load     = 0.0;
+    var resist_sets     = 0.0;
+    var sys_eff         = 1.0;
+    var overtrain       = 0.0;
+    var ros_severe_flux = 0.0;
+    var ros_severe_gl   = 0.0;
+    var ros_signal_eff  = 1.0;
 
     // Smooth modality concentration: r_mod = w_aero / w_mass > 1 when systemic cardiac output
     // concentrates into a smaller muscle fraction, and -> 0 smoothly when a segment is unloaded.
@@ -136,7 +136,7 @@ model AdaptationMuscleModule()
     Q_mito_ceil     = 1.45;
     k_q_dmg         = 2.10;
     k_q_rec         = 0.34;
-    k_q_remodel_syn = 0.04;
+    k_q_remodel_syn = 0.012;
     k_q_remodel_dec = 0.05;
 
     var A_CSA_total       := alpha_slow * Slow_A_CSA + (1.0 - alpha_slow) * Fast_A_CSA;
@@ -173,10 +173,9 @@ model AdaptationMuscleModule()
     Cap_ratio' = k_cap_syn * (muscle_aero_drive / (max(0.5, Cap_ratio)^1.35)) - k_cap_decay * (Cap_ratio - 1.0);
 
     var ros_excess     := active_mod * ros_severe_gl;
-    var q_sev_int      := smooth_pos((aero_int_eff - theta_cp_loc) / max(0.05, 1.0 - theta_cp_loc), 0.02)^2;
-    var q_hi_drive     := active_mod * freq_norm * sat_unit(sess_dur_norm, 0.35) * q_sev_int * ros_signal_eff * sys_eff;
+    var ros_hormetic   := active_mod * sat_unit(ros_severe_flux, 0.25) * ros_signal_eff * sys_eff;
     var q_remodel_head := smooth_pos(Q_mito_ceil - (Q_mito_basal + Q_mito_remodel), 0.02);
-    Q_mito_remodel'     = k_q_remodel_syn * q_hi_drive * q_remodel_head - k_q_remodel_dec * Q_mito_remodel;
+    Q_mito_remodel'     = k_q_remodel_syn * ros_hormetic * q_remodel_head - k_q_remodel_dec * Q_mito_remodel;
     var Q_mito_target  := Q_mito_basal + Q_mito_remodel;
     Q_mito'             = -k_q_dmg * ros_excess * smooth_pos(Q_mito - 0.35 * Q_mito_basal, 0.02) + k_q_rec * (Q_mito_target - Q_mito);
 
@@ -339,20 +338,20 @@ model AthleteAdaptationModel()
     var Systemic_Adaptation_Eff := 1.0 / (1.0 + k_ot_eff_suppress * (Overtraining_load^1.8));
     var Catabolic_Penalty       := min(2.0, smooth_pos(Overtraining_load - theta_ot_catabolic, eps_smooth));
 
-    M_legs.ref_Total_Power       := base_Total_MaxPower;  M_legs.w_aero       := w_aero_legs;        M_legs.theta_cp_loc       := theta_cp;
-    M_lower_back.ref_Total_Power := base_Total_MaxPower;  M_lower_back.w_aero := w_aero_lower_back;  M_lower_back.theta_cp_loc := theta_cp;
-    M_upper_back.ref_Total_Power := base_Total_MaxPower;  M_upper_back.w_aero := w_aero_upper_back;  M_upper_back.theta_cp_loc := theta_cp;
-    M_arms.ref_Total_Power       := base_Total_MaxPower;  M_arms.w_aero       := w_aero_arms;        M_arms.theta_cp_loc       := theta_cp;
+    M_legs.ref_Total_Power       := base_Total_MaxPower;  M_legs.w_aero       := w_aero_legs;
+    M_lower_back.ref_Total_Power := base_Total_MaxPower;  M_lower_back.w_aero := w_aero_lower_back;
+    M_upper_back.ref_Total_Power := base_Total_MaxPower;  M_upper_back.w_aero := w_aero_upper_back;
+    M_arms.ref_Total_Power       := base_Total_MaxPower;  M_arms.w_aero       := w_aero_arms;
 
     M_legs.aero_int_eff       := aero_int_eff;  M_legs.sess_dur_norm       := sess_dur_global;  M_legs.freq_norm       := freq_norm_global;  M_legs.prog_overload       := aero_prog_overload;
     M_lower_back.aero_int_eff := aero_int_eff;  M_lower_back.sess_dur_norm := sess_dur_global;  M_lower_back.freq_norm := freq_norm_global;  M_lower_back.prog_overload := aero_prog_overload;
     M_upper_back.aero_int_eff := aero_int_eff;  M_upper_back.sess_dur_norm := sess_dur_global;  M_upper_back.freq_norm := freq_norm_global;  M_upper_back.prog_overload := aero_prog_overload;
     M_arms.aero_int_eff       := aero_int_eff;  M_arms.sess_dur_norm       := sess_dur_global;  M_arms.freq_norm       := freq_norm_global;  M_arms.prog_overload       := aero_prog_overload;
 
-    M_legs.sys_eff       := Systemic_Adaptation_Eff;  M_legs.overtrain       := Catabolic_Penalty;  M_legs.ros_severe_gl       := ros_severe_excess;  M_legs.ros_signal_eff       := ros_biogen_eff;
-    M_lower_back.sys_eff := Systemic_Adaptation_Eff;  M_lower_back.overtrain := Catabolic_Penalty;  M_lower_back.ros_severe_gl := ros_severe_excess;  M_lower_back.ros_signal_eff := ros_biogen_eff;
-    M_upper_back.sys_eff := Systemic_Adaptation_Eff;  M_upper_back.overtrain := Catabolic_Penalty;  M_upper_back.ros_severe_gl := ros_severe_excess;  M_upper_back.ros_signal_eff := ros_biogen_eff;
-    M_arms.sys_eff       := Systemic_Adaptation_Eff;  M_arms.overtrain       := Catabolic_Penalty;  M_arms.ros_severe_gl       := ros_severe_excess;  M_arms.ros_signal_eff       := ros_biogen_eff;
+    M_legs.sys_eff       := Systemic_Adaptation_Eff;  M_legs.overtrain       := Catabolic_Penalty;  M_legs.ros_severe_flux       := ros_severe;  M_legs.ros_severe_gl       := ros_severe_excess;  M_legs.ros_signal_eff       := ros_biogen_eff;
+    M_lower_back.sys_eff := Systemic_Adaptation_Eff;  M_lower_back.overtrain := Catabolic_Penalty;  M_lower_back.ros_severe_flux := ros_severe;  M_lower_back.ros_severe_gl := ros_severe_excess;  M_lower_back.ros_signal_eff := ros_biogen_eff;
+    M_upper_back.sys_eff := Systemic_Adaptation_Eff;  M_upper_back.overtrain := Catabolic_Penalty;  M_upper_back.ros_severe_flux := ros_severe;  M_upper_back.ros_severe_gl := ros_severe_excess;  M_upper_back.ros_signal_eff := ros_biogen_eff;
+    M_arms.sys_eff       := Systemic_Adaptation_Eff;  M_arms.overtrain       := Catabolic_Penalty;  M_arms.ros_severe_flux       := ros_severe;  M_arms.ros_severe_gl       := ros_severe_excess;  M_arms.ros_signal_eff       := ros_biogen_eff;
 
     M_legs.resist_load       := resist_load_legs;        M_legs.resist_sets       := resist_sets_legs;
     M_lower_back.resist_load := resist_load_lower_back;  M_lower_back.resist_sets := resist_sets_lower_back;
