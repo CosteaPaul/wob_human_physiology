@@ -2,11 +2,15 @@
 
 Loads standalone group priors and 95% reference intervals from ``models/priors.yaml``
 with **zero runtime dependency on ``literature/``**:
-1. ``models/priors.yaml`` defines per-group ``(sex, age_group, fitness_cohort)``
-   distributions and explicit 95% reference intervals ``interval_95: [lo, hi]``.
-2. Unmeasured (``null``) athlete fields marginalize over matching leaf groups via the
+1. ``models/priors.yaml`` defines per-group ``(sex, fitness_z)`` distributions and
+   explicit 95% reference intervals ``interval_95: [lo, hi]`` (no subjective cohort labels).
+2. Continuous biological priors (``VO2max_rel``, ``VO2max_abs``, ``body_mass_kg``,
+   ``body_fat_pct``, ``lean_mass_kg``, ``lbm_legs_kg``, ``HR_max``, ``HR_50W``, etc.)
+   are computed continuously from ``(sex, age_yr/age_range, fitness_z/fitness_quantile,
+   body_mass_kg)`` via ``wob_physio.acute``.
+3. Unmeasured (``null``) athlete fields marginalize over matching leaf groups via the
    Law of Total Variance (or fall back hierarchically when a specific cell is absent).
-3. Literature validation suites load and test these standalone model priors against
+4. Literature validation suites load and test these standalone model priors against
    published empirical cohorts rather than the model scanning ``literature/``.
 """
 
@@ -23,11 +27,6 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 PRIORS_ARTIFACT_PATH = ROOT_DIR / "models" / "priors.yaml"
 _Z95 = float(norm.ppf(0.975))
 
-_COHORT_ALIASES: Dict[str, Tuple[str, ...]] = {
-    "trained": ("trained", "endurance_trained"),
-    "endurance_trained": ("endurance_trained", "trained"),
-}
-
 _MODEL_PRIORS_CACHE: Dict[Tuple[str, int], Dict[str, List["PooledPrior"]]] = {}
 _RESOLVED_PRIOR_CACHE: Dict[Tuple[str, int, str, Optional[str], Optional[str], Optional[str]], Optional["PooledPrior"]] = {}
 
@@ -38,20 +37,25 @@ QUALITY_WEIGHTS: Dict[str, float] = {
 }
 
 
-AGE_GROUPS: Dict[str, Tuple[float, float]] = {
-    "young_adult": (18.0, 39.0),
-    "middle_aged": (40.0, 59.0),
-    "older_adult": (60.0, 85.0),
-}
+def _z_to_key(z: Optional[float]) -> Optional[str]:
+    if z is None:
+        return None
+    if isinstance(z, str):
+        if z.strip().lower() == "all":
+            return None
+        z = float(z)
+    return f"{round(float(z)):+.0f}" if abs(float(z) - round(float(z))) < 1e-6 else f"{float(z):+.1f}"
 
 
-def age_to_group(age_yr: float) -> str:
-    """Map numeric age (years) to a standard model age-group bucket."""
-    if age_yr < 40.0:
-        return "young_adult"
-    if age_yr < 60.0:
-        return "middle_aged"
-    return "older_adult"
+def _resolve_target_z(
+    fitness_z: Optional[float] = None,
+    fitness_quantile: Optional[float] = None,
+) -> Optional[float]:
+    if fitness_z is not None:
+        return float(fitness_z)
+    if fitness_quantile is not None:
+        return float(norm.ppf(np.clip(float(fitness_quantile), 1e-4, 1.0 - 1e-4)))
+    return None
 
 
 @dataclass(frozen=True)
@@ -66,8 +70,7 @@ class Observation:
     n: int
     sex: str = "all"
     age_range: Optional[Tuple[float, float]] = None
-    age_group: Optional[str] = None
-    fitness_cohort: str = "all"
+    fitness_z: Optional[float] = None
     condition: Optional[str] = None
     quality: str = "standard"
 
@@ -117,7 +120,7 @@ GroupPrior = PooledPrior
 class MixturePrior:
     """Equal-weight Gaussian mixture over highest-resolution leaf strata.
 
-    Only the finest-resolution cells ``(sex, age_group, fitness_cohort)`` pool raw
+    Only the finest-resolution cells ``(sex, fitness_cohort)`` pool raw
     literature studies. When attributes are missing, this mixture samples uniformly
     across all matching leaf distributions so coarse priors are never biased by
     uneven study counts across cells.
@@ -257,27 +260,35 @@ def pool_observations(
     )
 
 
-def _age_matches(obs: Observation, age_yr: Optional[float], age_group: Optional[str] = None) -> bool:
-    if age_group is not None:
-        if obs.age_group == age_group:
-            return True
-    if age_yr is None:
-        return age_group is None
+def _age_matches(
+    obs: Observation,
+    age_yr: Optional[float],
+    age_range: Optional[Tuple[float, float]] = None,
+) -> bool:
+    if age_yr is None and age_range is None:
+        return True
     if obs.age_range is None:
         return False
     lo, hi = obs.age_range
-    return lo <= age_yr <= hi
+    if age_yr is not None:
+        return lo <= age_yr <= hi
+    r_lo, r_hi = float(age_range[0]), float(age_range[1])
+    return lo <= r_hi and r_lo <= hi
 
 
 def _parse_leaf_tags(stratum_label: str) -> Dict[str, str]:
     return dict(kv.split("=", 1) for kv in stratum_label.split(", ") if "=" in kv)
 
 
-def _cohort_matches(leaf_cohort: Optional[str], target_cohort: Optional[str]) -> bool:
-    if target_cohort is None or target_cohort == "all":
+def _z_matches(leaf_z_str: Optional[str], target_z: Optional[float]) -> bool:
+    if target_z is None:
         return True
-    allowed = _COHORT_ALIASES.get(target_cohort, (target_cohort,))
-    return leaf_cohort in allowed or leaf_cohort == "all"
+    if leaf_z_str is None or leaf_z_str == "all":
+        return True
+    try:
+        return abs(float(leaf_z_str) - float(target_z)) <= 0.501
+    except ValueError:
+        return False
 
 
 def _combine_leaves_as_prior(
@@ -330,38 +341,45 @@ def resolve_prior(
     param: str,
     sex: Optional[str] = None,
     age_yr: Optional[float] = None,
-    fitness_cohort: Optional[str] = None,
     condition: Optional[str] = None,
     observations: Optional[Sequence[Observation]] = None,
-    age_group: Optional[str] = None,
+    age_range: Optional[Tuple[float, float]] = None,
+    body_mass_kg: Optional[float] = None,
+    fitness_z: Optional[float] = None,
+    fitness_quantile: Optional[float] = None,
     priors_path: Path = PRIORS_ARTIFACT_PATH,
 ) -> Optional[PooledPrior]:
-    """Resolve a model group prior from ``models/priors.yaml`` (or explicit ``observations``).
+    """Resolve a model group prior from continuous biological priors or ``models/priors.yaml``.
 
-    When ``observations is None`` (standard runtime behavior), resolves purely from
-    ``models/priors.yaml`` with zero ``literature/`` dependency, relaxing specificity
-    tiers only if an exact ``(sex, age_group, fitness_cohort)`` group is absent.
+    Conditioned purely on objective quantities ``(sex, age_yr/age_range, fitness_z/fitness_quantile,
+    body_mass_kg)`` with zero subjective cohort strings and zero ``literature/`` dependency.
     """
+    q_z = _resolve_target_z(fitness_z=fitness_z, fitness_quantile=fitness_quantile)
+
     if observations is None:
         if priors_path == PRIORS_ARTIFACT_PATH:
             from wob_physio.acute import DERIVED_BIOLOGICAL_PRIORS, resolve_derived_prior
 
             if param in DERIVED_BIOLOGICAL_PRIORS:
                 q_sex = None if sex in (None, "all") else sex
-                q_ag = age_group if age_group is not None else (age_to_group(age_yr) if age_yr is not None else None)
-                if q_ag == "all":
-                    q_ag = None
-                q_fc = None if fitness_cohort in (None, "all") else fitness_cohort
-                age_key = f"yr={float(age_yr):.1f}" if age_yr is not None else f"ag={q_ag}"
-                ckey = ("__bio__", 0, param, q_sex, age_key, q_fc)
+                if age_yr is not None:
+                    age_key = f"yr={float(age_yr):.2f}"
+                elif age_range is not None:
+                    age_key = f"rng={float(age_range[0]):.2f}-{float(age_range[1]):.2f}"
+                else:
+                    age_key = "all"
+                mass_key = f"m={float(body_mass_kg):.2f}" if body_mass_kg is not None else "m=all"
+                z_key = f"z={q_z:.3f}" if q_z is not None else "z=all"
+                ckey = ("__bio__", 0, param, q_sex, f"{age_key}|{mass_key}", z_key)
                 if ckey in _RESOLVED_PRIOR_CACHE:
                     return _RESOLVED_PRIOR_CACHE[ckey]
                 prior = resolve_derived_prior(
                     param,
                     sex=q_sex or "all",
                     age_yr=age_yr,
-                    fitness_cohort=q_fc or "all",
-                    age_group=q_ag,
+                    age_range=age_range,
+                    body_mass_kg=body_mass_kg,
+                    fitness_z=q_z,
                 )
                 _RESOLVED_PRIOR_CACHE[ckey] = prior
                 return prior
@@ -371,11 +389,8 @@ def resolve_prior(
         resolved_path = priors_path.resolve()
         mtime_ns = resolved_path.stat().st_mtime_ns
         q_sex = None if sex in (None, "all") else sex
-        q_ag = age_group if age_group is not None else (age_to_group(age_yr) if age_yr is not None else None)
-        if q_ag == "all":
-            q_ag = None
-        q_fc = None if fitness_cohort in (None, "all") else fitness_cohort
-        ckey = (str(resolved_path), mtime_ns, param, q_sex, q_ag, q_fc)
+        z_key = f"{q_z:.2f}" if q_z is not None else None
+        ckey = (str(resolved_path), mtime_ns, param, q_sex, None, z_key)
         if ckey in _RESOLVED_PRIOR_CACHE:
             return _RESOLVED_PRIOR_CACHE[ckey]
 
@@ -384,38 +399,29 @@ def resolve_prior(
             _RESOLVED_PRIOR_CACHE[ckey] = None
             return None
 
-        def _filter(s_req: Optional[str], ag_req: Optional[str], fc_req: Optional[str]) -> List[PooledPrior]:
+        def _filter(s_req: Optional[str], z_req: Optional[float]) -> List[PooledPrior]:
             out: List[PooledPrior] = []
             for lp in leaves:
                 tags = _parse_leaf_tags(lp.stratum_label)
                 if s_req is not None and tags.get("sex") not in (s_req, "all"):
                     continue
-                if ag_req is not None and tags.get("age_group") not in (ag_req, "all"):
-                    continue
-                if fc_req is not None and not _cohort_matches(tags.get("cohort"), fc_req):
+                if z_req is not None and not _z_matches(tags.get("z"), z_req):
                     continue
                 out.append(lp)
             return out
 
-        specs: List[Tuple[str, Optional[str], Optional[str], Optional[str]]] = [
-            (f"sex={q_sex or 'all'}, age_group={q_ag or 'all'}, cohort={q_fc or 'all'}", q_sex, q_ag, q_fc),
+        z_lbl = f"{q_z:+.1f}" if q_z is not None else "all"
+        specs: List[Tuple[str, Optional[str], Optional[float]]] = [
+            (f"sex={q_sex or 'all'}, z={z_lbl}", q_sex, q_z),
         ]
-        if q_sex and q_fc:
-            specs.append((f"sex={q_sex}, cohort={q_fc}", q_sex, None, q_fc))
-        if q_sex and q_ag:
-            specs.append((f"sex={q_sex}, age_group={q_ag}", q_sex, q_ag, None))
         if q_sex:
-            specs.append((f"sex={q_sex}", q_sex, None, None))
-        if q_ag and q_fc:
-            specs.append((f"age_group={q_ag}, cohort={q_fc}", None, q_ag, q_fc))
-        if q_fc:
-            specs.append((f"cohort={q_fc}", None, None, q_fc))
-        if q_ag:
-            specs.append((f"age_group={q_ag}", None, q_ag, None))
-        specs.append(("all_groups", None, None, None))
+            specs.append((f"sex={q_sex}", q_sex, None))
+        if q_z is not None:
+            specs.append((f"z={z_lbl}", None, q_z))
+        specs.append(("all_groups", None, None))
 
-        for label, s_r, ag_r, fc_r in specs:
-            matched = _filter(s_r, ag_r, fc_r)
+        for label, s_r, z_r in specs:
+            matched = _filter(s_r, z_r)
             if matched:
                 res_pr = _combine_leaves_as_prior(param, matched, stratum_label=label)
                 _RESOLVED_PRIOR_CACHE[ckey] = res_pr
@@ -431,24 +437,35 @@ def resolve_prior(
     if not pool:
         return None
 
-    has_age = (age_yr is not None) or (age_group is not None)
-    age_lbl = age_group if age_group is not None else (f"{age_yr:g}" if age_yr is not None else "")
+    has_age = (age_yr is not None) or (age_range is not None)
+    if age_yr is not None:
+        age_lbl = f"{age_yr:g}"
+    elif age_range is not None:
+        age_lbl = f"{float(age_range[0]):g}-{float(age_range[1]):g}"
+    else:
+        age_lbl = ""
+    has_z = q_z is not None
+    z_lbl = f"{q_z:+.1f}" if has_z else ""
+
+    def _obs_z_match(o: Observation) -> bool:
+        return o.fitness_z is not None and abs(float(o.fitness_z) - float(q_z)) <= 0.501
+
     tiers: List[Tuple[str, List[Observation]]] = []
-    if sex and has_age and fitness_cohort:
+    if sex and has_age and has_z:
         tiers.append((
-            f"sex={sex}, age={age_lbl}, cohort={fitness_cohort}",
-            [o for o in pool if o.sex == sex and _age_matches(o, age_yr, age_group) and o.fitness_cohort == fitness_cohort],
+            f"sex={sex}, age={age_lbl}, z={z_lbl}",
+            [o for o in pool if o.sex == sex and _age_matches(o, age_yr, age_range) and _obs_z_match(o)],
         ))
-    if sex and fitness_cohort:
+    if sex and has_z:
         tiers.append((
-            f"sex={sex}, cohort={fitness_cohort}",
-            [o for o in pool if o.sex == sex and o.age_range is None and o.fitness_cohort == fitness_cohort]
-            or [o for o in pool if o.sex == sex and o.fitness_cohort == fitness_cohort],
+            f"sex={sex}, z={z_lbl}",
+            [o for o in pool if o.sex == sex and o.age_range is None and _obs_z_match(o)]
+            or [o for o in pool if o.sex == sex and _obs_z_match(o)],
         ))
     if sex and has_age:
         tiers.append((
             f"sex={sex}, age={age_lbl}",
-            [o for o in pool if o.sex == sex and _age_matches(o, age_yr, age_group)],
+            [o for o in pool if o.sex == sex and _age_matches(o, age_yr, age_range)],
         ))
     if sex:
         tiers.append((
@@ -456,35 +473,35 @@ def resolve_prior(
             [o for o in pool if o.sex == sex and o.age_range is None]
             or [o for o in pool if o.sex == sex],
         ))
-    if sex and has_age and fitness_cohort:
+    if sex and has_age and has_z:
         tiers.append((
-            f"sex=all, age={age_lbl}, cohort={fitness_cohort}",
-            [o for o in pool if o.sex == "all" and _age_matches(o, age_yr, age_group) and o.fitness_cohort == fitness_cohort],
+            f"sex=all, age={age_lbl}, z={z_lbl}",
+            [o for o in pool if o.sex == "all" and _age_matches(o, age_yr, age_range) and _obs_z_match(o)],
         ))
-    if sex and fitness_cohort:
+    if sex and has_z:
         tiers.append((
-            f"sex=all, cohort={fitness_cohort}",
-            [o for o in pool if o.sex == "all" and o.fitness_cohort == fitness_cohort],
+            f"sex=all, z={z_lbl}",
+            [o for o in pool if o.sex == "all" and _obs_z_match(o)],
         ))
     if sex:
         tiers.append((
             "sex=all",
             [o for o in pool if o.sex == "all"],
         ))
-    if has_age and fitness_cohort:
+    if has_age and has_z:
         tiers.append((
-            f"age={age_lbl}, cohort={fitness_cohort}",
-            [o for o in pool if _age_matches(o, age_yr, age_group) and o.fitness_cohort == fitness_cohort],
+            f"age={age_lbl}, z={z_lbl}",
+            [o for o in pool if _age_matches(o, age_yr, age_range) and _obs_z_match(o)],
         ))
-    if fitness_cohort:
+    if has_z:
         tiers.append((
-            f"cohort={fitness_cohort}",
-            [o for o in pool if o.fitness_cohort == fitness_cohort],
+            f"z={z_lbl}",
+            [o for o in pool if _obs_z_match(o)],
         ))
     if has_age:
         tiers.append((
             f"age={age_lbl}",
-            [o for o in pool if _age_matches(o, age_yr, age_group)],
+            [o for o in pool if _age_matches(o, age_yr, age_range)],
         ))
     tiers.append(("all_available", pool))
 
@@ -510,7 +527,9 @@ def load_model_priors(path: Path = PRIORS_ARTIFACT_PATH) -> Dict[str, List[Poole
         unit = str(pblock.get("unit", ""))
         leaves: List[PooledPrior] = []
         for row in pblock.get("leaf_priors") or []:
-            label = f"sex={row['sex']}, age_group={row['age_group']}, cohort={row['fitness_cohort']}"
+            z_raw = row.get("fitness_z", "all")
+            z_str = "all" if z_raw in (None, "all") else f"{float(z_raw):+.1f}"
+            label = f"sex={row['sex']}, z={z_str}"
             iv = row.get("interval_95")
             iv_tuple = (float(iv[0]), float(iv[1])) if iv is not None else None
             if "mean" in row and ("sd" in row or "sd_individual" in row):
@@ -548,7 +567,7 @@ def build_leaf_priors(
     observations: Optional[Sequence[Observation]] = None,
     priors_path: Path = PRIORS_ARTIFACT_PATH,
 ) -> List[PooledPrior]:
-    """Return leaf group priors at ``(sex, age_group, fitness_cohort)`` resolution.
+    """Return leaf group priors at ``(sex, fitness_z)`` resolution.
 
     Loads directly from ``models/priors.yaml`` unless an explicit ``observations``
     sequence is passed for in-memory meta-analytic pooling.
@@ -563,54 +582,56 @@ def build_leaf_priors(
     if not pool:
         return []
 
-    buckets: Dict[Tuple[str, str, str], List[Observation]] = {}
+    def _norm_sex(s: str) -> str:
+        sl = str(s).strip().lower()
+        if sl in ("m", "male"):
+            return "M"
+        if sl in ("f", "female"):
+            return "F"
+        return "all"
+
+    buckets: Dict[Tuple[str, str], List[Observation]] = {}
     for o in pool:
-        ag = o.age_group or (age_to_group(0.5 * (o.age_range[0] + o.age_range[1])) if o.age_range else "all")
-        key = (o.sex, ag, o.fitness_cohort)
+        z_str = "all" if o.fitness_z is None else f"{round(float(o.fitness_z)):+.1f}"
+        key = (_norm_sex(o.sex), z_str)
         buckets.setdefault(key, []).append(o)
 
-    # Prefer sex-specific cells; keep sex='all' only when neither M nor F exists for (ag, cohort)
-    sex_specific_ac = {(ag, fc) for (sx, ag, fc) in buckets if sx in ("M", "F")}
+    # Prefer sex-specific cells; keep sex='all' only when neither M nor F exists for z band
+    sex_specific_z = {zk for (sx, zk) in buckets if sx in ("M", "F")}
     leaves: List[PooledPrior] = []
-    for (sx, ag, fc), obs_list in sorted(buckets.items()):
-        if sx == "all" and (ag, fc) in sex_specific_ac:
+    for (sx, zk), obs_list in sorted(buckets.items()):
+        if sx == "all" and zk in sex_specific_z:
             continue
-        leaves.append(pool_observations(obs_list, stratum_label=f"sex={sx}, age_group={ag}, cohort={fc}"))
+        leaves.append(pool_observations(obs_list, stratum_label=f"sex={sx}, z={zk}"))
     return leaves
 
 
 def resolve_mixture_prior(
     param: str,
     sex: Optional[str] = None,
-    age_yr: Optional[float] = None,
-    age_group: Optional[str] = None,
-    fitness_cohort: Optional[str] = None,
+    fitness_z: Optional[float] = None,
+    fitness_quantile: Optional[float] = None,
     observations: Optional[Sequence[Observation]] = None,
     n_mc: int = 8000,
     seed: int = 42,
     priors_path: Path = PRIORS_ARTIFACT_PATH,
 ) -> Optional[MixturePrior]:
     """Resolve a prior as an equal-weight mixture over all highest-resolution leaf
-    distributions matching the known attributes ``(sex, age_group/age_yr, fitness_cohort)``.
+    distributions matching the known attributes ``(sex, fitness_z/fitness_quantile)``.
     """
     leaves = build_leaf_priors(param, observations=observations, priors_path=priors_path)
     if not leaves:
         return None
 
     q_sex = None if sex in (None, "all") else sex
-    target_ag = age_group if age_group is not None else (age_to_group(age_yr) if age_yr is not None else None)
-    if target_ag == "all":
-        target_ag = None
-    q_fc = None if fitness_cohort in (None, "all") else fitness_cohort
+    q_z = _resolve_target_z(fitness_z=fitness_z, fitness_quantile=fitness_quantile)
 
     matched: List[PooledPrior] = []
     for lp in leaves:
         parts = _parse_leaf_tags(lp.stratum_label)
         if q_sex is not None and parts.get("sex") not in (q_sex, "all"):
             continue
-        if target_ag is not None and parts.get("age_group") not in (target_ag, "all"):
-            continue
-        if q_fc is not None and not _cohort_matches(parts.get("cohort"), q_fc):
+        if q_z is not None and not _z_matches(parts.get("z"), q_z):
             continue
         matched.append(lp)
 
@@ -651,7 +672,11 @@ def resolve_athlete_priors(
     get = athlete.get if isinstance(athlete, dict) else lambda k, d=None: getattr(athlete, k, d)
     sex = get("sex")
     age_yr = get("age_yr")
-    cohort = get("fitness_cohort")
+    fitness_z = get("fitness_z")
+    fitness_quantile = get("fitness_quantile")
+    body_mass_kg = get("body_mass_kg")
+    if body_mass_kg is None:
+        body_mass_kg = get("mass_kg")
 
     resolved: Dict[str, Dict[str, Any]] = {}
     for p in params:
@@ -670,7 +695,9 @@ def resolve_athlete_priors(
                 p,
                 sex=sex,
                 age_yr=age_yr,
-                fitness_cohort=cohort,
+                fitness_z=fitness_z,
+                fitness_quantile=fitness_quantile,
+                body_mass_kg=body_mass_kg,
                 observations=observations,
                 priors_path=priors_path,
             )

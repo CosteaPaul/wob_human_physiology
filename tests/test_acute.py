@@ -63,8 +63,8 @@ def test_fick_vo2max_and_generative_priors_condition_acute_mc():
     r["H_SV_scale"] = 1.5
     assert np.isclose(float(r["eff_VO2_cap"]), 1.5 * float(r["VO2_max_fick"]) / 1.5, rtol=1e-4)
 
-    pop_m = sample_fick_population_prior(40, sex="M", age_yr=26, fitness_cohort="endurance_trained", seed=7)
-    pop_f = sample_fick_population_prior(40, sex="F", age_yr=26, fitness_cohort="endurance_trained", seed=7)
+    pop_m = sample_fick_population_prior(40, sex="M", age_yr=26, fitness_z=2.0, seed=7)
+    pop_f = sample_fick_population_prior(40, sex="F", age_yr=26, fitness_z=2.0, seed=7)
     assert np.mean(pop_m["derived"]["vo2max_rel_mL_kg_min"]) > np.mean(pop_f["derived"]["vo2max_rel_mL_kg_min"])
 
     bio = sample_biophysical_prior(40, center="model", seed=7)
@@ -79,9 +79,9 @@ def test_fick_vo2max_and_generative_priors_condition_acute_mc():
     post_w = post["posterior"][1]["[B_lactate]"]["ci95_hi"] - post["posterior"][1]["[B_lactate]"]["ci95_lo"]
     assert post_w < prior_w
 
-    young_m = resolve_fick_vo2max_prior(sex="M", age_yr=26, fitness_cohort="endurance_trained", n_mc=500, seed=7)
-    older_m = resolve_fick_vo2max_prior(sex="M", age_yr=65, fitness_cohort="endurance_trained", n_mc=500, seed=7)
-    young_f = resolve_fick_vo2max_prior(sex="F", age_yr=26, fitness_cohort="endurance_trained", n_mc=500, seed=7)
+    young_m = resolve_fick_vo2max_prior(sex="M", age_yr=26, fitness_z=2.0, n_mc=500, seed=7)
+    older_m = resolve_fick_vo2max_prior(sex="M", age_yr=65, fitness_z=2.0, n_mc=500, seed=7)
+    young_f = resolve_fick_vo2max_prior(sex="F", age_yr=26, fitness_z=2.0, n_mc=500, seed=7)
     assert young_m.mean > older_m.mean
     assert young_m.mean > young_f.mean
     assert young_m.ci95_lo < young_m.mean < young_m.ci95_hi

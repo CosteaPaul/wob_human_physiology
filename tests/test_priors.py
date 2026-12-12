@@ -41,27 +41,27 @@ def test_trash_quality_excluded_and_low_downweighted():
 
 
 def test_stratum_narrowing_from_model_priors():
-    """Standalone model priors narrow HR_max and HR_50W by sex and age group with explicit 95% intervals."""
-    p_young_m = resolve_prior("HR_max", sex="M", age_yr=24, fitness_cohort="sedentary")
-    p_older_m = resolve_prior("HR_max", sex="M", age_yr=58, fitness_cohort="sedentary")
+    """Standalone model priors narrow HR_max and HR_50W by sex and age with explicit 95% intervals."""
+    p_young_m = resolve_prior("HR_max", sex="M", age_yr=24, fitness_z=-1.0)
+    p_older_m = resolve_prior("HR_max", sex="M", age_yr=58, fitness_z=-1.0)
     assert p_young_m is not None and p_older_m is not None
     assert p_young_m.mean > 185.0
     assert p_older_m.mean < 175.0
     assert p_young_m.ci95_lo < p_young_m.mean < p_young_m.ci95_hi
 
-    p_f_50w = resolve_prior("HR_50W", sex="F", age_yr=45, fitness_cohort="sedentary")
-    p_m_50w = resolve_prior("HR_50W", sex="M", age_yr=45, fitness_cohort="sedentary")
+    p_f_50w = resolve_prior("HR_50W", sex="F", age_yr=45, fitness_z=-1.0)
+    p_m_50w = resolve_prior("HR_50W", sex="M", age_yr=45, fitness_z=-1.0)
     assert p_f_50w is not None and p_m_50w is not None
     assert p_f_50w.mean > p_m_50w.mean + 20.0
 
 
 def test_resolve_athlete_priors_measured_vs_null():
-    """Measured athlete values override model priors; null fields resolve group intervals from models/priors.yaml."""
+    """Measured athlete values override model priors; null fields resolve group intervals."""
     athlete = {
         "name": "michi_test",
         "sex": "M",
         "age_yr": 32,
-        "fitness_cohort": "sedentary",
+        "fitness_z": -1.0,
         "HR_rest": 54.0,
         "HR_max": None,
     }
@@ -77,79 +77,84 @@ def test_resolve_athlete_priors_measured_vs_null():
     assert res["HR_max"]["interval_95"][0] < res["HR_max"]["value"] < res["HR_max"]["interval_95"][1]
 
 
-def test_untrained_young_adult_vo2max_mixture_and_alias():
-    """Mixed-sex untrained young-adult VO2max_rel marginalizes F+M cells; 'trained' aliases 'endurance_trained'."""
-    p_mix = resolve_prior("VO2max_rel", sex="all", age_yr=25, fitness_cohort="untrained")
+def test_vo2max_quantile_and_mixture_resolution():
+    """Mixed-sex p50 (z=0) VO2max_rel marginalizes F+M; fitness_quantile matches fitness_z."""
+    p_mix = resolve_prior("VO2max_rel", sex="all", age_yr=25, fitness_z=0.0)
     assert p_mix is not None
     assert p_mix.n_studies == 2
-    assert 40.0 < p_mix.mean < 42.0
+    assert 39.0 < p_mix.mean < 42.5
     assert p_mix.ci95_lo < p_mix.mean < p_mix.ci95_hi
 
-    p_tr = resolve_prior("VO2max_rel", sex="M", age_yr=28, fitness_cohort="trained")
-    p_end = resolve_prior("VO2max_rel", sex="M", age_yr=28, fitness_cohort="endurance_trained")
-    assert p_tr is not None and p_end is not None
-    assert math.isclose(p_tr.mean, p_end.mean, abs_tol=1e-9)
+    p_z = resolve_prior("VO2max_rel", sex="M", age_yr=28, fitness_z=2.0)
+    p_q = resolve_prior("VO2max_rel", sex="M", age_yr=28, fitness_quantile=0.977249868)
+    assert p_z is not None and p_q is not None
+    assert math.isclose(p_z.mean, p_q.mean, abs_tol=0.05)
 
 
 def test_vo2max_population_strata_ordering_and_spread():
-    """Standalone VO2max_rel priors increase monotonically across
-    sedentary < untrained < recreationally_active < endurance_trained < elite for both sexes,
-    with realistic individual-level predictive SDs (3-12 mL/kg/min).
+    """VO2max_rel priors increase monotonically across z = -1..+3 for both sexes,
+    with realistic individual-level predictive SDs.
     """
-    cohorts = ["sedentary", "untrained", "recreationally_active", "endurance_trained", "elite"]
+    z_levels = [-1.0, 0.0, 1.0, 2.0, 3.0]
     for sex in ("M", "F"):
         means = []
-        for cohort in cohorts:
-            p = resolve_prior("VO2max_rel", sex=sex, age_yr=25, fitness_cohort=cohort)
-            assert p is not None, f"Missing VO2max_rel prior for {sex}/{cohort}"
-            assert 1.0 <= p.sd_individual <= 12.0, f"Unexpected sd_individual={p.sd_individual} for {sex}/{cohort}"
+        for z in z_levels:
+            p = resolve_prior("VO2max_rel", sex=sex, age_yr=25, fitness_z=z)
+            assert p is not None, f"Missing VO2max_rel prior for {sex}/z={z}"
+            assert 1.0 <= p.sd_individual <= 12.0, f"Unexpected sd_individual={p.sd_individual} for {sex}/z={z}"
             assert p.ci95_lo < p.mean < p.ci95_hi
             means.append(p.mean)
         assert means == sorted(means), f"Non-monotonic VO2max_rel ordering for {sex}: {means}"
         assert means[-1] - means[0] > 25.0
 
 
-def test_vo2max_age_group_decline_and_bucket_loading():
-    """Explicit age_group buckets (young_adult 18-39, middle_aged 40-59, older_adult 60+)
-    load cleanly from models/priors.yaml and show expected age-related VO2max_rel decline.
-    """
-    p_young = resolve_prior("VO2max_rel", sex="M", age_group="young_adult", fitness_cohort="endurance_trained")
-    p_mid = resolve_prior("VO2max_rel", sex="M", age_group="middle_aged", fitness_cohort="endurance_trained")
-    p_old = resolve_prior("VO2max_rel", sex="M", age_group="older_adult", fitness_cohort="endurance_trained")
+def test_vo2max_age_decline_and_range_conditioning():
+    """Continuous age_yr and age_range conditioning show expected age-related VO2max_rel decline."""
+    p_young = resolve_prior("VO2max_rel", sex="M", age_yr=25, fitness_z=2.0)
+    p_mid = resolve_prior("VO2max_rel", sex="M", age_yr=50, fitness_z=2.0)
+    p_old = resolve_prior("VO2max_rel", sex="M", age_yr=70, fitness_z=2.0)
     assert p_young is not None and p_mid is not None and p_old is not None
     assert p_young.mean > p_mid.mean > p_old.mean
 
-    u_young = resolve_prior("VO2max_rel", sex="M", age_group="young_adult", fitness_cohort="untrained")
-    u_old = resolve_prior("VO2max_rel", sex="M", age_group="older_adult", fitness_cohort="untrained")
+    p_rng = resolve_prior("VO2max_rel", sex="M", age_range=(40.0, 60.0), fitness_z=2.0)
+    assert p_rng is not None
+    assert p_old.mean < p_rng.mean < p_young.mean
+
+    u_young = resolve_prior("VO2max_rel", sex="M", age_yr=25, fitness_z=0.0)
+    u_old = resolve_prior("VO2max_rel", sex="M", age_yr=70, fitness_z=0.0)
     assert u_young is not None and u_old is not None
     assert u_young.mean > 42.0
     assert u_old.mean < 32.0
 
 
 def test_leaf_mixture_prior_unbiased_and_monotonic():
-    """Leaf-cell mixture prior marginalizes equally over missing attributes so SD narrows monotonically with info."""
+    """Leaf-cell mixture prior marginalizes equally over missing attributes and narrows on z conditioning."""
     m_person = resolve_mixture_prior("VO2max_rel")
     m_male = resolve_mixture_prior("VO2max_rel", sex="M")
-    m_m27 = resolve_mixture_prior("VO2max_rel", sex="M", age_yr=27)
-    m_m27_rec = resolve_mixture_prior("VO2max_rel", sex="M", age_yr=27, fitness_cohort="recreationally_active")
-    m_m27_end = resolve_mixture_prior("VO2max_rel", sex="M", age_yr=27, fitness_cohort="endurance_trained")
+    m_female = resolve_mixture_prior("VO2max_rel", sex="F")
+    m_m_z1 = resolve_mixture_prior("VO2max_rel", sex="M", fitness_z=1.0)
+    m_m_z2 = resolve_mixture_prior("VO2max_rel", sex="M", fitness_z=2.0)
 
-    assert all(m is not None for m in (m_person, m_male, m_m27, m_m27_rec, m_m27_end))
-    assert len(m_person.leaf_priors) > len(m_male.leaf_priors) > len(m_m27.leaf_priors) > len(m_m27_end.leaf_priors) == 1
-    assert m_person.sd_individual > m_male.sd_individual > m_m27.sd_individual > m_m27_end.sd_individual
-    assert m_m27.sd_individual > m_m27_rec.sd_individual
+    assert all(m is not None for m in (m_person, m_male, m_female, m_m_z1, m_m_z2))
+    assert len(m_person.leaf_priors) > len(m_male.leaf_priors) > len(m_m_z2.leaf_priors) == 1
+    # Law of Total Variance: average conditional variance across sexes is strictly less than marginal variance
+    assert 0.5 * (m_male.sd_individual ** 2 + m_female.sd_individual ** 2) < m_person.sd_individual ** 2
+    assert m_male.sd_individual > m_m_z2.sd_individual
+    assert m_male.sd_individual > m_m_z1.sd_individual
 
 
 def test_model_priors_standalone_and_valid(tmp_path):
     """Verify models/priors.yaml is standalone (no literature/paper_id coupling), carries interval_95,
-    and supports pure interval-only group specifications without any literature/ folder.
+    and uses numeric fitness_z without subjective cohort labels or age_group buckets.
     """
     assert PRIORS_ARTIFACT_PATH.is_file(), "Missing models/priors.yaml"
     raw = PRIORS_ARTIFACT_PATH.read_text(encoding="utf-8")
     assert "paper_id" not in raw and "sources" not in raw, "models/priors.yaml must be pure model theory, free of paper references"
+    assert "age_group" not in raw and "age_groups" not in raw, "models/priors.yaml must not use discrete age_group buckets"
+    assert "fitness_cohort" not in raw, "models/priors.yaml must use numeric fitness_z instead of cohort strings"
 
     doc = yaml.safe_load(raw)
-    assert "schema_version" in doc and "age_groups" in doc and "parameters" in doc
+    assert "schema_version" in doc and "parameters" in doc
 
     loaded = load_model_priors(PRIORS_ARTIFACT_PATH)
     assert len(loaded) >= 15
@@ -163,17 +168,81 @@ def test_model_priors_standalone_and_valid(tmp_path):
     # Also verify pure interval-only YAML (without mean/sd) works standalone
     custom_yaml = tmp_path / "priors_only_intervals.yaml"
     custom_yaml.write_text(
-        "schema_version: 1.1.0\n"
-        "age_groups:\n  young_adult: [18.0, 39.0]\n"
+        "schema_version: 3.0.0\n"
         "parameters:\n  VO2max_rel:\n    unit: mL/kg/min\n    leaf_priors:\n"
-        "    - sex: M\n      age_group: young_adult\n      fitness_cohort: elite\n"
+        "    - sex: M\n      fitness_z: 3.0\n"
         "      interval_95: [56.0, 84.0]\n",
         encoding="utf-8",
     )
-    pr = resolve_prior("VO2max_rel", sex="M", age_yr=25, fitness_cohort="elite", priors_path=custom_yaml)
+    pr = resolve_prior("VO2max_rel", sex="M", age_yr=25, fitness_z=3.0, priors_path=custom_yaml)
     assert pr is not None
     assert math.isclose(pr.mean, 70.0, abs_tol=1e-6)
     assert pr.interval_95 == (56.0, 84.0)
+
+
+def test_body_composition_priors_and_adaptation_conservation():
+    """Body mass / FFM / fat mass priors condition on body_mass_kg and conserve mass in adaptation.ant."""
+    from wob_physio.training import TrainingPhase, TrainingProgram, simulate_training_program
+
+    ffm_80 = resolve_prior("lean_mass_kg", sex="M", age_yr=28, fitness_z=0.0, body_mass_kg=80.0)
+    ffm_65 = resolve_prior("lean_mass_kg", sex="M", age_yr=28, fitness_z=0.0, body_mass_kg=65.0)
+    vo2_abs_80 = resolve_prior("VO2max_abs", sex="M", age_yr=28, fitness_z=0.0, body_mass_kg=80.0)
+    vo2_abs_65 = resolve_prior("VO2max_abs", sex="M", age_yr=28, fitness_z=0.0, body_mass_kg=65.0)
+    assert ffm_80 is not None and ffm_65 is not None and vo2_abs_80 is not None and vo2_abs_65 is not None
+    assert ffm_80.mean > ffm_65.mean + 10.0
+    assert vo2_abs_80.mean > vo2_abs_65.mean + 0.4
+
+    # 8-wk heavy RT (eucaloric): FFM rises, Fat stays flat, Body_Mass rises, VO2_max_rel dilutes
+    rt_prog = TrainingProgram(
+        name="8-wk RT eucaloric",
+        phases=[
+            TrainingPhase(
+                weeks=8.0,
+                modality="rest",
+                resistance_load={"legs": 0.85, "lower_back": 0.80, "upper_back": 0.80, "arms": 0.80},
+                resistance_sets_norm={"legs": 1.0, "lower_back": 1.0, "upper_back": 1.0, "arms": 1.0},
+            )
+        ],
+    )
+    res_rt = simulate_training_program(rt_prog, fitness_z=0.0, athlete={"body_mass_kg": 75.0, "body_fat_pct": 18.0})
+    assert res_rt["final_state"]["Delta_FFM_kg"] > 1.0
+    assert math.isclose(res_rt["final_state"]["Fat_Mass_kg"], res_rt["initial_state"]["Fat_Mass_kg"], abs_tol=1e-4)
+    assert math.isclose(
+        res_rt["final_state"]["Body_Mass_kg"],
+        res_rt["final_state"]["FFM_kg"] + res_rt["final_state"]["Fat_Mass_kg"],
+        abs_tol=1e-6,
+    )
+    assert res_rt["final_state"]["VO2_max_rel"] < res_rt["initial_state"]["VO2_max_rel"]
+
+    # 8-wk caloric deficit (-500 kcal/day): loses ~3.64 kg fat, lowers BF%, raises VO2_max_rel
+    cut_prog = TrainingProgram(
+        name="8-wk cut",
+        phases=[TrainingPhase(weeks=8.0, modality="rest", energy_intake_delta_kcal=-500.0)],
+    )
+    res_cut = simulate_training_program(cut_prog, fitness_z=0.0, athlete={"body_mass_kg": 75.0, "body_fat_pct": 18.0})
+    fat_loss = res_cut["initial_state"]["Fat_Mass_kg"] - res_cut["final_state"]["Fat_Mass_kg"]
+    assert 3.4 < fat_loss < 3.8
+    assert res_cut["final_state"]["BF_pct"] < res_cut["initial_state"]["BF_pct"] - 3.0
+    assert res_cut["final_state"]["VO2_max_rel"] > res_cut["initial_state"]["VO2_max_rel"] + 1.5
+
+
+def test_continuous_fitness_z_monotonic_inversion_and_narrowing():
+    """Continuous fitness_z maps training exposure & VO2max_rel smoothly and narrows predictive SD."""
+    from wob_physio.acute import estimate_fitness_z_from_training, infer_fitness_z_from_vo2max
+
+    z0 = estimate_fitness_z_from_training(0.0, 0.0)
+    z3 = estimate_fitness_z_from_training(3.5, 2.0)
+    z10 = estimate_fitness_z_from_training(10.0, 4.0)
+    z18 = estimate_fitness_z_from_training(18.0, 8.0)
+    assert z0 < z3 < z10 < z18
+
+    # Round-trip inversion of VO2max_rel -> fitness_z -> resolve_prior
+    z_filipas = infer_fitness_z_from_vo2max(68.0, sex="M", age_yr=37.0)
+    pr_z = resolve_prior("VO2max_rel", sex="M", age_yr=37.0, fitness_z=z_filipas)
+    pr_all = resolve_prior("VO2max_rel", sex="M", age_yr=37.0)
+    assert pr_z is not None and pr_all is not None
+    assert math.isclose(pr_z.mean, 68.0, abs_tol=1.0)
+    assert pr_z.sd_individual < pr_all.sd_individual
 
 
 

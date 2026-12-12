@@ -89,14 +89,14 @@ def _(OBJECTIVE_PROFILES, PLANNER_MODALITIES, mo):
     ui_cohort = mo.ui.dropdown(
         options={
             "Unknown (infer / average)": None,
-            "Sedentary": "sedentary",
-            "Untrained / Beginner": "untrained",
-            "Recreationally Active": "recreationally_active",
-            "Trained Endurance": "trained",
-            "Elite": "elite",
+            "p16 (z = -1.0)": -1.0,
+            "p50 (z =  0.0)": 0.0,
+            "p84 (z = +1.0)": 1.0,
+            "p98 (z = +2.0)": 2.0,
+            "p99.9 (z = +3.0)": 3.0,
         },
-        value="Trained Endurance",
-        label="Current Fitness Level",
+        value="p98 (z = +2.0)",
+        label="Current Fitness Quantile",
     )
     ui_know_age = mo.ui.checkbox(value=False, label="Know Age?")
     ui_age = mo.ui.slider(18, 70, value=30, step=1, label="Age (yr)", debounce=True)
@@ -209,7 +209,7 @@ def _(
     athlete_in = AthleteProfileInput(
         sex=ui_sex.value,
         age_yr=float(ui_age.value) if ui_know_age.value else None,
-        fitness_cohort=ui_cohort.value,
+        fitness_z=ui_cohort.value,
         vo2max_rel=float(ui_vo2.value) if ui_know_vo2.value else None,
         hr_rest_bpm=float(ui_hr_rest.value) if ui_know_hr_rest.value else None,
         hr_max_bpm=float(ui_hr_max.value) if ui_know_hr_max.value else None,
@@ -259,7 +259,7 @@ def _(alt, computed_plan, mo, pareto_mc, pd):
 
     _mu_callout = mo.callout(
         mo.md(
-            f"**Marginal Utility of Modality (`{computed_plan.priors.cohort_effective}` · "
+            f"**Marginal Utility of Modality (`{computed_plan.priors.quantile_label}` · "
             f"{computed_plan.constraints.max_sessions_per_week}×{computed_plan.constraints.max_session_min} min/wk):** "
             f"Best safe plan (**`{_sel_row['plan_label']}`**) yields **`{_sel_obj:+.1f}%`** weighted gain vs. "
             f"**`{_z2_obj:+.1f}%`** for Pure Z2 → **`{_mu_vs_z2:+.1f}%`** marginal gain{_paired_str}. "
@@ -600,7 +600,7 @@ def _(computed_plan, mo, pd):
         mo.ui.table(_bench_df, selection=None),
         mo.accordion({
             "Transparency: Active Athlete Priors & Literature Strata (click to inspect)": mo.vstack([
-                mo.md(f"Effective structural cohort: **`{computed_plan.priors.cohort_effective}`**."),
+                mo.md(f"Effective fitness quantile: **`{computed_plan.priors.quantile_label}`**."),
                 mo.ui.table(_priors_df, selection=None),
             ])
         }),

@@ -94,26 +94,57 @@ def _athlete_attr(prof: Any, key: str, default: Any = None) -> Any:
     return default if val is None else val
 
 
+def fitness_z_to_adaptation_baseline(z: float) -> Dict[str, float]:
+    """Map continuous fitness z-score z in [-2.5, +4.0] to adaptation.ant baseline state scales."""
+    zf = float(np.clip(z, -2.5, 4.0))
+    v_mito = float(np.clip(np.exp(0.175 * zf), 0.70, 2.20))
+    a_csa = float(np.clip(1.0 + 0.045 * zf, 0.85, 1.20))
+    cap = float(np.clip(1.0 + 0.65 * (v_mito - 1.0), 0.75, 1.85))
+    vo2_sc = float(np.clip(1.0 + 0.13 * zf + 0.01 * max(0.0, zf) ** 2, 0.70, 1.80))
+    q_mito = float(np.clip(1.0 + 0.025 * max(0.0, zf) ** 2, 0.90, 1.35))
+    return {
+        "V_mito": v_mito,
+        "A_CSA": a_csa,
+        "Cap_ratio": cap,
+        "VO2_max_scale": vo2_sc,
+        "Q_mito": q_mito,
+    }
+
+
 def resolve_initial_state(
     cohort: Optional[str] = None,
     athlete: Optional[Any] = None,
     overrides: Optional[Dict[str, float]] = None,
+    fitness_z: Optional[float] = None,
 ) -> Dict[str, float]:
     """Build a complete initial state dictionary for ``models/adaptation.ant`` from a
-    cohort category (``'sedentary'``, ``'untrained'``, ``'recreationally_active'``,
-    ``'trained'``, ``'elite'``), an athlete dict/object (or path to ``athletes/*.json``),
-    and optional parameter overrides.
+    continuous ``fitness_z`` (or legacy cohort category ``'sedentary'``, ``'untrained'``,
+    ``'recreationally_active'``, ``'trained'``, ``'elite'``), an athlete dict/object
+    (or path to ``athletes/*.json``), and optional parameter overrides.
     """
     prof = _load_athlete_mapping(athlete) if athlete is not None else None
-    if prof is not None and cohort is None:
-        cohort = _athlete_attr(prof, "fitness_cohort", "recreationally_active")
+    if fitness_z is None and prof is not None:
+        fz_attr = _athlete_attr(prof, "fitness_z")
+        if fz_attr is not None:
+            fitness_z = float(fz_attr)
+        elif _athlete_attr(prof, "weekly_training_hours") is not None:
+            from wob_physio.acute import estimate_fitness_z_from_training
 
-    if cohort is None:
-        cohort = "untrained"
-    if cohort not in COHORT_BASELINES:
-        raise ValueError(f"Unknown cohort {cohort!r}; expected one of {list(COHORT_BASELINES)}")
+            fitness_z = estimate_fitness_z_from_training(
+                float(_athlete_attr(prof, "weekly_training_hours")),
+                float(_athlete_attr(prof, "training_years", 1.0)),
+            )
 
-    preset = COHORT_BASELINES[cohort]
+    if fitness_z is not None:
+        preset = fitness_z_to_adaptation_baseline(fitness_z)
+    else:
+        if prof is not None and cohort is None:
+            cohort = _athlete_attr(prof, "fitness_cohort", "recreationally_active")
+        if cohort is None:
+            cohort = "untrained"
+        if cohort not in COHORT_BASELINES:
+            raise ValueError(f"Unknown cohort {cohort!r}; expected one of {list(COHORT_BASELINES)}")
+        preset = COHORT_BASELINES[cohort]
     state: Dict[str, float] = {
         "VO2_max_scale": float(preset["VO2_max_scale"]),
     }
@@ -155,6 +186,17 @@ def resolve_initial_state(
     if sv_sc is not None:
         state["SV_scale"] = float(sv_sc)
         state["SV_scale_basal"] = float(sv_sc)
+
+    mass_kg = _athlete_attr(prof, "body_mass_kg")
+    if mass_kg is None:
+        mass_kg = _athlete_attr(prof, "mass_kg")
+    bf_pct = _athlete_attr(prof, "body_fat_pct")
+    if mass_kg is not None:
+        m_val = float(mass_kg)
+        bf_val = float(bf_pct) if bf_pct is not None else 18.0
+        bf_frac = min(0.55, max(0.05, bf_val / 100.0))
+        state["FFM_0_kg"] = m_val * (1.0 - bf_frac)
+        state["Fat_Mass_kg"] = m_val * bf_frac
 
     if overrides:
         for k, v in overrides.items():
@@ -208,6 +250,7 @@ class TrainingPhase:
     custom_modality_shares: Optional[Dict[str, float]] = None
     sleep_opportunity_h: float = 8.0
     antioxidant_supp: float = 0.0
+    energy_intake_delta_kcal: float = 0.0
 
     @property
     def duration_days(self) -> float:
@@ -255,6 +298,9 @@ class TrainingProgram:
                 antioxidant_supp=float(
                     p.get("antioxidant_supp", spec.get("antioxidant_supp", 0.0))
                 ),
+                energy_intake_delta_kcal=float(
+                    p.get("energy_intake_delta_kcal", spec.get("energy_intake_delta_kcal", 0.0))
+                ),
             )
             for i, p in enumerate(spec.get("phases", []))
         ]
@@ -274,6 +320,7 @@ _DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
     [
         "VO2_max_scale",
         "VO2_max_cap",
+        "VO2_max_rel",
         "SV_scale",
         "HR_rest",
         "HR_sleep",
@@ -288,6 +335,13 @@ _DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
         "Total_MaxPower",
         "WholeBody_Muscle_CSA_scale",
         "WholeBody_FFM_scale",
+        "Body_Mass_kg",
+        "FFM_kg",
+        "Delta_FFM_kg",
+        "Fat_Mass_kg",
+        "BF_pct",
+        "BMR_kcal_day",
+        "TDEE_kcal_day",
         "Modality_Vv_mito",
         "Modality_AeroCap",
         "Maintained_Power_scale",
@@ -331,12 +385,12 @@ def simulate_training_program(
     steps_per_day: int = 4,
     tracked_keys: Optional[Sequence[str]] = None,
     include_snapshots: bool = True,
+    fitness_z: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Simulate a ``TrainingProgram`` through ``models/adaptation.ant``.
 
-    Initializes the athlete's baseline state from ``cohort`` (e.g. ``'untrained'``,
-    ``'trained'``, ``'elite'``), ``athlete`` (``AthleteProfile`` or JSON path),
-    and/or explicit ``initial_state`` overrides.
+    Initializes the athlete's baseline state from continuous ``fitness_z``,
+    ``athlete`` (``AthleteProfile`` or JSON path), and/or explicit ``initial_state`` overrides.
     """
     if r_adapt is None:
         r_adapt = load_adaptation_model()
@@ -347,6 +401,7 @@ def simulate_training_program(
         cohort=cohort,
         athlete=athlete,
         overrides=initial_state,
+        fitness_z=fitness_z,
     )
     if resolved_init:
         r_adapt.setValues(list(resolved_init.keys()), [float(v) for v in resolved_init.values()])
@@ -385,6 +440,7 @@ def simulate_training_program(
                     and ph.resistance_sets_norm == prev_ph.resistance_sets_norm
                     and ph.sleep_opportunity_h == prev_ph.sleep_opportunity_h
                     and ph.antioxidant_supp == prev_ph.antioxidant_supp
+                    and ph.energy_intake_delta_kcal == prev_ph.energy_intake_delta_kcal
                 ):
                     exec_phases[-1] = (prev_ph, prev_d + d)
                     continue
@@ -420,7 +476,8 @@ def simulate_training_program(
         a_pov = 1.0 if phase.progressive_overload else 0.0
         a_slp = float(phase.sleep_opportunity_h)
         a_ant = float(phase.antioxidant_supp)
-        aero_cfg = (a_int, a_dur, a_swk, a_pov, a_slp, a_ant)
+        a_edl = float(phase.energy_intake_delta_kcal)
+        aero_cfg = (a_int, a_dur, a_swk, a_pov, a_slp, a_ant, a_edl)
         if aero_cfg != prev_aero:
             r_adapt.aero_intensity = a_int
             r_adapt.aero_session_min = a_dur
@@ -429,6 +486,7 @@ def simulate_training_program(
             r_adapt.aero_prog_overload = a_pov
             r_adapt.sleep_opportunity_h = a_slp
             r_adapt.antioxidant_supp = a_ant
+            r_adapt.energy_intake_delta_kcal = a_edl
             prev_aero = aero_cfg
 
         if days > 0:

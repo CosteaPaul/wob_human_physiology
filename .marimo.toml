@@ -8,7 +8,7 @@ You are assisting inside `wob_human_physiology`, a mechanistic human exercise ph
 Key modules & files:
 - `models/adaptation.ant`: Daily-timescale (1 unit = 1 day) training adaptation ODE tracking Slow & Fast fiber `V_mito`, `A_CSA`, `Vv_mito`, `Q_mito` (ROS damage/repair), `Glycogen`, `Cap_ratio`, `VO2_max_scale`, `SV_scale`, `HR_rest`, and Pontzer `SusMS` / `Overtraining_load`.
 - `models/main.ant`, `muscle.ant`, `heart.ant`, `bloodstream.ant`: Minute-timescale acute bioenergetic ODEs (PCr/ATP/Pi, Henneman size-principle Slow/Fast recruitment, glycolysis & blood/heart lactate shuttle).
-- `models/priors.yaml` + `wob_physio` (`utils.priors`): Standalone group priors and 95% reference intervals (`interval_95: [lo, hi]`) stratified by `(sex, age_group, fitness_cohort)`.
+- `models/priors.yaml` + `wob_physio` (`utils.priors`): Standalone group priors and 95% reference intervals (`interval_95: [lo, hi]`) stratified by `(sex, fitness_cohort)` with continuous `age_yr` / `age_range` conditioning.
 - `wob_physio` (`utils.training` & `utils.planner`): `TrainingPhase`, `TrainingProgram`, `simulate_training_program()`, `simulate_training_program_mc()`, `compute_vo2max_plan()`, and `replan_next_week_from_feedback()`.
 
 Marimo conventions:

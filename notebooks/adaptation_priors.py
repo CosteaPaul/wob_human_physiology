@@ -20,26 +20,26 @@ def _():
         sys.path.insert(0, str(_root))
 
     from wob_physio import (
-        COHORT_BASELINES,
         SEGMENTS,
         TrainingPhase,
         TrainingProgram,
-        age_to_group,
+        format_fitness_quantile,
         load_adaptation_model,
         resolve_initial_state,
         resolve_prior,
         sample_adaptation_parameter_overrides,
     )
+    from wob_physio.training import fitness_z_to_adaptation_baseline
 
     r_adapt_shared = load_adaptation_model()
 
     return (
-        COHORT_BASELINES,
         SEGMENTS,
         TrainingPhase,
         TrainingProgram,
-        age_to_group,
         alt,
+        fitness_z_to_adaptation_baseline,
+        format_fitness_quantile,
         mo,
         np,
         pd,
@@ -97,14 +97,14 @@ def _(mo):
     ui_cohort = mo.ui.dropdown(
         options={
             "Unknown (all)": None,
-            "sedentary": "sedentary",
-            "untrained": "untrained",
-            "recreationally_active": "recreationally_active",
-            "trained": "trained",
-            "elite": "elite",
+            "p16 (z = -1.0)": -1.0,
+            "p50 (z =  0.0)": 0.0,
+            "p84 (z = +1.0)": 1.0,
+            "p98 (z = +2.0)": 2.0,
+            "p99.9 (z = +3.0)": 3.0,
         },
         value="Unknown (all)",
-        label="Fitness Cohort",
+        label="Fitness Quantile",
     )
 
     ui_know_age = mo.ui.checkbox(value=False, label="Know Age?")
@@ -146,7 +146,8 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(
-    COHORT_BASELINES,
+    fitness_z_to_adaptation_baseline,
+    format_fitness_quantile,
     mo,
     pd,
     resolve_prior,
@@ -197,18 +198,18 @@ def _(
                 _p,
                 sex=sex_val,
                 age_yr=age_val,
-                fitness_cohort=cohort_val,
+                fitness_z=cohort_val,
             )
             if _pr is not None:
                 _mult = 1.0
                 _grp_lbl = _pr.stratum_label
                 if _p == "csa_mhc1_um2" and cohort_val is not None:
-                    _mult = float(COHORT_BASELINES[cohort_val]["A_CSA"])
-                    _grp_lbl = f"{_pr.stratum_label} × cohort({cohort_val})"
-                elif _p == "mitovd_pct" and cohort_val is not None and "cohort=" not in _pr.stratum_label:
-                    _cb = COHORT_BASELINES[cohort_val]
+                    _mult = float(fitness_z_to_adaptation_baseline(cohort_val)["A_CSA"])
+                    _grp_lbl = f"{_pr.stratum_label} × {format_fitness_quantile(cohort_val)}"
+                elif _p == "mitovd_pct" and cohort_val is not None and "z=" not in _pr.stratum_label:
+                    _cb = fitness_z_to_adaptation_baseline(cohort_val)
                     _mult = float(_cb["V_mito"]) / max(1e-9, float(_cb["A_CSA"]))
-                    _grp_lbl = f"cohort={cohort_val}"
+                    _grp_lbl = format_fitness_quantile(cohort_val)
                 _m = _pr.mean * _mult
                 _s = _pr.sd_individual * _mult
                 _lo = _pr.ci95_lo * _mult
@@ -233,11 +234,10 @@ def _(
 
 @app.cell(hide_code=True)
 def _(
-    COHORT_BASELINES,
     SEGMENTS,
     TrainingPhase,
     TrainingProgram,
-    age_to_group,
+    fitness_z_to_adaptation_baseline,
     np,
     pd,
     r_adapt_shared,
@@ -299,22 +299,16 @@ def _(
     _REF_VO2_REL = 43.2
     _REF_CSA_UM2 = 4450.0
     _REF_MITOVD_PCT = 4.33
-    _AGE_CSA_MULT = {"young_adult": 1.00, "middle_aged": 0.95, "older_adult": 0.88}
-    _COHORT_MITO_BASAL = {
-        "sedentary": 0.90,
-        "untrained": 1.00,
-        "recreationally_active": 1.08,
-        "trained": 1.22,
-        "elite": 1.35,
-    }
     _ALL_SEXES = ["M", "F"]
-    _ALL_AGS = ["young_adult", "middle_aged", "older_adult"]
-    _ALL_COHORTS = ["sedentary", "untrained", "recreationally_active", "trained", "elite"]
-    _ALL_CELLS = [(_s, _a, _c) for _s in _ALL_SEXES for _a in _ALL_AGS for _c in _ALL_COHORTS]
+    _ALL_ZS = [-1.0, 0.0, 1.0, 2.0, 3.0]
+    _ALL_CELLS = [(_s, _z) for _s in _ALL_SEXES for _z in _ALL_ZS]
     _CELL_INDEX = {_cell: _idx for _idx, _cell in enumerate(_ALL_CELLS)}
-    _REPS_PER_CELL = 24  # 30 cells × 24 = 720 canonical individuals
+    _REPS_PER_CELL = 36  # 10 cells × 36 = 360 canonical individuals
 
-    def simulate_cell_replicates(prog, cells, measured_dict=None, seed=42, reps_per_cell=_REPS_PER_CELL):
+    def _age_csa_mult(age_yr):
+        return float(np.clip(1.0 - 0.003 * max(0.0, float(age_yr) - 30.0), 0.78, 1.0))
+
+    def simulate_cell_replicates(prog, cells, age_yr=None, measured_dict=None, seed=42, reps_per_cell=_REPS_PER_CELL):
         measured_dict = measured_dict or {}
         _r = r_adapt_shared
         _r.resetToOrigin()
@@ -333,14 +327,21 @@ def _(
         _base_defaults = {k: float(_r[k]) for k in _param_keys}
 
         _cell_specs = {}
-        for _sx, _ag, _fc in cells:
-            _cell_specs[(_sx, _ag, _fc)] = {
-                "vo2": resolve_prior("VO2max_rel", sex=_sx, age_group=_ag, fitness_cohort=_fc),
-                "hr": resolve_prior("HR_rest", sex=_sx, age_group=_ag, fitness_cohort=_fc),
-                "alpha": resolve_prior("alpha_slow_vl", sex=_sx, age_group=_ag, fitness_cohort=_fc),
+        for _sx, _zv in cells:
+            _cell_specs[(_sx, _zv)] = {
+                "vo2": resolve_prior(
+                    "VO2max_rel",
+                    sex=_sx,
+                    age_yr=age_yr,
+                    age_range=None if age_yr is not None else (18.0, 65.0),
+                    fitness_z=_zv,
+                ),
+                "hr": resolve_prior("HR_rest", sex=_sx, fitness_z=_zv),
+                "alpha": resolve_prior("alpha_slow_vl", sex=_sx, fitness_z=_zv),
                 "csa1": resolve_prior("csa_mhc1_um2", sex=_sx),
                 "csa2": resolve_prior("csa_mhc2_um2", sex=_sx),
-                "base_init": resolve_initial_state(cohort=_fc),
+                "base_init": resolve_initial_state(fitness_z=_zv),
+                "preset": fitness_z_to_adaptation_baseline(_zv),
             }
 
         _n_tot = len(cells) * reps_per_cell
@@ -374,12 +375,15 @@ def _(
         _row_i = 0
         for _cell in cells:
             _cidx = _CELL_INDEX[_cell]
-            _sx, _ag, _fc = _cell
+            _sx, _zv = _cell
             _cs = _cell_specs[_cell]
+            _preset = _cs["preset"]
+            _mito_basal_z = float(np.clip(1.0 + 0.11 * _zv, 0.85, 1.40))
             for _rep in range(reps_per_cell):
                 _rng = np.random.default_rng([seed, _cidx, _rep])
                 _r.resetToOrigin()
 
+                _rep_age = float(age_yr) if age_yr is not None else float(_rng.uniform(18.0, 65.0))
                 if measured_dict.get("VO2max_rel") is not None:
                     _vo2_draw = float(measured_dict["VO2max_rel"])
                 else:
@@ -400,19 +404,19 @@ def _(
                 _csa2_d = max(1600.0, _cs["csa2"].mean + 0.80 * _z_csa * _cs["csa2"].sd_individual)
                 _csa_um2_0 = (
                     (_alpha_draw * _csa1_d + (1.0 - _alpha_draw) * _csa2_d)
-                    * float(COHORT_BASELINES[_fc]["A_CSA"])
-                    * _AGE_CSA_MULT[_ag]
+                    * float(_preset["A_CSA"])
+                    * _age_csa_mult(_rep_age)
                 )
                 _csa_scale = float(np.clip(_csa_um2_0 / _REF_CSA_UM2, 0.50, 1.85))
 
                 _vv_ind = float(np.clip(_rng.lognormal(_mu_mito, _sigma_mito), 0.65, 1.60))
-                _vv_cohort_mult = float(COHORT_BASELINES[_fc]["V_mito"]) / max(1e-9, float(COHORT_BASELINES[_fc]["A_CSA"]))
+                _vv_cohort_mult = float(_preset["V_mito"]) / max(1e-9, float(_preset["A_CSA"]))
                 _vv_scale = _vv_ind * _vv_cohort_mult
-                _v_mito_basal = _vv_ind * _COHORT_MITO_BASAL[_fc] * _csa_scale
+                _v_mito_basal = _vv_ind * _mito_basal_z * _csa_scale
                 _v_mito_abs = _vv_scale * _csa_scale
 
                 _vo2_scale = float(np.clip(_vo2_draw / _REF_VO2_REL, 0.50, 2.15))
-                if _fc in ("sedentary", "untrained"):
+                if _zv <= 0.25:
                     _vo2_basal = _vo2_scale
                 else:
                     _r0 = min(1.30, 1.0 + 0.48 * max(0.0, _vo2_scale - 1.0))
@@ -420,7 +424,7 @@ def _(
 
                 _k_ovr = sample_adaptation_parameter_overrides(_rng, _base_defaults, sample_alpha_slow=False)
                 _seg_ovr = dict(_cs["base_init"])
-                _csa_ratio = _csa_scale / max(1e-9, float(COHORT_BASELINES[_fc]["A_CSA"]))
+                _csa_ratio = _csa_scale / max(1e-9, float(_preset["A_CSA"]))
                 for _seg in SEGMENTS:
                     _seg_c = float(_seg_ovr[f"M_{_seg}_Slow_A_CSA"]) * _csa_ratio
                     _seg_ovr[f"M_{_seg}_Slow_A_CSA"] = _seg_c
@@ -492,18 +496,24 @@ def _(
     ):
         measured_dict = measured_dict or {}
         _sexes = {sex_filter} if sex_filter is not None else set(_ALL_SEXES)
-        _ags = {age_to_group(age_filter)} if age_filter is not None else set(_ALL_AGS)
-        _cohorts = {cohort_filter} if cohort_filter is not None else set(_ALL_COHORTS)
+        _zs = {cohort_filter} if cohort_filter is not None else set(_ALL_ZS)
         _has_meas = any(v is not None for v in measured_dict.values())
 
-        if not _has_meas and prog is selected_program:
+        if not _has_meas and age_filter is None and prog is selected_program:
             # Exact subpopulation conditioning from pre-simulated 360-individual ensemble (~0.5 ms!)
-            _mask = np.array([(_s in _sexes and _a in _ags and _c in _cohorts) for (_s, _a, _c) in full_pop_tags], dtype=bool)
+            _mask = np.array([(_s in _sexes and _z in _zs) for (_s, _z) in full_pop_tags], dtype=bool)
             return summarize_ensemble(full_pop_trajs, mask=_mask)
 
-        _matched_cells = [c for c in _ALL_CELLS if c[0] in _sexes and c[1] in _ags and c[2] in _cohorts]
+        _matched_cells = [c for c in _ALL_CELLS if c[0] in _sexes and c[1] in _zs]
         _reps = max(_REPS_PER_CELL, 60 // max(1, len(_matched_cells)))
-        _tr, _ = simulate_cell_replicates(prog, _matched_cells, measured_dict=measured_dict, seed=42, reps_per_cell=_reps)
+        _tr, _ = simulate_cell_replicates(
+            prog,
+            _matched_cells,
+            age_yr=age_filter,
+            measured_dict=measured_dict,
+            seed=seed,
+            reps_per_cell=_reps,
+        )
         return summarize_ensemble(_tr)
 
     return null_summary_df, run_mc_adaptation, selected_program

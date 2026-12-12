@@ -168,11 +168,12 @@ SESSION_MENU: Dict[str, Dict[str, Any]] = {
 
 @dataclass
 class AthleteProfileInput:
-    """Generic (twin-free) athlete inputs; any field left ``None`` uses stratified literature priors."""
+    """Generic (twin-free) athlete inputs; any field left ``None`` uses stratified model priors."""
 
     sex: Optional[str] = None
     age_yr: Optional[float] = None
-    fitness_cohort: Optional[str] = None
+    fitness_z: Optional[float] = None
+    fitness_quantile: Optional[float] = None
     vo2max_rel: Optional[float] = None
     hr_rest_bpm: Optional[float] = None
     hr_max_bpm: Optional[float] = None
@@ -194,10 +195,11 @@ class PlanConstraints:
 
 @dataclass
 class ResolvedAthletePriors:
-    """Resolved parameter priors (measured vs. literature stratum) for a generic athlete."""
+    """Resolved parameter priors (measured vs. model stratum) for a generic athlete."""
 
     priors: Dict[str, Dict[str, Any]]
-    cohort_effective: str
+    fitness_z_effective: float
+    quantile_label: str
     measured_count: int
     total_count: int
     table_rows: List[Dict[str, Any]]
@@ -284,7 +286,8 @@ def resolve_generic_athlete_priors(
                 param,
                 sex=athlete_in.sex,
                 age_yr=athlete_in.age_yr,
-                fitness_cohort=athlete_in.fitness_cohort,
+                fitness_z=athlete_in.fitness_z,
+                fitness_quantile=athlete_in.fitness_quantile,
                 observations=observations,
             )
             if pr is not None:
@@ -331,47 +334,42 @@ def resolve_generic_athlete_priors(
                     "95% Group Interval": f"[{lo95:.2f}, {hi95:.2f}]",
                 })
 
-    cohort_eff = athlete_in.fitness_cohort
-    if cohort_eff is None:
-        vo2_m = priors["VO2max_rel"]["mean"]
-        if athlete_in.vo2max_rel is not None:
-            if vo2_m < 35.0:
-                cohort_eff = "sedentary"
-            elif vo2_m < 42.0:
-                cohort_eff = "untrained"
-            elif vo2_m < 52.0:
-                cohort_eff = "recreationally_active"
-            elif vo2_m < 62.0:
-                cohort_eff = "trained"
-            else:
-                cohort_eff = "elite"
-        else:
-            cohort_eff = "recreationally_active"
+    from wob_physio.acute import format_fitness_quantile, infer_fitness_z_from_vo2max, quantile_to_fitness_z
 
-    # Condition unbiopsied alpha_slow_vl on fitness_cohort (Costill 1976; Tesch & Karlsson 1985):
-    # Endurance-trained/elite athletes average ~54-60% Type I in VL with much tighter variance (~0.04)
-    # than mixed sprinters+marathoners (SD ~0.17), avoiding unphysical sprinter draws in MC!
-    if athlete_in.alpha_slow_vl is None and cohort_eff in ("recreationally_active", "trained", "elite"):
-        if cohort_eff == "elite":
-            _a_m, _a_sd = 0.56, 0.04
-        elif cohort_eff == "trained":
-            _a_m, _a_sd = 0.53, 0.045
+    z_eff = athlete_in.fitness_z
+    if z_eff is None and athlete_in.fitness_quantile is not None:
+        z_eff = quantile_to_fitness_z(athlete_in.fitness_quantile)
+    if z_eff is None:
+        if athlete_in.vo2max_rel is not None:
+            z_eff = infer_fitness_z_from_vo2max(
+                priors["VO2max_rel"]["mean"],
+                sex=athlete_in.sex or "all",
+                age_yr=athlete_in.age_yr if athlete_in.age_yr is not None else 28.0,
+            )
         else:
-            _a_m, _a_sd = 0.50, 0.055
-        _a_st = f"cohort={cohort_eff}"
+            z_eff = 1.0
+    z_eff = float(z_eff)
+    q_lbl = format_fitness_quantile(z_eff)
+
+    # Condition unbiopsied alpha_slow_vl on continuous fitness_z (Costill 1976; Tesch & Karlsson 1985)
+    if athlete_in.alpha_slow_vl is None and z_eff >= 0.5:
+        _zc = min(3.0, z_eff)
+        _a_m = round(0.47 + 0.03 * _zc, 3)
+        _a_sd = round(max(0.04, 0.065 - 0.008 * _zc), 3)
+        _a_st = q_lbl
         _a_lo = _a_m - 1.96 * _a_sd
         _a_hi = _a_m + 1.96 * _a_sd
         priors["alpha_slow_vl"] = {
             "mean": _a_m,
             "sd": _a_sd,
             "interval_95": [_a_lo, _a_hi],
-            "source": "Cohort-Conditioned Prior",
+            "source": "Quantile-Conditioned Prior",
             "stratum": _a_st,
             "unit": "fraction",
         }
         for r_item in rows:
             if r_item["Parameter"] == "alpha_slow_vl":
-                r_item["Source"] = "Cohort-Conditioned Prior"
+                r_item["Source"] = "Quantile-Conditioned Prior"
                 r_item["Group"] = _a_st
                 r_item["Mean"] = _a_m
                 r_item["Individual SD"] = _a_sd
@@ -379,7 +377,8 @@ def resolve_generic_athlete_priors(
 
     return ResolvedAthletePriors(
         priors=priors,
-        cohort_effective=cohort_eff,
+        fitness_z_effective=z_eff,
+        quantile_label=q_lbl,
         measured_count=measured_count,
         total_count=len(specs),
         table_rows=rows,
@@ -392,20 +391,15 @@ def build_initial_state_from_priors(
     hr_rest: Optional[float] = None,
     alpha_slow_vl: Optional[float] = None,
 ) -> Dict[str, float]:
-    """Construct an ``adaptation.ant`` initial-state override dict from resolved priors or MC draws.
-
-    For trained/elite cohorts, ``VO2_max_scale`` reflects current trained VO2max while
-    ``VO2_max_basal`` remains at the constitutional set-point so habitual training is
-    required to maintain fitness.
-    """
-    state = resolve_initial_state(cohort=resolved.cohort_effective)
+    """Construct an ``adaptation.ant`` initial-state override dict from resolved priors or MC draws."""
+    state = resolve_initial_state(fitness_z=resolved.fitness_z_effective)
     vo2_val = float(vo2_rel if vo2_rel is not None else resolved.priors["VO2max_rel"]["mean"])
     hr_val = float(hr_rest if hr_rest is not None else resolved.priors["HR_rest"]["mean"])
     alpha_val = float(alpha_slow_vl if alpha_slow_vl is not None else resolved.priors["alpha_slow_vl"]["mean"])
 
     vo2_scale = float(np.clip(vo2_val / REF_VO2MAX_REL, 0.55, 2.15))
     state["VO2_max_scale"] = vo2_scale
-    if resolved.cohort_effective in ("sedentary", "untrained"):
+    if resolved.fitness_z_effective <= 0.25:
         state["VO2_max_basal"] = vo2_scale
     else:
         r0 = min(1.30, 1.0 + 0.48 * max(0.0, vo2_scale - 1.0))
@@ -602,7 +596,7 @@ def _score_simulation(
 def _safe_simulate(
     program: TrainingProgram,
     r_adapt,
-    cohort: str,
+    fitness_z: float,
     initial_state: Dict[str, float],
     steps_per_day: int = 1,
     tracked_keys: Optional[Sequence[str]] = None,
@@ -611,7 +605,7 @@ def _safe_simulate(
         return simulate_training_program(
             program,
             r_adapt=r_adapt,
-            cohort=cohort,
+            fitness_z=fitness_z,
             initial_state=initial_state,
             steps_per_day=steps_per_day,
             tracked_keys=tracked_keys,
@@ -673,7 +667,7 @@ def compute_vo2max_plan(
                 w_build = build_weekly_microcycle(max_s, h_build, "Z5_VO2MAX", filler, max_d)
                 weeks = [w_base] * base_wk + [w_build] * build_wk + ([taper_week] * taper_wk if taper_wk else [])
                 prog = _assemble_program_from_weeks("Candidate Plan", weeks, constraints.modality_key)
-                sim = _safe_simulate(prog, r, resolved.cohort_effective, init_state, steps_per_day=1, tracked_keys=fast_keys)
+                sim = _safe_simulate(prog, r, resolved.fitness_z_effective, init_state, steps_per_day=1, tracked_keys=fast_keys)
                 if sim is None:
                     continue
                 sc, guard = _score_simulation(
@@ -819,7 +813,7 @@ def compute_vo2max_plan(
     for b_name, bw1, bw2, bwt in bench_defs:
         b_weeks = [bw1] * base_wk + [bw2] * build_wk + ([bwt] * taper_wk if taper_wk else [])
         b_prog = _assemble_program_from_weeks(b_name, b_weeks, constraints.modality_key)
-        b_sim = _safe_simulate(b_prog, r, resolved.cohort_effective, init_state, steps_per_day=1, tracked_keys=fast_keys)
+        b_sim = _safe_simulate(b_prog, r, resolved.fitness_z_effective, init_state, steps_per_day=1, tracked_keys=fast_keys)
         if b_sim is None:
             continue
         _, b_guard = _score_simulation(
@@ -848,7 +842,7 @@ def compute_vo2max_plan(
     if opt_nominal["fold_changes"]["Modality_Vv_mito"] < 1.0:
         warnings.append(
             f"Maintenance deficit: {max_s}×{int(max_d)} min/wk is below the volume needed to expand a "
-            f"'{resolved.cohort_effective}' mitochondrial baseline; increasing session duration or frequency will help."
+            f"'{resolved.quantile_label}' mitochondrial baseline; increasing session duration or frequency will help."
         )
     if resolved.measured_count == 0:
         warnings.append(
@@ -898,7 +892,7 @@ def replan_next_week_from_feedback(
         sim_pre = simulate_training_program(
             prefix_prog,
             r_adapt=r,
-            cohort=plan.priors.cohort_effective,
+            fitness_z=plan.priors.fitness_z_effective,
             initial_state=init_state,
             steps_per_day=1,
         )
@@ -964,7 +958,7 @@ def replan_next_week_from_feedback(
                     cand_wk = cand_wk[2:] + cand_wk[:2]
                 prog_7d = _assemble_program_from_weeks("Replan 7d", [cand_wk], plan.constraints.modality_key)
                 sim_7d = _safe_simulate(
-                    prog_7d, r, plan.priors.cohort_effective, state_now,
+                    prog_7d, r, plan.priors.fitness_z_effective, state_now,
                     steps_per_day=1, tracked_keys=_planner_tracked_keys(seg),
                 )
                 if sim_7d is None:
@@ -1079,13 +1073,13 @@ def run_plan_mc_uncertainty(
                 init_ovr["M_legs_alpha_slow"] = alpha_d
 
             sim = _safe_simulate(
-                plan.program, r, plan.priors.cohort_effective, init_ovr,
+                plan.program, r, plan.priors.fitness_z_effective, init_ovr,
                 steps_per_day=1, tracked_keys=tracked,
             )
             if sim is None:
                 r_fresh = load_adaptation_model()
                 sim = _safe_simulate(
-                    plan.program, r_fresh, plan.priors.cohort_effective, init_ovr,
+                    plan.program, r_fresh, plan.priors.fitness_z_effective, init_ovr,
                     steps_per_day=1, tracked_keys=tracked,
                 )
             if sim is None:
@@ -1261,7 +1255,7 @@ def run_pareto_mc_uncertainty(
         ot_vals = np.full(n_samples, np.nan, dtype=float)
         for idx, init_ovr in enumerate(draws):
             sim = _safe_simulate(
-                prog, r, plan.priors.cohort_effective, init_ovr,
+                prog, r, plan.priors.fitness_z_effective, init_ovr,
                 steps_per_day=1, tracked_keys=fast_keys,
             )
             if sim is None:
@@ -1325,7 +1319,7 @@ def format_plan_markdown(plan: ComputedPlan, mc: Dict[str, Any]) -> str:
         f"- **Objective:** {obj_label}",
         f"- **Schedule Budget:** Up to {plan.constraints.max_sessions_per_week} sessions/wk × {plan.constraints.max_session_min} min",
         f"- **Emergent Intensity Distribution:** Z2 Base `{zd['Z2 Base']}%` · Z3/Z4 Threshold `{zd['Z3/Z4 Threshold']}%` · Z5 VO2max `{zd['Z5 VO2max']}%`",
-        f"- **Effective Cohort:** `{plan.priors.cohort_effective}` ({plan.priors.measured_count}/{plan.priors.total_count} traits directly measured)",
+        f"- **Effective Fitness Quantile:** `{plan.priors.quantile_label}` ({plan.priors.measured_count}/{plan.priors.total_count} traits directly measured)",
         "",
         "## Projected Outcomes (Mean / 95% CI)",
         f"- **VO2max:** {hl['VO2max_rel']['mean']:.1f} mL/kg/min ({hl['VO2max_rel']['pct_mean']:+.1f}%, 95% CI: {hl['VO2max_rel']['pct_lo95']:+.1f}% to {hl['VO2max_rel']['pct_hi95']:+.1f}%)",

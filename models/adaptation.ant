@@ -231,9 +231,10 @@ model AthleteAdaptationModel()
     var aero_session_min     = 30.0;
     var aero_sessions_per_wk = 0.0;
     var aero_min_per_day     = 0.0;
-    var aero_prog_overload   = 1.0;
-    var antioxidant_supp     = 0.0;
-    var sleep_opportunity_h  = 8.0;
+    var aero_prog_overload       = 1.0;
+    var antioxidant_supp         = 0.0;
+    var sleep_opportunity_h      = 8.0;
+    var energy_intake_delta_kcal = 0.0;
 
     var resist_load_legs       = 0.0;  var resist_sets_legs       = 0.0;
     var resist_load_lower_back = 0.0;  var resist_sets_lower_back = 0.0;
@@ -416,6 +417,26 @@ model AthleteAdaptationModel()
     var Total_MaxPower             := legs_MaxPower + lower_back_MaxPower + upper_back_MaxPower + arms_MaxPower;
     var WholeBody_Muscle_CSA_scale := Total_MaxPower / max(1.0, base_Total_MaxPower);
     var WholeBody_FFM_scale        := (1.0 - f_muscle_FFM) + f_muscle_FFM * WholeBody_Muscle_CSA_scale;
+
+    // Conserved whole-body mass & body composition (FFM + adipose mass)
+    FFM_0_kg        = 61.5;
+    Fat_Mass_kg     = 13.5;
+    Fat_Mass_min_kg = 3.0;
+    kcal_per_kg_fat = 7700.0;
+    bmr_per_kg_ffm  = 22.0;
+    bmr_intercept   = 370.0;
+
+    var FFM_kg         := FFM_0_kg * WholeBody_FFM_scale;
+    var Delta_FFM_kg   := FFM_kg - FFM_0_kg;
+    var BMR_kcal_day   := bmr_intercept + bmr_per_kg_ffm * FFM_kg;
+    var TDEE_kcal_day  := BMR_kcal_day * SusMS;
+    var fat_avail_fac  := smooth_pos(Fat_Mass_kg - Fat_Mass_min_kg, 0.25) / (0.25 + smooth_pos(Fat_Mass_kg - Fat_Mass_min_kg, 0.25));
+    var fat_delta_kcal := piecewise(energy_intake_delta_kcal, energy_intake_delta_kcal >= 0.0, energy_intake_delta_kcal * fat_avail_fac);
+    Fat_Mass_kg'        = fat_delta_kcal / kcal_per_kg_fat;
+
+    var Body_Mass_kg   := FFM_kg + Fat_Mass_kg;
+    var BF_pct         := 100.0 * Fat_Mass_kg / max(1.0, Body_Mass_kg);
+    var VO2_max_rel    := 1000.0 * VO2_max_cap / max(1.0, Body_Mass_kg);
 
     var Modality_Vv_mito        := w_aero_legs * legs_Vv_mito + w_aero_lower_back * lower_back_Vv_mito + w_aero_upper_back * upper_back_Vv_mito + w_aero_arms * arms_Vv_mito;
     var Modality_StructAeroCap  := w_aero_legs * legs_StructAeroCap + w_aero_lower_back * lower_back_StructAeroCap + w_aero_upper_back * upper_back_StructAeroCap + w_aero_arms * arms_StructAeroCap;

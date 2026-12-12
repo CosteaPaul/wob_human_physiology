@@ -5,10 +5,11 @@ intervals are conditional on those assumptions and are not empirically calibrate
 """
 
 from dataclasses import dataclass
-from typing import Dict, Mapping, Optional, Sequence
+from typing import Dict, Mapping, Optional, Sequence, Tuple
 import warnings
 
 import numpy as np
+from scipy.stats import norm
 
 from wob_physio.model import load_global_model
 from wob_physio.priors import PooledPrior
@@ -42,16 +43,98 @@ _BIOPHYSICAL_SPECS = (
     ("O2_sat_normox", ("O2_sat_normox",), 0.80, 0.80, 0.06),
 )
 
-_COHORT_FICK_LATENTS = {
-    # Posterior-calibrated (sv_per_ffm [mL/kg_FFM], bf_male, bf_female, mito_scale, hr_rest)
-    # E_O2_max emerges from mito_scale via Michaelis-Menten extraction: 0.94 * mito / (0.20 + mito)
-    "sedentary": (1.68, 0.21, 0.30, 0.90, 68.0),
-    "untrained": (1.92, 0.18, 0.27, 1.00, 64.0),
-    "recreationally_active": (2.04, 0.15, 0.24, 1.15, 58.0),
-    "trained": (2.34, 0.12, 0.20, 1.45, 52.0),
-    "endurance_trained": (2.34, 0.12, 0.20, 1.45, 52.0),
-    "elite": (2.62, 0.09, 0.17, 1.65, 46.0),
-}
+def fitness_z_to_quantile(z: float) -> float:
+    """Convert standardized fitness z-score to population quantile in (0, 1)."""
+    return float(norm.cdf(float(z)))
+
+
+def quantile_to_fitness_z(q: float) -> float:
+    """Convert population quantile in (0, 1) to standardized fitness z-score."""
+    return float(norm.ppf(np.clip(float(q), 1e-4, 1.0 - 1e-4)))
+
+
+def format_fitness_quantile(z: float) -> str:
+    """Human-readable, label-free population percentile string for a fitness z-score."""
+    pct = 100.0 * fitness_z_to_quantile(z)
+    if pct >= 99.5:
+        return f"p{pct:.1f} (z={z:+.1f})"
+    if pct <= 0.5:
+        return f"p{pct:.1f} (z={z:+.1f})"
+    return f"p{pct:.0f} (z={z:+.1f})"
+
+
+def _resolve_z(
+    fitness_z: Optional[float] = None,
+    fitness_quantile: Optional[float] = None,
+) -> Optional[float]:
+    if fitness_z is not None:
+        return float(fitness_z)
+    if fitness_quantile is not None:
+        return quantile_to_fitness_z(fitness_quantile)
+    return None
+
+
+# Continuous latent biological curve parameterized by standardized fitness z-score z in [-2.5, +4.0]
+# (z=-1 -> p16, z=0 -> p50, z=+1 -> p84, z=+2 -> p98, z=+3 -> p99.9).
+def fitness_z_to_fick_latents(z: float) -> Tuple[float, float, float, float, float]:
+    """Map continuous fitness z-score to (sv_per_ffm [mL/kg_FFM], bf_male, bf_female, mito_scale, hr_rest)."""
+    zf = float(np.clip(z, -2.5, 4.0))
+    sv_per_ffm = float(np.clip(1.90 + 0.23 * zf, 1.25, 3.05))
+    bf_m = float(np.clip(0.18 - 0.030 * zf, 0.06, 0.35))
+    bf_f = float(np.clip(0.27 - 0.033 * zf, 0.12, 0.42))
+    mito_scale = float(np.clip(np.exp(0.175 * zf), 0.65, 2.20))
+    hr_rest = float(np.clip(64.0 - 6.0 * zf, 38.0, 88.0))
+    return (sv_per_ffm, bf_m, bf_f, mito_scale, hr_rest)
+
+
+def estimate_fitness_z_from_training(
+    weekly_hours: float,
+    training_years: float = 1.0,
+) -> float:
+    """Estimate continuous fitness_z from objective endurance training exposure.
+
+    Anchors: 0 h/wk -> z=-1.0 (p16), ~2 h/wk -> z=+0.7 (p76), ~4 h/wk -> z=+1.3 (p90),
+    ~8 h/wk & 3 yr -> z=+2.1 (p98), ~16+ h/wk & 6+ yr -> z=+3.0 (p99.9).
+    """
+    hrs = max(0.0, float(weekly_hours))
+    yrs = max(0.0, float(training_years))
+    if hrs <= 0.0:
+        return -1.0
+    vol_term = 3.25 * (np.log1p(hrs) / np.log1p(16.0))
+    yr_bonus = 0.75 * (yrs / (2.0 + yrs))
+    return float(np.clip(-1.0 + vol_term + yr_bonus, -1.0, 3.5))
+
+
+def infer_fitness_z_from_vo2max(
+    vo2max_rel: float,
+    sex: str = "M",
+    age_yr: float = 28.0,
+) -> float:
+    """Invert the continuous Fick VO2max_rel(sex, age_yr, z) expectation to recover fitness_z."""
+    from scipy.optimize import brentq
+
+    sx_l = sex.strip().lower()
+    is_male = sx_l in {"m", "male"}
+    age_f = float(age_yr)
+    age_ex = max(0.0, age_f - 30.0)
+    hr_max = float(np.clip(208.0 - 0.7 * age_f, 110.0, 225.0))
+    hb = 15.0 if is_male else (13.4 if sx_l in {"f", "female"} else 14.2)
+    sv_age = 1.0 - 0.0025 * age_ex
+
+    def _expected_vo2(z: float) -> float:
+        sv_b, bf_m, bf_f, mito_b, _ = fitness_z_to_fick_latents(z)
+        bf_base = bf_m if is_male else (bf_f if sx_l in {"f", "female"} else 0.5 * (bf_m + bf_f))
+        bf_shift = (0.0020 if z <= 0.25 else 0.0008) * age_ex
+        ffm_frac = float(np.clip(1.0 - (bf_base + bf_shift), 0.45, 0.95))
+        e_o2 = float(_mito_to_e_o2(mito_b))
+        return sv_b * sv_age * ffm_frac * hr_max * (0.0134 * hb * 0.97) * e_o2
+
+    target = float(vo2max_rel)
+    if target <= _expected_vo2(-2.5):
+        return -2.5
+    if target >= _expected_vo2(4.0):
+        return 4.0
+    return float(brentq(lambda z: _expected_vo2(z) - target, -2.5, 4.0))
 
 _FICK_SV_WITHIN_CV = 0.096
 _FICK_BETWEEN_STUDY_TAU = 5.09
@@ -94,7 +177,8 @@ def sample_fick_population_prior(
     n: int,
     sex: str = "all",
     age_yr: float = 28.0,
-    fitness_cohort: str = "recreationally_active",
+    fitness_z: Optional[float] = None,
+    fitness_quantile: Optional[float] = None,
     body_mass_kg: Optional[float] = None,
     seed: int = 42,
 ) -> Dict[str, Dict[str, np.ndarray]]:
@@ -105,14 +189,14 @@ def sample_fick_population_prior(
     """
     if n < 2:
         raise ValueError("n must be at least 2")
-    if fitness_cohort not in _COHORT_FICK_LATENTS:
-        raise ValueError(f"Unknown fitness_cohort: {fitness_cohort}")
+    z_resolved = _resolve_z(fitness_z=fitness_z, fitness_quantile=fitness_quantile)
+    z_val = 0.0 if z_resolved is None else z_resolved
+    sv_base, bf_m, bf_f, mito_base, hr_rest_base = fitness_z_to_fick_latents(z_val)
     sx = sex.strip().lower()
     if sx not in {"m", "male", "f", "female", "all"}:
         raise ValueError(f"Unknown sex: {sex}")
 
     rng = np.random.default_rng(seed)
-    sv_base, bf_m, bf_f, mito_base, hr_rest_base = _COHORT_FICK_LATENTS[fitness_cohort]
 
     if sx == "all":
         is_male = rng.random(n) < 0.5
@@ -120,7 +204,7 @@ def sample_fick_population_prior(
         is_male = np.full(n, sx in {"m", "male"})
 
     age_excess = max(0.0, float(age_yr) - 30.0)
-    bf_age_shift = 0.0020 * age_excess if fitness_cohort in {"sedentary", "untrained"} else 0.0008 * age_excess
+    bf_age_shift = (0.0020 if z_val <= 0.25 else 0.0008) * age_excess
     hr_max = np.clip(rng.normal(208.0 - 0.7 * float(age_yr), 7.0, size=n), 110.0, 225.0)
     hr_rest = np.clip(rng.normal(hr_rest_base, 6.0, size=n), 38.0, hr_max - 30.0)
     hb = np.clip(rng.normal(np.where(is_male, 15.0, 13.4), 0.65, size=n), 10.0, 18.5)
@@ -173,6 +257,12 @@ def sample_fick_population_prior(
 
 DERIVED_BIOLOGICAL_PRIORS = (
     "VO2max_rel",
+    "VO2max_abs",
+    "body_mass_kg",
+    "body_fat_pct",
+    "lean_mass_kg",
+    "lbm_legs_kg",
+    "HR_max",
     "HR_50W",
     "state3_resp",
     "MaxPower_rowing",
@@ -182,6 +272,12 @@ DERIVED_BIOLOGICAL_PRIORS = (
 
 _DERIVED_UNITS = {
     "VO2max_rel": "mL/kg/min",
+    "VO2max_abs": "L/min",
+    "body_mass_kg": "kg",
+    "body_fat_pct": "%",
+    "lean_mass_kg": "kg",
+    "lbm_legs_kg": "kg",
+    "HR_max": "bpm",
     "HR_50W": "bpm",
     "state3_resp": "pmol/s/mg",
     "MaxPower_rowing": "W",
@@ -194,8 +290,10 @@ def resolve_derived_prior(
     param: str,
     sex: Optional[str] = "all",
     age_yr: Optional[float] = None,
-    fitness_cohort: Optional[str] = "recreationally_active",
-    age_group: Optional[str] = None,
+    age_range: Optional[Tuple[float, float]] = None,
+    body_mass_kg: Optional[float] = None,
+    fitness_z: Optional[float] = None,
+    fitness_quantile: Optional[float] = None,
     n_mc: int = 4000,
     seed: int = 42,
 ) -> PooledPrior:
@@ -208,25 +306,26 @@ def resolve_derived_prior(
     if age_yr is not None:
         ages = np.full(n_mc, float(age_yr), dtype=float)
         age_tag = f"age={float(age_yr):.0f}"
-    elif age_group in {"young_adult", "middle_aged", "older_adult"}:
-        lo_a, hi_a = {"young_adult": (18.0, 39.0), "middle_aged": (40.0, 59.0), "older_adult": (60.0, 80.0)}[age_group]
+    elif age_range is not None:
+        lo_a, hi_a = float(age_range[0]), float(age_range[1])
         ages = rng.uniform(lo_a, hi_a, size=n_mc)
-        age_tag = f"age_group={age_group}"
+        age_tag = f"age={lo_a:.0f}-{hi_a:.0f}"
     else:
         ages = rng.uniform(20.0, 40.0, size=n_mc)
-        age_tag = "age_group=all"
+        age_tag = "age=all"
 
-    cohorts = (
-        ("sedentary", "untrained", "recreationally_active", "endurance_trained", "elite")
-        if fitness_cohort in (None, "all")
-        else (fitness_cohort,)
-    )
-    per_c = max(2, n_mc // len(cohorts))
+    z_resolved = _resolve_z(fitness_z=fitness_z, fitness_quantile=fitness_quantile)
+    if z_resolved is not None:
+        z_levels = (z_resolved,)
+        q_tag = format_fitness_quantile(z_resolved)
+    else:
+        z_levels = (-1.0, 0.0, 1.0, 2.0, 3.0)
+        q_tag = "all"
+
+    per_c = max(2, n_mc // len(z_levels))
     chunks = []
-    for idx, fc in enumerate(cohorts):
-        if fc not in _COHORT_FICK_LATENTS:
-            raise ValueError(f"Unknown fitness_cohort: {fc}")
-        sv_base, bf_m, bf_f, mito_base, hr_rest_base = _COHORT_FICK_LATENTS[fc]
+    for idx, z_val in enumerate(z_levels):
+        sv_base, bf_m, bf_f, mito_base, hr_rest_base = fitness_z_to_fick_latents(z_val)
         c_rng = np.random.default_rng(seed + 101 * idx)
         sub_ages = ages[idx * per_c : (idx + 1) * per_c]
         if len(sub_ages) < per_c:
@@ -238,12 +337,15 @@ def resolve_derived_prior(
             is_male = np.full(per_c, sx_l in {"m", "male"})
 
         age_excess = np.maximum(0.0, sub_ages - 30.0)
-        bf_age_shift = (0.0020 if fc in {"sedentary", "untrained"} else 0.0008) * age_excess
+        bf_age_shift = (0.0020 if z_val <= 0.25 else 0.0008) * age_excess
         hr_max = np.clip(c_rng.normal(208.0 - 0.7 * sub_ages, 7.0), 110.0, 225.0)
         hr_rest = np.clip(c_rng.normal(hr_rest_base, 6.0, size=per_c), 38.0, hr_max - 30.0)
         hb = np.clip(c_rng.normal(np.where(is_male, 15.0, 13.4), 0.65), 10.0, 18.5)
         ffm_frac = np.clip(1.0 - c_rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03), 0.45, 0.95)
-        mass = np.clip(c_rng.normal(np.where(is_male, 75.0, 62.0), np.where(is_male, 8.0, 7.0), size=per_c), 42.0, 120.0)
+        if body_mass_kg is not None:
+            mass = np.full(per_c, float(body_mass_kg), dtype=float)
+        else:
+            mass = np.clip(c_rng.normal(np.where(is_male, 75.0, 62.0), np.where(is_male, 8.0, 7.0), size=per_c), 42.0, 120.0)
         ffm_kg = mass * ffm_frac
         sv_per_ffm = np.clip(
             c_rng.normal(sv_base * (1.0 - 0.0025 * age_excess), _FICK_SV_WITHIN_CV * sv_base, size=per_c),
@@ -258,6 +360,18 @@ def resolve_derived_prior(
 
         if param == "VO2max_rel":
             vals_c = 1000.0 * vo2_abs / mass
+        elif param == "VO2max_abs":
+            vals_c = vo2_abs
+        elif param == "body_mass_kg":
+            vals_c = mass
+        elif param == "body_fat_pct":
+            vals_c = 100.0 * (1.0 - ffm_frac)
+        elif param == "lean_mass_kg":
+            vals_c = ffm_kg
+        elif param == "lbm_legs_kg":
+            vals_c = ffm_kg * np.clip(c_rng.normal(0.352, 0.022, size=per_c), 0.28, 0.42)
+        elif param == "HR_max":
+            vals_c = hr_max
         elif param == "HR_50W":
             vo2_rest = 0.0035 * mass
             vo2_50w = vo2_rest + 0.18 + 0.0105 * 50.0
@@ -282,20 +396,17 @@ def resolve_derived_prior(
 
     vals = np.concatenate(chunks)
     mean = float(np.mean(vals))
-    sd_within = float(np.std(vals))
-    tau = _FICK_BETWEEN_STUDY_TAU if param == "VO2max_rel" else 0.0
-    sd_total = float(np.sqrt(sd_within ** 2 + tau ** 2))
+    sd_total = float(np.std(vals))
     lo = max(0.0, mean - 1.959964 * sd_total)
     hi = mean + 1.959964 * sd_total
-    fc_tag = fitness_cohort or "all"
-    n_comp = (2 if sx == "all" else 1) * len(cohorts)
+    n_comp = (2 if sx == "all" else 1) * len(z_levels)
     return PooledPrior(
         param=param,
         unit=_DERIVED_UNITS[param],
-        stratum_label=f"bio(sex={sx}, {age_tag}, cohort={fc_tag})",
+        stratum_label=f"bio(sex={sx}, {age_tag}, {q_tag})",
         mean=mean,
         sd_individual=sd_total,
-        tau2=tau ** 2,
+        tau2=0.0,
         n_studies=n_comp,
         n_total=n_comp,
         interval_95=(lo, hi),
@@ -305,8 +416,10 @@ def resolve_derived_prior(
 def resolve_fick_vo2max_prior(
     sex: Optional[str] = "all",
     age_yr: Optional[float] = None,
-    fitness_cohort: Optional[str] = "recreationally_active",
-    age_group: Optional[str] = None,
+    age_range: Optional[Tuple[float, float]] = None,
+    body_mass_kg: Optional[float] = None,
+    fitness_z: Optional[float] = None,
+    fitness_quantile: Optional[float] = None,
     n_mc: int = 4000,
     seed: int = 42,
 ) -> PooledPrior:
@@ -315,8 +428,10 @@ def resolve_fick_vo2max_prior(
         "VO2max_rel",
         sex=sex,
         age_yr=age_yr,
-        fitness_cohort=fitness_cohort,
-        age_group=age_group,
+        age_range=age_range,
+        body_mass_kg=body_mass_kg,
+        fitness_z=fitness_z,
+        fitness_quantile=fitness_quantile,
         n_mc=n_mc,
         seed=seed,
     )

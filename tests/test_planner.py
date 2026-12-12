@@ -16,7 +16,7 @@ def test_polarized_zone2_emerges_naturally_for_high_volume_elite_and_trained():
     pogi = AthleteProfileInput(
         sex="M",
         age_yr=27.0,
-        fitness_cohort="elite",
+        fitness_z=3.0,
         vo2max_rel=85.0,
         hr_rest_bpm=42.0,
         hr_max_bpm=200.0,
@@ -73,7 +73,7 @@ def test_measurements_narrow_vo2max_confidence_interval():
         AthleteProfileInput(
             sex="M",
             age_yr=32.0,
-            fitness_cohort="recreationally_active",
+            fitness_z=1.0,
             vo2max_rel=48.0,
             hr_rest_bpm=56.0,
             hr_max_bpm=190.0,

@@ -7,7 +7,7 @@ Mechanistic state-space ODE suite of **human acute exercise bioenergetics** (`mo
 ## Design Philosophy ("Compression Is Intelligence")
 
 - **Shared conserved physiological state:** Phenomenon-level training behaviors (polarized Zone 2 + Zone 5 superiority at high volume, hypertrophy dilution of mitochondria `Vv_mito = V_mito / A_CSA`, severe-domain ROS `Q_mito` dips vs. structural mitochondrial mass, Pontzer sustained metabolic scope `SusMS`) emerge from lower-order bioenergetic & recruitment laws—never lookup tables.
-- **Standalone model-side priors:** `models/priors.yaml` defines population group distributions and explicit 95% intervals (`interval_95: [lo, hi]`) per `(sex, age_group, fitness_cohort)` stratum with **zero runtime dependency on external literature repositories**.
+- **Standalone model-side priors:** `models/priors.yaml` defines population group distributions and explicit 95% intervals (`interval_95: [lo, hi]`) per `(sex, fitness_cohort)` stratum (with continuous `age_yr` / `age_range` conditioning for derived biological priors) and **zero runtime dependency on external literature repositories**.
 - **External empirical courtroom:** Empirical paper packs (`wob_literature`) and the validation referee (`wob_testing_orchestration`) `pip install` this package and test its equations and group intervals against published cohorts.
 
 ## Repository Layout
