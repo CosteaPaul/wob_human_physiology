@@ -92,6 +92,7 @@ model AdaptationMuscleModule()
     Fast.base_N_mito := base_Fast_N_mito;
 
     var w_aero         = 0.48;
+    var theta_cp_loc   = 0.8186;
     var aero_int_eff   = 0.0;
     var sess_dur_norm  = 0.0;
     var freq_norm      = 0.0;
@@ -127,11 +128,16 @@ model AdaptationMuscleModule()
     k_cap_syn   = 0.0095;
     k_cap_decay = 0.0080;
 
-    // Intrinsic respiratory quality Q_mito separates reversible oxidative enzyme impairment from mitochondrial mass V_mito
-    Q_mito       = 1.0;
-    Q_mito_basal = 1.0;
-    k_q_dmg      = 2.10;
-    k_q_rec      = 0.34;
+    // Intrinsic respiratory quality Q_mito separates fast reversible oxidative impairment from
+    // slower hormetic cristae/supercomplex remodeling up to the inner-membrane packing ceiling.
+    Q_mito          = 1.0;
+    Q_mito_basal    = 1.0;
+    Q_mito_remodel  = 0.0;
+    Q_mito_ceil     = 1.45;
+    k_q_dmg         = 2.10;
+    k_q_rec         = 0.34;
+    k_q_remodel_syn = 0.04;
+    k_q_remodel_dec = 0.05;
 
     var A_CSA_total       := alpha_slow * Slow_A_CSA + (1.0 - alpha_slow) * Fast_A_CSA;
     var Cap_density       := Cap_ratio / max(0.25, A_CSA_total);
@@ -166,8 +172,13 @@ model AdaptationMuscleModule()
     var muscle_aero_drive := (alpha_slow * Slow_u_aero + (1.0 - alpha_slow) * Fast_u_aero) * dur_eff * int_factor * sys_eff;
     Cap_ratio' = k_cap_syn * (muscle_aero_drive / (max(0.5, Cap_ratio)^1.35)) - k_cap_decay * (Cap_ratio - 1.0);
 
-    var ros_excess := active_mod * ros_severe_gl;
-    Q_mito' = -k_q_dmg * ros_excess * smooth_pos(Q_mito - 0.35 * Q_mito_basal, 0.02) + k_q_rec * (Q_mito_basal - Q_mito);
+    var ros_excess     := active_mod * ros_severe_gl;
+    var q_sev_int      := smooth_pos((aero_int_eff - theta_cp_loc) / max(0.05, 1.0 - theta_cp_loc), 0.02)^2;
+    var q_hi_drive     := active_mod * freq_norm * sat_unit(sess_dur_norm, 0.35) * q_sev_int * ros_signal_eff * sys_eff;
+    var q_remodel_head := smooth_pos(Q_mito_ceil - (Q_mito_basal + Q_mito_remodel), 0.02);
+    Q_mito_remodel'     = k_q_remodel_syn * q_hi_drive * q_remodel_head - k_q_remodel_dec * Q_mito_remodel;
+    var Q_mito_target  := Q_mito_basal + Q_mito_remodel;
+    Q_mito'             = -k_q_dmg * ros_excess * smooth_pos(Q_mito - 0.35 * Q_mito_basal, 0.02) + k_q_rec * (Q_mito_target - Q_mito);
 
     // Neuromuscular recruitment adapts faster than myofibrillar CSA and gates full mechanical tension transmission to fibers
     Neural_drive       = 1.0;
@@ -328,10 +339,10 @@ model AthleteAdaptationModel()
     var Systemic_Adaptation_Eff := 1.0 / (1.0 + k_ot_eff_suppress * (Overtraining_load^1.8));
     var Catabolic_Penalty       := min(2.0, smooth_pos(Overtraining_load - theta_ot_catabolic, eps_smooth));
 
-    M_legs.ref_Total_Power       := base_Total_MaxPower;  M_legs.w_aero       := w_aero_legs;
-    M_lower_back.ref_Total_Power := base_Total_MaxPower;  M_lower_back.w_aero := w_aero_lower_back;
-    M_upper_back.ref_Total_Power := base_Total_MaxPower;  M_upper_back.w_aero := w_aero_upper_back;
-    M_arms.ref_Total_Power       := base_Total_MaxPower;  M_arms.w_aero       := w_aero_arms;
+    M_legs.ref_Total_Power       := base_Total_MaxPower;  M_legs.w_aero       := w_aero_legs;        M_legs.theta_cp_loc       := theta_cp;
+    M_lower_back.ref_Total_Power := base_Total_MaxPower;  M_lower_back.w_aero := w_aero_lower_back;  M_lower_back.theta_cp_loc := theta_cp;
+    M_upper_back.ref_Total_Power := base_Total_MaxPower;  M_upper_back.w_aero := w_aero_upper_back;  M_upper_back.theta_cp_loc := theta_cp;
+    M_arms.ref_Total_Power       := base_Total_MaxPower;  M_arms.w_aero       := w_aero_arms;        M_arms.theta_cp_loc       := theta_cp;
 
     M_legs.aero_int_eff       := aero_int_eff;  M_legs.sess_dur_norm       := sess_dur_global;  M_legs.freq_norm       := freq_norm_global;  M_legs.prog_overload       := aero_prog_overload;
     M_lower_back.aero_int_eff := aero_int_eff;  M_lower_back.sess_dur_norm := sess_dur_global;  M_lower_back.freq_norm := freq_norm_global;  M_lower_back.prog_overload := aero_prog_overload;
