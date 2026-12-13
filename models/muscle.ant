@@ -101,7 +101,7 @@ model MuscleCell()
     var v_gly := V_gly_max * (max(0.0, ADP^3 - ADP_rest^3) / (Km_ADP_gly^3 + ADP^3)) * (Pi / (Pi + 3.0)) / (1 + (lactate / Ki_lac_gly)^2);
     J_gly_ATP:  ADP + Pi -> ATP; 0.35 * v_gly;
     J_lac_prod: -> lactate;      1.35 * v_gly;
-    J_lac_ox:   lactate -> ;     PDHa * j_mito_act * O2_sat * N_mito * k_lac_ox * (lactate / (lactate + 2.0));
+    J_lac_ox:   lactate -> ;     j_mito_act * O2_sat * N_mito * k_lac_ox * (lactate / (lactate + 2.0));
 
     // 7. Cellular Adaptation Signaling & Mitohormetic ROS
     K_AK            = 1.05;
@@ -235,14 +235,14 @@ model MuscleModule()
 
     // Symmetric facilitated diffusion across high-affinity MCT1 (Slow) and low-affinity MCT4 (Fast)
     // into extracellular interstitial water space (f_interstitial fraction of intracellular water)
-    k_mct1_slow    = 2.0;
-    k_mct4_fast    = 3.5;
+    Vmax_mct1_slow = 8.8;
+    Vmax_mct4_fast = 15.4;
     Km_MCT1        = 4.4;
     Km_MCT4        = 28.0;
     f_interstitial = 0.16;
 
-    var j_mct1 := k_mct1_slow * Km_MCT1 * (Slow_lac / (Km_MCT1 + Slow_lac) - lactate / (Km_MCT1 + lactate));
-    var j_mct4 := k_mct4_fast * Km_MCT1 * (Fast_lac / (Km_MCT4 + Fast_lac) - lactate / (Km_MCT4 + lactate));
+    var j_mct1 := Vmax_mct1_slow * (Slow_lac / (Km_MCT1 + Slow_lac) - lactate / (Km_MCT1 + lactate));
+    var j_mct4 := Vmax_mct4_fast * (Fast_lac / (Km_MCT4 + Fast_lac) - lactate / (Km_MCT4 + lactate));
 
     J_cell_slow: Slow.lactate -> ; j_mct1;
     J_cell_fast: Fast.lactate -> ; j_mct4;
