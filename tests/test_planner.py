@@ -89,3 +89,31 @@ def test_measurements_narrow_vo2max_confidence_interval():
     md = format_plan_markdown(plan_measured, mc_measured)
     assert "Weekly Per-Session Calendar" in md
     assert "VO2max" in md
+
+
+def test_moderate_volume_rowing_tt_avoids_all_threshold_stacking():
+    """At 6x60 min/wk for a trained 24-yr-old (VO2max=56), whole-body rowing TT
+    plans emergently select polarized Z2 + Z5 rather than stacking 6 days/wk of
+    Z4/Z5 threshold intervals."""
+    for fz in (None, 2.0):
+        athlete = AthleteProfileInput(sex="M", age_yr=24.0, fitness_z=fz, vo2max_rel=56.0)
+        plan = compute_vo2max_plan(
+            athlete,
+            PlanConstraints(
+                modality_key="rowing",
+                objective_key="power",
+                total_weeks=8,
+                max_sessions_per_week=6,
+                max_session_min=60,
+                include_taper=True,
+                guardrail_strictness="standard",
+            ),
+        )
+        assert plan.zone_distribution["Z2 Base"] >= 75.0, (
+            f"rowing (fz={fz}): expected >=75% Z2, got {plan.zone_distribution}"
+        )
+        assert plan.zone_distribution["Z3/Z4 Threshold"] == 0.0
+        assert plan.zone_distribution["Z5 VO2max"] > 0.0
+        vo2_gain_pct = (plan.nominal["fold_changes"]["VO2_max_scale"] - 1.0) * 100.0
+        assert 3.0 < vo2_gain_pct < 12.5
+

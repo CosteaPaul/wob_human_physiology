@@ -52,6 +52,7 @@ def _planner_tracked_keys(primary_seg: str) -> Tuple[str, ...]:
         f"{primary_seg}_Q_mito",
         "Overtraining_load",
         "Additive_Scope",
+        "SusMS_chronic",
         "SusMS_ceiling",
         "Systemic_Adaptation_Eff",
     )
@@ -898,7 +899,7 @@ def replan_next_week_from_feedback(
             steps_per_day=1,
         )
         state_now = dict(init_state)
-        for k in ("Overtraining_load", "VO2_max_scale", "HR_rest", "SV_scale"):
+        for k in ("Overtraining_load", "VO2_max_scale", "HR_rest", "SV_scale", "SusMS_chronic", "Glycogen"):
             if k in sim_pre["final_state"]:
                 state_now[k] = float(sim_pre["final_state"][k])
         for s in SEGMENTS:
@@ -931,8 +932,9 @@ def replan_next_week_from_feedback(
     elif session_feedback == "skipped":
         ot_bump -= 0.05
 
+    q_basal = float(state_now.get(f"M_{seg}_Q_mito_basal", 1.0))
     ot_after = float(np.clip(ot_before + ot_bump, 0.0, 2.0))
-    q_after = float(np.clip(q_before - q_drop, 0.45, 1.0))
+    q_after = float(np.clip(q_before - q_drop, 0.45 * q_basal, q_basal))
     state_now["Overtraining_load"] = ot_after
     state_now[f"{seg}_Q_mito"] = q_after
 
@@ -969,7 +971,9 @@ def replan_next_week_from_feedback(
                 )
                 end_ot = float(sim_7d["final_state"]["Overtraining_load"])
                 end_q = float(sim_7d["final_state"][f"{seg}_Q_mito"])
-                sc -= 0.35 * max(0.0, end_ot - 0.22) + 0.50 * max(0.0, 0.96 - end_q)
+                mean_ex_scope = max(0.0, float(np.mean(sim_7d["trajectory"]["Additive_Scope"])) - 1.60)
+                sc -= 0.35 * max(0.0, end_ot - 0.22) + 0.50 * max(0.0, 0.96 * q_basal - end_q)
+                sc -= 0.05 * max(0.0, ot_after - 0.30) * mean_ex_scope
                 if sc > best_sc:
                     best_sc = sc
                     best_wk = cand_wk

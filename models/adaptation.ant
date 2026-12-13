@@ -70,8 +70,8 @@ model AdaptationMuscleModule()
     Fast: AdaptationPool();
 
     // Fast fibers have lower basal oxidative density and higher relative remodeling plasticity when recruited
-    Slow.k_mito_syn = 0.056;
-    Fast.k_mito_syn = 0.096;
+    Slow.k_mito_syn = 0.070;
+    Fast.k_mito_syn = 0.122;
     Slow.k_csa_syn  = 0.0027;
     Fast.k_csa_syn  = 0.0036;
 
@@ -83,37 +83,35 @@ model AdaptationMuscleModule()
     base_Fast_N_mito  = 0.72;
     k_sig_S           = 10.0;
     k_sig_F           = 14.0;
+    rho_periph_o2     = 2.2063;
     aero_to_max_power = 0.4857;
-    theta_gly_ox      = 0.0428;
+    theta_cp          = 0.8187;
+    theta_lt1         = 0.6922;
     gamma_mito_dim    = 1.3004;
     int_exp_ampk      = 1.2677;
 
     Slow.base_N_mito := base_Slow_N_mito;
     Fast.base_N_mito := base_Fast_N_mito;
 
-    var w_aero          = 0.48;
-    var aero_int_eff    = 0.0;
+    // Physical mechanical input to this muscle segment (Watts) + central cardiac O2 state
+    var P_mech          = 0.0;
+    var P_total_body    = 0.0;
+    var u_heart_body    = 0.0;
     var sess_dur_norm   = 0.0;
     var freq_norm       = 0.0;
-    var prog_overload   = 1.0;
+    var dur_norm_day    = 0.0;
     var resist_load     = 0.0;
     var resist_sets     = 0.0;
     var sys_eff         = 1.0;
     var overtrain       = 0.0;
-    var ros_severe_flux = 0.0;
-    var ros_severe_gl   = 0.0;
     var ros_signal_eff  = 1.0;
 
-    // Smooth modality concentration: r_mod = w_aero / w_mass > 1 when systemic cardiac output
-    // concentrates into a smaller muscle fraction, and -> 0 smoothly when a segment is unloaded.
-    K_focus       = 0.25;
-    Km_dur_periph = 2.80;
-    S_sets_max    = 2.00;
-
-    var w_mass     := base_MaxPower / max(1.0, ref_Total_Power);
-    var r_mod      := max(0.0, w_aero) / max(0.01, w_mass);
-    var active_mod := min(1.0, r_mod^2);
-    var focus      := ((1.0 + K_focus) * (r_mod^2)) / (K_focus + r_mod^2);
+    Km_dur_periph  = 2.80;
+    S_sets_max     = 2.00;
+    Km_gly_sat     = 0.25;
+    scale_cp_ros   = 0.10;
+    theta_ros_scav = 0.34;
+    Km_ros_scav    = 0.002;
 
     Slow_V_mito      is Slow.V_mito;
     Fast_V_mito      is Fast.V_mito;
@@ -125,7 +123,7 @@ model AdaptationMuscleModule()
     Fast_N_mito      is Fast.N_mito;
 
     Cap_ratio   = 1.0;
-    k_cap_syn   = 0.0095;
+    k_cap_syn   = 0.0118;
     k_cap_decay = 0.0080;
 
     // Intrinsic respiratory quality Q_mito separates fast reversible oxidative impairment from
@@ -140,6 +138,7 @@ model AdaptationMuscleModule()
     k_q_remodel_syn = 0.012;
     k_q_remodel_dec = 0.05;
 
+    var w_mass            := base_MaxPower / max(1.0, ref_Total_Power);
     var A_CSA_total       := alpha_slow * Slow_A_CSA + (1.0 - alpha_slow) * Fast_A_CSA;
     var Cap_density       := Cap_ratio / max(0.25, A_CSA_total);
     var base_total_mito   := alpha_slow * base_Slow_N_mito + (1.0 - alpha_slow) * base_Fast_N_mito;
@@ -149,7 +148,16 @@ model AdaptationMuscleModule()
     var StructuralAeroCap := V_mito_total * (0.75 + 0.25 * Cap_density);
     var AerobicCapacity   := StructuralAeroCap * Q_mito;
 
-    var aero_RelInt := min(1.0, aero_int_eff * focus / piecewise(1.0, prog_overload > 0.5, StructuralAeroCap));
+    // Euclidean convective-diffusive O2 cascade in Watts:
+    // Local diffusive O2 ceiling P_diff_struct (W) in series with central cardiac O2 rationing u_heart_body.
+    var P_diff_struct := rho_periph_o2 * aero_to_max_power * base_MaxPower * StructuralAeroCap;
+    var u_diff        := max(0.0, P_mech) / max(1.0, P_diff_struct);
+    var r_spec        := (max(0.0, P_mech) / max(0.01, w_mass)) / max(1.0, P_total_body);
+    var active_mod    := min(1.0, r_spec^2);
+    var eng_conv      := min(1.0, r_spec);
+    var wagner_norm   := sqrt(1.0 + 1.0 / (rho_periph_o2^2));
+    var u_cell        := min(1.25, sqrt(u_diff^2 + (eng_conv * u_heart_body)^2) / wagner_norm);
+    var aero_RelInt   := min(1.0, u_cell);
 
     var theta_S := 0.45 * alpha_slow;
     var theta_F := alpha_slow + 0.20 * (1.0 - alpha_slow);
@@ -173,8 +181,11 @@ model AdaptationMuscleModule()
     var muscle_aero_drive := (alpha_slow * Slow_u_aero + (1.0 - alpha_slow) * Fast_u_aero) * dur_eff * int_factor * sys_eff;
     Cap_ratio' = k_cap_syn * (muscle_aero_drive / (max(0.5, Cap_ratio)^1.35)) - k_cap_decay * (Cap_ratio - 1.0);
 
-    var ros_excess     := active_mod * ros_severe_gl;
-    var ros_hormetic   := active_mod * sat_unit(ros_severe_flux, Km_ros_hormetic) * ros_signal_eff * sys_eff;
+    // Local intramuscular ETC ROS leak above Critical Power vs mitochondrial scavenging
+    var d_cp_local     := smooth_pos((aero_RelInt - theta_cp) / scale_cp_ros, 0.02);
+    var ros_local_flux := active_mod * dur_norm_day * (d_cp_local^2);
+    var ros_excess     := mm_excess(ros_local_flux, theta_ros_scav * max(0.75, StructuralAeroCap), Km_ros_scav);
+    var ros_hormetic   := active_mod * sat_unit(ros_local_flux, Km_ros_hormetic) * ros_signal_eff * sys_eff;
     var q_remodel_head := smooth_pos(Q_mito_ceil - (Q_mito_basal + Q_mito_remodel), 0.02);
     Q_mito_remodel'     = k_q_remodel_syn * ros_hormetic * q_remodel_head - k_q_remodel_dec * Q_mito_remodel;
     var Q_mito_target  := Q_mito_basal + Q_mito_remodel;
@@ -203,9 +214,11 @@ model AdaptationMuscleModule()
 
     var Strength_1RM := A_CSA_total * Neural_drive;
 
-    // Net Fast-pool glycolytic overflow once mechanical recruitment exceeds oxidative lactate clearance
-    var Fast_u_mech := recruit_pool(aero_to_max_power * aero_RelInt, k_sig_F, theta_F);
-    var GlycoFlux   := smooth_pos(Fast_u_mech - theta_gly_ox * Fast_V_mito_norm, 0.002);
+    // Cellular glycolytic flux above LT1 evaluated at each muscle's own theta_F(alpha_slow), with PFK lactate saturation
+    var Fast_u_metab := recruit_pool(aero_to_max_power * aero_RelInt, k_sig_F, theta_F);
+    var Fast_u_lt1   := recruit_pool(aero_to_max_power * theta_lt1,   k_sig_F, theta_F);
+    var raw_gly_over := smooth_pos(Fast_u_metab - Fast_u_lt1, 0.002);
+    var GlycoFlux    := active_mod * (raw_gly_over / (Km_gly_sat + raw_gly_over));
 end
 
 
@@ -221,10 +234,12 @@ model AthleteAdaptationModel()
     M_arms.alpha_slow       = 0.42;  M_arms.base_MaxPower       = 54.0;
 
     // Systemic landmarks synced from main.ant via wob_physio.multiscale
-    theta_cp        = 0.8187;
-    f_ros_biogen    = 0.72;
-    k_antiox_quench = 2.20;
-    Km_ros_scav     = 0.002;
+    theta_cp          = 0.8187;
+    rho_periph_o2     = 2.2063;
+    aero_to_max_power = 0.4857;
+    f_ros_biogen      = 0.72;
+    k_antiox_quench   = 2.20;
+    Km_ros_scav       = 0.002;
 
     M_legs_base_MaxPower       is M_legs.base_MaxPower;
     M_lower_back_base_MaxPower is M_lower_back.base_MaxPower;
@@ -232,17 +247,15 @@ model AthleteAdaptationModel()
     M_arms_base_MaxPower       is M_arms.base_MaxPower;
     var base_Total_MaxPower := M_legs_base_MaxPower + M_lower_back_base_MaxPower + M_upper_back_base_MaxPower + M_arms_base_MaxPower;
 
-    // Daily prescription inputs
-    var w_aero_legs       = 0.48;
-    var w_aero_lower_back = 0.22;
-    var w_aero_upper_back = 0.18;
-    var w_aero_arms       = 0.12;
+    // Physical exercise inputs: mechanical power per muscle segment (Watts) & daily bout schedule
+    var P_legs       = 0.0;
+    var P_lower_back = 0.0;
+    var P_upper_back = 0.0;
+    var P_arms       = 0.0;
 
-    var aero_intensity       = 0.0;
-    var aero_session_min     = 30.0;
-    var aero_sessions_per_wk = 0.0;
-    var aero_min_per_day     = 0.0;
-    var aero_prog_overload       = 1.0;
+    var session_min      = 30.0;
+    var sessions_per_day = 0.0;
+
     var antioxidant_supp         = 0.0;
     var sleep_opportunity_h      = 8.0;
     var energy_intake_delta_kcal = 0.0;
@@ -252,70 +265,114 @@ model AthleteAdaptationModel()
     var resist_load_upper_back = 0.0;  var resist_sets_upper_back = 0.0;
     var resist_load_arms       = 0.0;  var resist_sets_arms       = 0.0;
 
+    // Evaluation power-share weights strictly for performance readouts (never enter ODE derivatives)
+    var eval_w_legs       = 0.48;
+    var eval_w_lower_back = 0.22;
+    var eval_w_upper_back = 0.18;
+    var eval_w_arms       = 0.12;
+
     Km_freq = 2.10;
-    var sess_dur_global  := piecewise(max(0.0, aero_session_min) / 30.0, aero_sessions_per_wk > 0.0, aero_min_per_day / 30.0);
-    var raw_freq_day     := piecewise(aero_sessions_per_wk / 7.0, aero_sessions_per_wk > 0.0, piecewise(1.0, aero_min_per_day > 0.0, 0.0));
+    var sess_dur_global  := max(0.0, session_min) / 30.0;
+    var raw_freq_day     := max(0.0, sessions_per_day);
     var freq_norm_global := sat_unit(raw_freq_day, Km_freq);
     var dur_norm_global  := raw_freq_day * sess_dur_global;
+    var ros_biogen_eff   := (1.0 - f_ros_biogen) + f_ros_biogen / (1.0 + k_antiox_quench * max(0.0, antioxidant_supp));
 
-    // Intensity-duration feasibility envelope and hormetic NOX2 redox co-activation
-    var aero_int_ceil  := 1.0 / ((1.0 + 0.14 * smooth_pos(dur_norm_global - 0.50, 0.02))^0.45);
-    var aero_int_eff   := min(aero_intensity, aero_int_ceil);
-    var ros_biogen_eff := (1.0 - f_ros_biogen) + f_ros_biogen / (1.0 + k_antiox_quench * max(0.0, antioxidant_supp));
+    // Central cardiac aerobic power ceiling (Watts) & cardiac demand ratio u_heart
+    VO2_max_scale = 1.0;
+    VO2_max_basal = 1.0;
+    base_VO2_max  = 3.2;
+    var VO2_max_cap    := base_VO2_max * VO2_max_scale;
+    var P_central_base := aero_to_max_power * base_Total_MaxPower;
+    var P_heart        := P_central_base * VO2_max_scale;
+    var P_total        := max(0.0, P_legs) + max(0.0, P_lower_back) + max(0.0, P_upper_back) + max(0.0, P_arms);
+    var u_heart        := P_total / max(1.0, P_heart);
 
-    legs_w_mass       is M_legs.w_mass;              legs_RelInt       is M_legs.aero_RelInt;
-    lower_back_w_mass is M_lower_back.w_mass;        lower_back_RelInt is M_lower_back.aero_RelInt;
-    upper_back_w_mass is M_upper_back.w_mass;        upper_back_RelInt is M_upper_back.aero_RelInt;
-    arms_w_mass       is M_arms.w_mass;              arms_RelInt       is M_arms.aero_RelInt;
+    legs_w_mass       is M_legs.w_mass;              legs_RelInt       is M_legs.aero_RelInt;        legs_u_cell       is M_legs.u_cell;
+    lower_back_w_mass is M_lower_back.w_mass;        lower_back_RelInt is M_lower_back.aero_RelInt;  lower_back_u_cell is M_lower_back.u_cell;
+    upper_back_w_mass is M_upper_back.w_mass;        upper_back_RelInt is M_upper_back.aero_RelInt;  upper_back_u_cell is M_upper_back.u_cell;
+    arms_w_mass       is M_arms.w_mass;              arms_RelInt       is M_arms.aero_RelInt;        arms_u_cell       is M_arms.u_cell;
 
     legs_StructAeroCap       is M_legs.StructuralAeroCap;        legs_AeroCap       is M_legs.AerobicCapacity;
     lower_back_StructAeroCap is M_lower_back.StructuralAeroCap;  lower_back_AeroCap is M_lower_back.AerobicCapacity;
     upper_back_StructAeroCap is M_upper_back.StructuralAeroCap;  upper_back_AeroCap is M_upper_back.AerobicCapacity;
     arms_StructAeroCap       is M_arms.StructuralAeroCap;        arms_AeroCap       is M_arms.AerobicCapacity;
 
+    legs_P_diff       is M_legs.P_diff_struct;
+    lower_back_P_diff is M_lower_back.P_diff_struct;
+    upper_back_P_diff is M_upper_back.P_diff_struct;
+    arms_P_diff       is M_arms.P_diff_struct;
+
     legs_Q_mito       is M_legs.Q_mito;              legs_GlycoFlux       is M_legs.GlycoFlux;
     lower_back_Q_mito is M_lower_back.Q_mito;        lower_back_GlycoFlux is M_lower_back.GlycoFlux;
     upper_back_Q_mito is M_upper_back.Q_mito;        upper_back_GlycoFlux is M_upper_back.GlycoFlux;
     arms_Q_mito       is M_arms.Q_mito;              arms_GlycoFlux       is M_arms.GlycoFlux;
 
-    // Alimentary sustained metabolic scope ceiling (SusMS_ceiling) & post-exercise repair budget:
-    // Unconditioned muscles pay a steeper homeostatic repair tax per unit work than high-capacity muscles,
-    // while non-exercise background expenditure partially compensates under high chronic load.
+    legs_ros_excess       is M_legs.ros_excess;
+    lower_back_ros_excess is M_lower_back.ros_excess;
+    upper_back_ros_excess is M_upper_back.ros_excess;
+    arms_ros_excess       is M_arms.ros_excess;
+
+    legs_Vv_mito       is M_legs.Vv_mito_norm;        legs_MaxPower       is M_legs.MaxPower;        legs_Strength_1RM       is M_legs.Strength_1RM;
+    lower_back_Vv_mito is M_lower_back.Vv_mito_norm;  lower_back_MaxPower is M_lower_back.MaxPower;  lower_back_Strength_1RM is M_lower_back.Strength_1RM;
+    upper_back_Vv_mito is M_upper_back.Vv_mito_norm;  upper_back_MaxPower is M_upper_back.MaxPower;  upper_back_Strength_1RM is M_upper_back.Strength_1RM;
+    arms_Vv_mito       is M_arms.Vv_mito_norm;        arms_MaxPower       is M_arms.MaxPower;        arms_Strength_1RM       is M_arms.Strength_1RM;
+
+    // Conserved whole-body mass & BMR
+    f_muscle_FFM = 0.25;  // Active locomotor muscle share of whole-body fat-free mass
+    Km_q_power   = 0.25;  // Excess mitochondrial reserve buffers sustainable power against transient Q_mito dips
+
+    var Total_MaxPower             := legs_MaxPower + lower_back_MaxPower + upper_back_MaxPower + arms_MaxPower;
+    var WholeBody_Muscle_CSA_scale := Total_MaxPower / max(1.0, base_Total_MaxPower);
+    var WholeBody_FFM_scale        := (1.0 - f_muscle_FFM) + f_muscle_FFM * WholeBody_Muscle_CSA_scale;
+
+    FFM_0_kg        = 61.5;
+    Fat_Mass_kg     = 13.5;
+    Fat_Mass_min_kg = 3.0;
+    kcal_per_kg_fat = 7700.0;
+    bmr_per_kg_ffm  = 22.0;
+    bmr_intercept   = 370.0;
+    kcal_per_W_day  = 91.85;  // Thermodynamic conversion: 86400 s/d / 4184 J/kcal / 0.225 gross efficiency
+
+    var FFM_kg       := FFM_0_kg * WholeBody_FFM_scale;
+    var Delta_FFM_kg := FFM_kg - FFM_0_kg;
+    var BMR_kcal_day := bmr_intercept + bmr_per_kg_ffm * FFM_kg;
+
+    // Alimentary sustained metabolic scope ceiling & thermodynamic exercise expenditure from mechanical Watts
     SusMS_base_rest      = 1.60;
     SusMS_ceil_untrained = 2.50;
-    k_SusMS_train        = 0.55;
-    c_aero_work_bmr      = 0.14;
-    c_aero_repair_bmr    = 0.28;
+    k_SusMS_train        = 1.85;
+    c_aero_repair_bmr    = 0.37;
     c_resist_work_bmr    = 0.14;
     SusMS_comp_max       = 0.36;
     Km_SusMS_comp        = 0.40;
     k_susms_tau          = 0.07;
 
-    var Body_AeroCap  := legs_w_mass * legs_StructAeroCap + lower_back_w_mass * lower_back_StructAeroCap + upper_back_w_mass * upper_back_StructAeroCap + arms_w_mass * arms_StructAeroCap;
-    var SusMS_ceiling := SusMS_ceil_untrained + k_SusMS_train * max(0.0, 0.5 * (VO2_max_scale + Body_AeroCap) - 1.0);
-
-    var E_aero_work   := c_aero_work_bmr * dur_norm_global * (aero_int_eff^1.2);
-    var Mod_RelInt    := w_aero_legs * legs_RelInt + w_aero_lower_back * lower_back_RelInt + w_aero_upper_back * upper_back_RelInt + w_aero_arms * arms_RelInt;
-    var E_aero_repair := c_aero_repair_bmr * dur_norm_global * (Mod_RelInt^2.6) / max(0.70, Body_AeroCap^1.10);
-    var E_resist_cost := c_resist_work_bmr * (legs_w_mass * ((resist_load_legs * resist_sets_legs)^2.0) + lower_back_w_mass * ((resist_load_lower_back * resist_sets_lower_back)^2.0) + upper_back_w_mass * ((resist_load_upper_back * resist_sets_upper_back)^2.0) + arms_w_mass * ((resist_load_arms * resist_sets_arms)^2.0));
+    var Body_AeroCap   := legs_w_mass * legs_StructAeroCap + lower_back_w_mass * lower_back_StructAeroCap + upper_back_w_mass * upper_back_StructAeroCap + arms_w_mass * arms_StructAeroCap;
+    var SusMS_ceiling  := SusMS_ceil_untrained + k_SusMS_train * max(0.0, 0.5 * (VO2_max_scale + Body_AeroCap) - 1.0);
+    var aero_work_kcal := raw_freq_day * (max(0.0, session_min) / 1440.0) * P_total * kcal_per_W_day;
+    var E_aero_work    := aero_work_kcal / max(500.0, BMR_kcal_day);
+    var active_RelInt  := (max(0.0, P_legs) * legs_RelInt + max(0.0, P_lower_back) * lower_back_RelInt + max(0.0, P_upper_back) * upper_back_RelInt + max(0.0, P_arms) * arms_RelInt) / max(1.0, P_total);
+    var body_o2_share  := min(1.0, u_heart / max(0.05, active_RelInt));
+    var E_aero_repair  := c_aero_repair_bmr * body_o2_share * dur_norm_global * (active_RelInt^2.6) / max(0.70, Body_AeroCap^1.10);
+    var E_resist_cost  := c_resist_work_bmr * (legs_w_mass * ((resist_load_legs * resist_sets_legs)^2.0) + lower_back_w_mass * ((resist_load_lower_back * resist_sets_lower_back)^2.0) + upper_back_w_mass * ((resist_load_upper_back * resist_sets_upper_back)^2.0) + arms_w_mass * ((resist_load_arms * resist_sets_arms)^2.0));
 
     var E_exercise             := E_aero_work + E_aero_repair + E_resist_cost;
     var Additive_Scope         := SusMS_base_rest + E_exercise;
     var Metabolic_Compensation := SusMS_comp_max * (E_exercise^2) / (Km_SusMS_comp^2 + E_exercise^2);
     var SusMS                  := Additive_Scope - Metabolic_Compensation;
+    var TDEE_kcal_day          := BMR_kcal_day * SusMS;
 
     SusMS_chronic  = 1.60;
     SusMS_chronic' = k_susms_tau * (Additive_Scope - SusMS_chronic);
 
-    // Conserved locomotor glycogen, severe-domain unscavenged ROS, and systemic recovery debt
+    // Conserved working-muscle glycogen pool, severe-domain unscavenged ROS, and systemic recovery debt
     Glycogen           = 1.0;
     Overtraining_load  = 0.0;
     k_glyc_refill      = 0.72;
-    c_cho_fast         = 2.40;
+    c_cho_fast         = 1.65;
     k_glyc_ot          = 0.95;
     Km_glyc_ot         = 0.55;
-    scale_cp_ros       = 0.10;
-    theta_ros_scav     = 0.39;
     k_ros_ot           = 1.35;
     k_ot_acc           = 0.35;
     k_ot_clear         = 0.14;
@@ -323,81 +380,71 @@ model AthleteAdaptationModel()
     theta_ot_catabolic = 0.35;
     eps_smooth         = 0.02;
 
-    var Modality_GlycoFlux := w_aero_legs * legs_GlycoFlux + w_aero_lower_back * lower_back_GlycoFlux + w_aero_upper_back * upper_back_GlycoFlux + w_aero_arms * arms_GlycoFlux;
-    var glyc_burn          := dur_norm_global * c_cho_fast * Modality_GlycoFlux / max(1.0, Body_AeroCap^0.5);
-    Glycogen'               = k_glyc_refill * (1.0 - Glycogen) - glyc_burn * Glycogen;
+    var Active_GlycoFlux := (max(0.0, P_legs) * legs_GlycoFlux + max(0.0, P_lower_back) * lower_back_GlycoFlux + max(0.0, P_upper_back) * upper_back_GlycoFlux + max(0.0, P_arms) * arms_GlycoFlux) / max(1.0, P_total);
+    var glyc_burn        := dur_norm_global * c_cho_fast * Active_GlycoFlux;
+    Glycogen'             = k_glyc_refill * (1.0 - Glycogen) - glyc_burn * Glycogen;
 
-    var d_cp_pos          := smooth_pos((aero_int_eff - theta_cp) / scale_cp_ros, eps_smooth);
-    var ros_severe        := dur_norm_global * (d_cp_pos^2);
-    var ros_severe_excess := mm_excess(ros_severe, theta_ros_scav * max(0.75, Body_AeroCap), Km_ros_scav);
-
+    var body_ros_excess    := legs_w_mass * legs_ros_excess + lower_back_w_mass * lower_back_ros_excess + upper_back_w_mass * upper_back_ros_excess + arms_w_mass * arms_ros_excess;
     var glyc_def           := max(0.0, 1.0 - Glycogen);
     var glyc_stress        := k_glyc_ot * (glyc_def^2) / (Km_glyc_ot^2 + glyc_def^2);
     var daily_scope_excess := smooth_pos(SusMS_chronic - SusMS_ceiling, eps_smooth);
-    Overtraining_load'      = k_ot_acc * (daily_scope_excess + k_ros_ot * ros_severe_excess + glyc_stress) - k_ot_clear * Overtraining_load;
+    Overtraining_load'      = k_ot_acc * (daily_scope_excess + k_ros_ot * body_ros_excess + glyc_stress) - k_ot_clear * Overtraining_load;
 
     var Systemic_Adaptation_Eff := 1.0 / (1.0 + k_ot_eff_suppress * (Overtraining_load^1.8));
     var Catabolic_Penalty       := min(2.0, smooth_pos(Overtraining_load - theta_ot_catabolic, eps_smooth));
 
-    M_legs.ref_Total_Power       := base_Total_MaxPower;  M_legs.w_aero       := w_aero_legs;
-    M_lower_back.ref_Total_Power := base_Total_MaxPower;  M_lower_back.w_aero := w_aero_lower_back;
-    M_upper_back.ref_Total_Power := base_Total_MaxPower;  M_upper_back.w_aero := w_aero_upper_back;
-    M_arms.ref_Total_Power       := base_Total_MaxPower;  M_arms.w_aero       := w_aero_arms;
+    M_legs.ref_Total_Power       := base_Total_MaxPower;  M_legs.P_mech       := P_legs;        M_legs.P_total_body       := P_total;  M_legs.u_heart_body       := u_heart;
+    M_lower_back.ref_Total_Power := base_Total_MaxPower;  M_lower_back.P_mech := P_lower_back;  M_lower_back.P_total_body := P_total;  M_lower_back.u_heart_body := u_heart;
+    M_upper_back.ref_Total_Power := base_Total_MaxPower;  M_upper_back.P_mech := P_upper_back;  M_upper_back.P_total_body := P_total;  M_upper_back.u_heart_body := u_heart;
+    M_arms.ref_Total_Power       := base_Total_MaxPower;  M_arms.P_mech       := P_arms;        M_arms.P_total_body       := P_total;  M_arms.u_heart_body       := u_heart;
 
-    M_legs.aero_int_eff       := aero_int_eff;  M_legs.sess_dur_norm       := sess_dur_global;  M_legs.freq_norm       := freq_norm_global;  M_legs.prog_overload       := aero_prog_overload;
-    M_lower_back.aero_int_eff := aero_int_eff;  M_lower_back.sess_dur_norm := sess_dur_global;  M_lower_back.freq_norm := freq_norm_global;  M_lower_back.prog_overload := aero_prog_overload;
-    M_upper_back.aero_int_eff := aero_int_eff;  M_upper_back.sess_dur_norm := sess_dur_global;  M_upper_back.freq_norm := freq_norm_global;  M_upper_back.prog_overload := aero_prog_overload;
-    M_arms.aero_int_eff       := aero_int_eff;  M_arms.sess_dur_norm       := sess_dur_global;  M_arms.freq_norm       := freq_norm_global;  M_arms.prog_overload       := aero_prog_overload;
+    M_legs.sess_dur_norm       := sess_dur_global;  M_legs.freq_norm       := freq_norm_global;  M_legs.dur_norm_day       := dur_norm_global;
+    M_lower_back.sess_dur_norm := sess_dur_global;  M_lower_back.freq_norm := freq_norm_global;  M_lower_back.dur_norm_day := dur_norm_global;
+    M_upper_back.sess_dur_norm := sess_dur_global;  M_upper_back.freq_norm := freq_norm_global;  M_upper_back.dur_norm_day := dur_norm_global;
+    M_arms.sess_dur_norm       := sess_dur_global;  M_arms.freq_norm       := freq_norm_global;  M_arms.dur_norm_day       := dur_norm_global;
 
-    M_legs.sys_eff       := Systemic_Adaptation_Eff;  M_legs.overtrain       := Catabolic_Penalty;  M_legs.ros_severe_flux       := ros_severe;  M_legs.ros_severe_gl       := ros_severe_excess;  M_legs.ros_signal_eff       := ros_biogen_eff;
-    M_lower_back.sys_eff := Systemic_Adaptation_Eff;  M_lower_back.overtrain := Catabolic_Penalty;  M_lower_back.ros_severe_flux := ros_severe;  M_lower_back.ros_severe_gl := ros_severe_excess;  M_lower_back.ros_signal_eff := ros_biogen_eff;
-    M_upper_back.sys_eff := Systemic_Adaptation_Eff;  M_upper_back.overtrain := Catabolic_Penalty;  M_upper_back.ros_severe_flux := ros_severe;  M_upper_back.ros_severe_gl := ros_severe_excess;  M_upper_back.ros_signal_eff := ros_biogen_eff;
-    M_arms.sys_eff       := Systemic_Adaptation_Eff;  M_arms.overtrain       := Catabolic_Penalty;  M_arms.ros_severe_flux       := ros_severe;  M_arms.ros_severe_gl       := ros_severe_excess;  M_arms.ros_signal_eff       := ros_biogen_eff;
+    M_legs.sys_eff       := Systemic_Adaptation_Eff;  M_legs.overtrain       := Catabolic_Penalty;  M_legs.ros_signal_eff       := ros_biogen_eff;
+    M_lower_back.sys_eff := Systemic_Adaptation_Eff;  M_lower_back.overtrain := Catabolic_Penalty;  M_lower_back.ros_signal_eff := ros_biogen_eff;
+    M_upper_back.sys_eff := Systemic_Adaptation_Eff;  M_upper_back.overtrain := Catabolic_Penalty;  M_upper_back.ros_signal_eff := ros_biogen_eff;
+    M_arms.sys_eff       := Systemic_Adaptation_Eff;  M_arms.overtrain       := Catabolic_Penalty;  M_arms.ros_signal_eff       := ros_biogen_eff;
 
     M_legs.resist_load       := resist_load_legs;        M_legs.resist_sets       := resist_sets_legs;
     M_lower_back.resist_load := resist_load_lower_back;  M_lower_back.resist_sets := resist_sets_lower_back;
     M_upper_back.resist_load := resist_load_upper_back;  M_upper_back.resist_sets := resist_sets_upper_back;
     M_arms.resist_load       := resist_load_arms;        M_arms.resist_sets       := resist_sets_arms;
 
-    // Central cardiovascular adaptation: submaximal volume expands plasma preload up to R_vo2_submax_ceil,
-    // while severe-domain intensity (> theta_cp) drives eccentric ventricular wall-stretch remodeling.
-    VO2_max_scale      = 1.0;
-    VO2_max_basal      = 1.0;
-    base_VO2_max       = 3.2;
-    int_exp_central    = 1.2677;
-    k_vo2_syn          = 0.0096;
-    k_vo2_stretch      = 0.22;
-    Km_dur_central     = 0.85;
-    Km_dur_stretch     = 0.78;
-    k_vo2_decay        = 0.0032;
-    R_vo2_submax_ceil  = 1.22;
-    R_vo2_stretch_ceil = 1.40;
-    k_ot_vo2_cat       = 0.062;
+    // Central cardiovascular adaptation driven by cardiac demand u_heart and severe-domain preload,
+    // with smooth pericardial/chamber Laplace buffering (1 / VO2_max_scale^gamma_vo2_dim).
+    int_exp_central = 1.2677;
+    k_vo2_syn       = 0.0082;
+    k_vo2_stretch   = 0.215;
+    Km_dur_central  = 0.85;
+    Km_dur_stretch  = 1.35;
+    gamma_vo2_dim   = 3.10;
+    k_vo2_decay     = 0.0032;
+    k_ot_vo2_cat    = 0.062;
 
+    var active_u_cell        := (max(0.0, P_legs) * legs_u_cell + max(0.0, P_lower_back) * lower_back_u_cell + max(0.0, P_upper_back) * upper_back_u_cell + max(0.0, P_arms) * arms_u_cell) / max(1.0, P_total);
+    var u_heart_clamped      := min(1.10, u_heart);
     var dur_eff_central      := freq_norm_global * sat_unit(sess_dur_global, Km_dur_central);
-    var submax_central_drive := dur_eff_central * (aero_int_eff^int_exp_central) * Systemic_Adaptation_Eff;
-    var lv_wall_stretch      := smooth_pos((aero_int_eff - theta_cp) / max(0.05, 1.0 - theta_cp), eps_smooth)^2;
-    var dur_eff_stretch      := freq_norm_global * (sess_dur_global^3) / (Km_dur_stretch^3 + sess_dur_global^3);
-    var R_vo2_rel            := max(0.5, VO2_max_scale / max(0.5, VO2_max_basal));
-    var vo2_sub_head         := max(0.0, 1.0 - max(0.0, R_vo2_rel - 1.0) / (R_vo2_submax_ceil - 1.0));
-    var vo2_str_head         := max(0.0, 1.0 - max(0.0, R_vo2_rel - 1.0) / (R_vo2_stretch_ceil - 1.0));
-    var central_cardio_drive := submax_central_drive * vo2_sub_head + (k_vo2_stretch / k_vo2_syn) * dur_eff_stretch * lv_wall_stretch * vo2_str_head * Systemic_Adaptation_Eff;
-    VO2_max_scale' = k_vo2_syn * VO2_max_basal * central_cardio_drive - k_vo2_decay * (VO2_max_scale - VO2_max_basal) - k_ot_vo2_cat * Catabolic_Penalty * smooth_pos(VO2_max_scale - 0.80 * VO2_max_basal, eps_smooth);
-
-    var VO2_max_cap := base_VO2_max * VO2_max_scale;
+    var submax_central_drive := dur_eff_central * (u_heart_clamped^int_exp_central);
+    var u_severe_pool        := smooth_pos((min(1.15, active_u_cell) - theta_cp) / max(0.05, 1.0 - theta_cp), eps_smooth);
+    var dur_eff_stretch      := freq_norm_global * (sess_dur_global^2) / (Km_dur_stretch^2 + sess_dur_global^2);
+    var central_raw_drive    := (submax_central_drive + body_o2_share * (k_vo2_stretch / k_vo2_syn) * dur_eff_stretch * (u_severe_pool^2)) * Systemic_Adaptation_Eff;
+    VO2_max_scale' = k_vo2_syn * (central_raw_drive / (max(0.5, VO2_max_scale)^gamma_vo2_dim)) - k_vo2_decay * (VO2_max_scale - VO2_max_basal) - k_ot_vo2_cat * Catabolic_Penalty * smooth_pos(VO2_max_scale - 0.80 * VO2_max_basal, eps_smooth);
 
     SV_scale       = 1.0;
     SV_scale_basal = 1.0;
     k_sv_syn       = 0.0055;
     k_sv_decay     = 0.0045;
     gamma_sv_dim   = 2.00;
-    SV_scale'      = k_sv_syn * SV_scale_basal * (submax_central_drive / (max(0.5, SV_scale)^gamma_sv_dim)) - k_sv_decay * (SV_scale - SV_scale_basal);
+    SV_scale'      = k_sv_syn * SV_scale_basal * ((submax_central_drive * Systemic_Adaptation_Eff) / (max(0.5, SV_scale)^gamma_sv_dim)) - k_sv_decay * (SV_scale - SV_scale_basal);
 
     HR_rest         = 60.0;
     HR_rest_basal   = 60.0;
     k_hr_rest_adapt = 0.0021;
     k_hr_rest_decay = 0.0080;
-    HR_rest'        = -k_hr_rest_adapt * max(0.0, HR_rest - 42.0) * submax_central_drive + k_hr_rest_decay * (HR_rest_basal - HR_rest);
+    HR_rest'        = -k_hr_rest_adapt * max(0.0, HR_rest - 42.0) * submax_central_drive * Systemic_Adaptation_Eff + k_hr_rest_decay * (HR_rest_basal - HR_rest);
 
     // Post-exercise repair heat dissipated overnight elevates sleeping HR, fragments sleep continuity, and delays sleep onset
     f_noct_repair   = 0.14;
@@ -416,45 +463,43 @@ model AthleteAdaptationModel()
     var Sleep_duration_h   := sleep_opportunity_h * Sleep_eff * max(0.70, 1.0 - k_sol_heat * Nocturnal_Repair_Heat);
     var Sleep_duration_rel := Sleep_duration_h / (8.0 * Sleep_eff_base);
 
-    // Whole-body & modality-weighted performance readouts
-    legs_Vv_mito       is M_legs.Vv_mito_norm;        legs_MaxPower       is M_legs.MaxPower;        legs_Strength_1RM       is M_legs.Strength_1RM;
-    lower_back_Vv_mito is M_lower_back.Vv_mito_norm;  lower_back_MaxPower is M_lower_back.MaxPower;  lower_back_Strength_1RM is M_lower_back.Strength_1RM;
-    upper_back_Vv_mito is M_upper_back.Vv_mito_norm;  upper_back_MaxPower is M_upper_back.MaxPower;  upper_back_Strength_1RM is M_upper_back.Strength_1RM;
-    arms_Vv_mito       is M_arms.Vv_mito_norm;        arms_MaxPower       is M_arms.MaxPower;        arms_Strength_1RM       is M_arms.Strength_1RM;
-
-    f_muscle_FFM = 0.25;  // Active locomotor muscle share of whole-body fat-free mass
-    Km_q_power   = 0.25;  // Excess mitochondrial reserve buffers sub-maximal sustainable power against transient Q_mito dips
-
-    var Total_MaxPower             := legs_MaxPower + lower_back_MaxPower + upper_back_MaxPower + arms_MaxPower;
-    var WholeBody_Muscle_CSA_scale := Total_MaxPower / max(1.0, base_Total_MaxPower);
-    var WholeBody_FFM_scale        := (1.0 - f_muscle_FFM) + f_muscle_FFM * WholeBody_Muscle_CSA_scale;
-
-    // Conserved whole-body mass & body composition (FFM + adipose mass)
-    FFM_0_kg        = 61.5;
-    Fat_Mass_kg     = 13.5;
-    Fat_Mass_min_kg = 3.0;
-    kcal_per_kg_fat = 7700.0;
-    bmr_per_kg_ffm  = 22.0;
-    bmr_intercept   = 370.0;
-
-    var FFM_kg         := FFM_0_kg * WholeBody_FFM_scale;
-    var Delta_FFM_kg   := FFM_kg - FFM_0_kg;
-    var BMR_kcal_day   := bmr_intercept + bmr_per_kg_ffm * FFM_kg;
-    var TDEE_kcal_day  := BMR_kcal_day * SusMS;
+    // Smooth adipose mass conservation
     var fat_avail_fac  := smooth_pos(Fat_Mass_kg - Fat_Mass_min_kg, 0.25) / (0.25 + smooth_pos(Fat_Mass_kg - Fat_Mass_min_kg, 0.25));
-    var fat_delta_kcal := piecewise(energy_intake_delta_kcal, energy_intake_delta_kcal >= 0.0, energy_intake_delta_kcal * fat_avail_fac);
+    var fat_delta_kcal := smooth_pos(energy_intake_delta_kcal, 1.0) - smooth_pos(-energy_intake_delta_kcal, 1.0) * fat_avail_fac;
     Fat_Mass_kg'        = fat_delta_kcal / kcal_per_kg_fat;
 
-    var Body_Mass_kg   := FFM_kg + Fat_Mass_kg;
-    var BF_pct         := 100.0 * Fat_Mass_kg / max(1.0, Body_Mass_kg);
-    var VO2_max_rel    := 1000.0 * VO2_max_cap / max(1.0, Body_Mass_kg);
+    var Body_Mass_kg := FFM_kg + Fat_Mass_kg;
+    var BF_pct       := 100.0 * Fat_Mass_kg / max(1.0, Body_Mass_kg);
+    var VO2_max_rel  := 1000.0 * VO2_max_cap / max(1.0, Body_Mass_kg);
 
-    var Modality_Vv_mito        := w_aero_legs * legs_Vv_mito + w_aero_lower_back * lower_back_Vv_mito + w_aero_upper_back * upper_back_Vv_mito + w_aero_arms * arms_Vv_mito;
-    var Modality_StructAeroCap  := w_aero_legs * legs_StructAeroCap + w_aero_lower_back * lower_back_StructAeroCap + w_aero_upper_back * upper_back_StructAeroCap + w_aero_arms * arms_StructAeroCap;
-    var Modality_AeroCap        := w_aero_legs * legs_AeroCap + w_aero_lower_back * lower_back_AeroCap + w_aero_upper_back * upper_back_AeroCap + w_aero_arms * arms_AeroCap;
-    var Modality_Q_mito         := Modality_AeroCap / max(0.05, Modality_StructAeroCap);
-    var Q_mito_power_eff        := sat_unit(Modality_Q_mito, Km_q_power);
-    var Maintained_Power_scale  := (0.50 * VO2_max_scale + 0.50 * Modality_StructAeroCap) * Q_mito_power_eff;
+    // Diagnostic performance readouts from the Euclidean convective-diffusive O2 cascade in Watts
+    var Modality_Vv_mito       := eval_w_legs * legs_Vv_mito + eval_w_lower_back * lower_back_Vv_mito + eval_w_upper_back * upper_back_Vv_mito + eval_w_arms * arms_Vv_mito;
+    var Modality_StructAeroCap := eval_w_legs * legs_StructAeroCap + eval_w_lower_back * lower_back_StructAeroCap + eval_w_upper_back * upper_back_StructAeroCap + eval_w_arms * arms_StructAeroCap;
+    var Modality_AeroCap       := eval_w_legs * legs_AeroCap + eval_w_lower_back * lower_back_AeroCap + eval_w_upper_back * upper_back_AeroCap + eval_w_arms * arms_AeroCap;
+    var Modality_Q_mito        := Modality_AeroCap / max(0.05, Modality_StructAeroCap);
+
+    var w_norm_wagner := sqrt(1.0 + 1.0 / (rho_periph_o2^2));
+
+    var c_ref_legs    := sqrt((eval_w_legs       / max(1.0, rho_periph_o2 * aero_to_max_power * M_legs_base_MaxPower))^2       + (min(1.0, eval_w_legs       / max(0.01, legs_w_mass))       / max(1.0, P_central_base))^2) / w_norm_wagner;
+    var c_ref_lback   := sqrt((eval_w_lower_back / max(1.0, rho_periph_o2 * aero_to_max_power * M_lower_back_base_MaxPower))^2 + (min(1.0, eval_w_lower_back / max(0.01, lower_back_w_mass)) / max(1.0, P_central_base))^2) / w_norm_wagner;
+    var c_ref_uback   := sqrt((eval_w_upper_back / max(1.0, rho_periph_o2 * aero_to_max_power * M_upper_back_base_MaxPower))^2 + (min(1.0, eval_w_upper_back / max(0.01, upper_back_w_mass)) / max(1.0, P_central_base))^2) / w_norm_wagner;
+    var c_ref_arms    := sqrt((eval_w_arms       / max(1.0, rho_periph_o2 * aero_to_max_power * M_arms_base_MaxPower))^2       + (min(1.0, eval_w_arms       / max(0.01, arms_w_mass))       / max(1.0, P_central_base))^2) / w_norm_wagner;
+    var P_ref_modality_W := 1.0 / max(1e-4, max(max(c_ref_legs, c_ref_lback), max(c_ref_uback, c_ref_arms)));
+
+    var c_str_legs    := sqrt((eval_w_legs       / max(1.0, legs_P_diff))^2       + (min(1.0, eval_w_legs       / max(0.01, legs_w_mass))       / max(1.0, P_heart))^2) / w_norm_wagner;
+    var c_str_lback   := sqrt((eval_w_lower_back / max(1.0, lower_back_P_diff))^2 + (min(1.0, eval_w_lower_back / max(0.01, lower_back_w_mass)) / max(1.0, P_heart))^2) / w_norm_wagner;
+    var c_str_uback   := sqrt((eval_w_upper_back / max(1.0, upper_back_P_diff))^2 + (min(1.0, eval_w_upper_back / max(0.01, upper_back_w_mass)) / max(1.0, P_heart))^2) / w_norm_wagner;
+    var c_str_arms    := sqrt((eval_w_arms       / max(1.0, arms_P_diff))^2       + (min(1.0, eval_w_arms       / max(0.01, arms_w_mass))       / max(1.0, P_heart))^2) / w_norm_wagner;
+    var P_struct_modality_W := 1.0 / max(1e-4, max(max(c_str_legs, c_str_lback), max(c_str_uback, c_str_arms)));
+
+    var c_func_legs   := sqrt((eval_w_legs       / max(1.0, legs_P_diff       * sat_unit(legs_Q_mito,       Km_q_power)))^2 + (min(1.0, eval_w_legs       / max(0.01, legs_w_mass))       / max(1.0, P_heart))^2) / w_norm_wagner;
+    var c_func_lback  := sqrt((eval_w_lower_back / max(1.0, lower_back_P_diff * sat_unit(lower_back_Q_mito, Km_q_power)))^2 + (min(1.0, eval_w_lower_back / max(0.01, lower_back_w_mass)) / max(1.0, P_heart))^2) / w_norm_wagner;
+    var c_func_uback  := sqrt((eval_w_upper_back / max(1.0, upper_back_P_diff * sat_unit(upper_back_Q_mito, Km_q_power)))^2 + (min(1.0, eval_w_upper_back / max(0.01, upper_back_w_mass)) / max(1.0, P_heart))^2) / w_norm_wagner;
+    var c_func_arms   := sqrt((eval_w_arms       / max(1.0, arms_P_diff       * sat_unit(arms_Q_mito,       Km_q_power)))^2 + (min(1.0, eval_w_arms       / max(0.01, arms_w_mass))       / max(1.0, P_heart))^2) / w_norm_wagner;
+    var c_func_max    := max(max(c_func_legs, c_func_lback), max(c_func_uback, c_func_arms));
+    var P_peak_modality_W      := 1.0 / max(1e-4, c_func_max);
+    var Maintained_Power_W     := theta_cp * P_peak_modality_W;
+    var Maintained_Power_scale := Maintained_Power_W / max(1.0, theta_cp * P_ref_modality_W);
 end
 
 

@@ -358,16 +358,17 @@ def _(
 
         _ph = prog.phases[0]
         _shares = _ph.modality_shares()
+        _eval_shares = _shares if sum(_shares.values()) > 0.01 else {"legs": 0.48, "lower_back": 0.22, "upper_back": 0.18, "arms": 0.12}
+        _a_dur = float(_ph.aerobic_duration_min or 0.0)
+        _a_spd = float(_ph.aerobic_sessions_per_week or 0.0) / 7.0
+        _a_int = float(_ph.aerobic_intensity)
         _static_stim = {}
         for _seg in SEGMENTS:
-            _static_stim[f"w_aero_{_seg}"] = float(_shares.get(_seg, 0.0))
+            _static_stim[f"eval_w_{_seg}"] = float(_eval_shares.get(_seg, 0.0))
             _static_stim[f"resist_load_{_seg}"] = float(_ph.resistance_load.get(_seg, 0.0))
             _static_stim[f"resist_sets_{_seg}"] = float(_ph.resistance_sets_norm.get(_seg, 0.0))
-        _static_stim["aero_intensity"] = float(_ph.aerobic_intensity)
-        _static_stim["aero_session_min"] = float(_ph.aerobic_duration_min or 0.0)
-        _static_stim["aero_sessions_per_wk"] = float(_ph.aerobic_sessions_per_week or 0.0)
-        _static_stim["aero_min_per_day"] = float(_ph.aerobic_duration_min or 0.0) * float(_ph.aerobic_sessions_per_week or 0.0) / 7.0
-        _static_stim["aero_prog_overload"] = 1.0 if _ph.progressive_overload else 0.0
+        _static_stim["session_min"] = _a_dur if _a_int > 0.0 else 0.0
+        _static_stim["sessions_per_day"] = _a_spd if _a_int > 0.0 else 0.0
 
         _sigma_mito = float(np.sqrt(np.log(1.0 + 0.14 ** 2)))
         _mu_mito = -0.5 * _sigma_mito * _sigma_mito
@@ -449,6 +450,13 @@ def _(
                     "M_legs_alpha_slow": _alpha_draw,
                 }
                 _r.setValues(list(_all_ovr.keys()), [float(v) for v in _all_ovr.values()])
+                if _a_int > 0.0 and sum(_shares.values()) > 0.01:
+                    _p_tot = _a_int * float(_r["P_struct_modality_W"] if _ph.progressive_overload else _r["P_ref_modality_W"])
+                    for _seg in SEGMENTS:
+                        _r[f"P_{_seg}"] = float(_shares.get(_seg, 0.0)) * _p_tot
+                else:
+                    for _seg in SEGMENTS:
+                        _r[f"P_{_seg}"] = 0.0
 
                 _sim = _r.simulate(0.0, 56.0, len(_weeks_grid))
                 _trajs["VO2max_rel"][_row_i, :] = _sim[:, 1] * _REF_VO2_REL

@@ -30,6 +30,11 @@ def test_enforce_annotations_and_naming():
                     f"Linter Error: {os.path.basename(file_path)}:{line_no} contains a literature citation in model comments: {comment.strip()}"
                 )
 
+        if "adaptation.ant" in file_path:
+            assert "piecewise(" not in content, (
+                "Linter Error: adaptation.ant must not contain piecewise() protocol switches!"
+            )
+
         if "main.ant" in file_path:
             continue
 
@@ -50,11 +55,14 @@ def test_multiresolution_sync_consistency_and_propagation():
 
     for key in (
         "theta_cp",
+        "rho_periph_o2",
+        "aero_to_max_power",
         "f_ros_biogen",
         "k_antiox_quench",
         "Km_ros_scav",
         "M_legs_aero_to_max_power",
-        "M_legs_theta_gly_ox",
+        "M_legs_theta_cp",
+        "M_legs_theta_lt1",
         "M_legs_int_exp_ampk",
         "M_legs_gamma_mito_dim",
     ):

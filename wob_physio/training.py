@@ -251,6 +251,7 @@ class TrainingPhase:
     sleep_opportunity_h: float = 8.0
     antioxidant_supp: float = 0.0
     energy_intake_delta_kcal: float = 0.0
+    power_watts: Optional[float] = None
 
     @property
     def duration_days(self) -> float:
@@ -301,6 +302,7 @@ class TrainingProgram:
                 energy_intake_delta_kcal=float(
                     p.get("energy_intake_delta_kcal", spec.get("energy_intake_delta_kcal", 0.0))
                 ),
+                power_watts=(float(p["power_watts"]) if p.get("power_watts") is not None else None),
             )
             for i, p in enumerate(spec.get("phases", []))
         ]
@@ -406,6 +408,16 @@ def simulate_training_program(
     if resolved_init:
         r_adapt.setValues(list(resolved_init.keys()), [float(v) for v in resolved_init.values()])
 
+    # Initialize evaluation readout weights from the first active movement phase
+    first_eval_shares = dict(MODALITY_SHARES["rowing"])
+    for ph in program.phases:
+        sh = ph.modality_shares()
+        if sum(sh.values()) > 0.01:
+            first_eval_shares = sh
+            break
+    for seg in SEGMENTS:
+        r_adapt[f"eval_w_{seg}"] = float(first_eval_shares.get(seg, 0.0))
+
     keys_tuple = tuple(tracked_keys) if tracked_keys is not None else _DEFAULT_TRACKED_KEYS
     if getattr(r_adapt, "_cached_tc_keys", None) != keys_tuple:
         r_adapt.timeCourseSelections = ["time", *keys_tuple]
@@ -419,7 +431,7 @@ def simulate_training_program(
     blocks: List[np.ndarray] = [init_row]
     phase_snapshots: List[Dict[str, Any]] = []
 
-    # When phase_snapshots are not requested, coalesce consecutive phases with identical stimulus
+    # When phase_snapshots are not requested, coalesce consecutive fixed-wattage phases with identical stimulus
     if not include_snapshots and len(program.phases) > 1:
         exec_phases: List[Tuple[TrainingPhase, float]] = []
         for ph in program.phases:
@@ -434,6 +446,7 @@ def simulate_training_program(
                     and ph.modality == prev_ph.modality
                     and ph.custom_modality_shares == prev_ph.custom_modality_shares
                     and ph.aerobic_intensity == prev_ph.aerobic_intensity
+                    and ph.power_watts == prev_ph.power_watts
                     and (ph.aerobic_duration_min or 0.0) == (prev_ph.aerobic_duration_min or 0.0)
                     and (ph.aerobic_sessions_per_week or 0.0) == (prev_ph.aerobic_sessions_per_week or 0.0)
                     and ph.resistance_load == prev_ph.resistance_load
@@ -448,19 +461,21 @@ def simulate_training_program(
     else:
         exec_phases = [(ph, ph.duration_days) for ph in program.phases]
 
-    prev_shares: Optional[Dict[str, float]] = None
+    current_eval_shares = first_eval_shares
     prev_rload: Optional[Dict[str, float]] = None
     prev_rsets: Optional[Dict[str, float]] = None
-    prev_aero: Optional[Tuple[float, float, float, float]] = None
+    prev_sys: Optional[Tuple[float, float, float]] = None
 
     t_cur = 0.0
     last_vals = init_vals
     for phase, days in exec_phases:
         shares = phase.modality_shares()
-        if shares != prev_shares:
+        share_sum = sum(shares.values())
+        if share_sum > 0.01 and shares != current_eval_shares:
+            current_eval_shares = shares
             for seg in SEGMENTS:
-                r_adapt[f"w_aero_{seg}"] = float(shares.get(seg, 0.0))
-            prev_shares = shares
+                r_adapt[f"eval_w_{seg}"] = float(current_eval_shares.get(seg, 0.0))
+
         if phase.resistance_load != prev_rload:
             for seg in SEGMENTS:
                 r_adapt[f"resist_load_{seg}"] = float(phase.resistance_load.get(seg, 0.0))
@@ -470,31 +485,61 @@ def simulate_training_program(
                 r_adapt[f"resist_sets_{seg}"] = float(phase.resistance_sets_norm.get(seg, 0.0))
             prev_rsets = phase.resistance_sets_norm
 
+        sys_cfg = (float(phase.sleep_opportunity_h), float(phase.antioxidant_supp), float(phase.energy_intake_delta_kcal))
+        if sys_cfg != prev_sys:
+            r_adapt.sleep_opportunity_h = sys_cfg[0]
+            r_adapt.antioxidant_supp = sys_cfg[1]
+            r_adapt.energy_intake_delta_kcal = sys_cfg[2]
+            prev_sys = sys_cfg
+
         a_int = float(phase.aerobic_intensity)
         a_dur = float(phase.aerobic_duration_min or 0.0)
         a_swk = float(phase.aerobic_sessions_per_week or 0.0)
-        a_pov = 1.0 if phase.progressive_overload else 0.0
-        a_slp = float(phase.sleep_opportunity_h)
-        a_ant = float(phase.antioxidant_supp)
-        a_edl = float(phase.energy_intake_delta_kcal)
-        aero_cfg = (a_int, a_dur, a_swk, a_pov, a_slp, a_ant, a_edl)
-        if aero_cfg != prev_aero:
-            r_adapt.aero_intensity = a_int
-            r_adapt.aero_session_min = a_dur
-            r_adapt.aero_sessions_per_wk = a_swk
-            r_adapt.aero_min_per_day = a_dur * a_swk / 7.0
-            r_adapt.aero_prog_overload = a_pov
-            r_adapt.sleep_opportunity_h = a_slp
-            r_adapt.antioxidant_supp = a_ant
-            r_adapt.energy_intake_delta_kcal = a_edl
-            prev_aero = aero_cfg
+        has_power = phase.power_watts is not None and phase.power_watts > 0.0
+        is_active = (has_power or a_int > 0.0) and a_dur > 0.0 and a_swk > 0.0 and share_sum > 0.01
 
-        if days > 0:
-            n_pts = max(2, int(round(days * steps_per_day)) + 1)
-            sim = np.asarray(r_adapt.simulate(t_cur, t_cur + days, n_pts), dtype=float)
-            blocks.append(sim[1:, :])
-            last_vals = sim[-1, 1:]
-            t_cur += days
+        if not is_active:
+            for seg in SEGMENTS:
+                r_adapt[f"P_{seg}"] = 0.0
+            r_adapt.session_min = 0.0
+            r_adapt.sessions_per_day = 0.0
+            if days > 0:
+                n_pts = max(2, int(round(days * steps_per_day)) + 1)
+                sim = np.asarray(r_adapt.simulate(t_cur, t_cur + days, n_pts), dtype=float)
+                blocks.append(sim[1:, :])
+                last_vals = sim[-1, 1:]
+                t_cur += days
+        else:
+            sess_per_day = a_swk / 7.0
+            dur_norm = sess_per_day * (a_dur / 30.0)
+            int_ceil = 1.0 / ((1.0 + 0.14 * max(0.0, dur_norm - 0.50)) ** 0.45)
+            int_eff = min(a_int, int_ceil)
+            r_adapt.session_min = a_dur
+            r_adapt.sessions_per_day = sess_per_day
+
+            if has_power or not phase.progressive_overload:
+                p_tot_w = float(phase.power_watts) if has_power else int_eff * float(r_adapt["P_ref_modality_W"])
+                for seg in SEGMENTS:
+                    r_adapt[f"P_{seg}"] = float(shares.get(seg, 0.0)) * p_tot_w
+                if days > 0:
+                    n_pts = max(2, int(round(days * steps_per_day)) + 1)
+                    sim = np.asarray(r_adapt.simulate(t_cur, t_cur + days, n_pts), dtype=float)
+                    blocks.append(sim[1:, :])
+                    last_vals = sim[-1, 1:]
+                    t_cur += days
+            else:
+                rem = days
+                while rem > 1e-9:
+                    step_d = min(1.0, rem)
+                    p_tot_w = int_eff * float(r_adapt["P_struct_modality_W"])
+                    for seg in SEGMENTS:
+                        r_adapt[f"P_{seg}"] = float(shares.get(seg, 0.0)) * p_tot_w
+                    n_pts = max(2, int(round(step_d * steps_per_day)) + 1)
+                    sim = np.asarray(r_adapt.simulate(t_cur, t_cur + step_d, n_pts), dtype=float)
+                    blocks.append(sim[1:, :])
+                    last_vals = sim[-1, 1:]
+                    t_cur += step_d
+                    rem -= step_d
 
         if include_snapshots:
             snap = {k: float(last_vals[idx]) for idx, k in enumerate(keys_tuple)}

@@ -26,6 +26,7 @@ class MultiscaleFit:
     k_sig_F: float
     base_VO2_max: float
     base_HR_rest: float
+    rho_periph_o2: float
     f_ros_biogen: float
     k_antiox_quench: float
     Km_ros_scav: float
@@ -35,7 +36,7 @@ class MultiscaleFit:
     segment_base_MaxPower: Dict[str, float]
     aero_to_max_power: float
     theta_cp: float
-    theta_gly_ox: float
+    theta_lt1: float
     int_exp_slow: float
     gamma_mito_dim_slow: float
     diagnostics: Dict[str, float]
@@ -92,6 +93,10 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
     k_sig_s = float(r["M_legs_k_sig_S"])
     k_sig_f = float(r["M_legs_k_sig_F"])
     base_vo2_max = float(r["VO2_max_cap"])
+    vo2_somatic_rest = float(r["VO2_somatic_rest"])
+    o2_sat_normox = float(r["O2_sat_normox"])
+    c_atp_to_vo2 = float(r["c_atp_to_vo2"])
+    v_mito_unit = float(r["M_legs_Slow_v_mito_unit"])
     base_hr_rest = float(r["H_HR_rest"])
     f_ros_biogen = float(r["M_legs_Slow_f_ros_coact"])
     k_antiox_quench = float(r["M_legs_Slow_k_antiox_cell"])
@@ -103,6 +108,15 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
     seg_alpha = {seg: float(r[f"M_{seg}_alpha_slow"]) for seg in SEGMENTS}
     seg_power = {seg: float(r[f"M_{seg}_MaxPower"]) for seg in SEGMENTS}
     total_max_power = sum(seg_power.values())
+
+    wb_base_n_mito = sum(
+        (seg_power[seg] / max(1.0, total_max_power))
+        * (seg_alpha[seg] * base_slow_n + (1.0 - seg_alpha[seg]) * base_fast_n)
+        for seg in SEGMENTS
+    )
+    rho_periph_o2 = (c_atp_to_vo2 * o2_sat_normox * wb_base_n_mito * v_mito_unit) / max(
+        0.3, base_vo2_max - vo2_somatic_rest
+    )
 
     # Rest baseline (GlobalPower = 0)
     rest = _simulate_cellular_workout(r, 0.0, base_vo2_max=base_vo2_max, mito_scale=1.0)
@@ -123,7 +137,8 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
     p_cp = float(np.interp(km_sys_lac, lac_arr, p_grid))
     theta_cp = p_cp / max(1.0, p_vo2max)
 
-    theta_gly_ox = float(np.interp(0.70 * km_sys_lac, lac_arr, ufast_arr))
+    p_lt1 = float(np.interp(0.50 * km_sys_lac, lac_arr, p_grid))
+    theta_lt1 = p_lt1 / max(1.0, p_vo2max)
 
     # 2. Aerobic intensity exponent across [0.40 .. 0.90] * P_VO2max
     x_int = np.array([0.40, 0.50, 0.60, 0.70, 0.78, 0.84, 0.90])
@@ -153,6 +168,7 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
         k_sig_F=k_sig_f,
         base_VO2_max=base_vo2_max,
         base_HR_rest=base_hr_rest,
+        rho_periph_o2=rho_periph_o2,
         f_ros_biogen=f_ros_biogen,
         k_antiox_quench=k_antiox_quench,
         Km_ros_scav=km_cell_scav,
@@ -162,7 +178,7 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
         segment_base_MaxPower=seg_power,
         aero_to_max_power=aero_to_max_power,
         theta_cp=theta_cp,
-        theta_gly_ox=theta_gly_ox,
+        theta_lt1=theta_lt1,
         int_exp_slow=int_exp_slow,
         gamma_mito_dim_slow=gamma_mito_dim_slow,
         diagnostics={
@@ -198,6 +214,8 @@ def apply_multiscale_fit(r_adapt, fit: MultiscaleFit) -> None:
         "HR_rest": fit.base_HR_rest,
         "HR_rest_basal": fit.base_HR_rest,
         "theta_cp": fit.theta_cp,
+        "rho_periph_o2": fit.rho_periph_o2,
+        "aero_to_max_power": fit.aero_to_max_power,
         "int_exp_central": fit.int_exp_slow,
         "f_ros_biogen": fit.f_ros_biogen,
         "k_antiox_quench": fit.k_antiox_quench,
@@ -210,12 +228,15 @@ def apply_multiscale_fit(r_adapt, fit: MultiscaleFit) -> None:
         kv[f"M_{seg}_base_Fast_N_mito"] = fit.base_Fast_N_mito
         kv[f"M_{seg}_k_sig_S"] = fit.k_sig_S
         kv[f"M_{seg}_k_sig_F"] = fit.k_sig_F
+        kv[f"M_{seg}_rho_periph_o2"] = fit.rho_periph_o2
         kv[f"M_{seg}_aero_to_max_power"] = fit.aero_to_max_power
-        kv[f"M_{seg}_theta_gly_ox"] = fit.theta_gly_ox
+        kv[f"M_{seg}_theta_cp"] = fit.theta_cp
+        kv[f"M_{seg}_theta_lt1"] = fit.theta_lt1
         kv[f"M_{seg}_int_exp_ampk"] = fit.int_exp_slow
         kv[f"M_{seg}_gamma_mito_dim"] = fit.gamma_mito_dim_slow
         kv[f"M_{seg}_Km_ros_hormetic"] = fit.Km_ros_hormetic
         kv[f"M_{seg}_Q_mito_ceil"] = fit.Q_mito_ceil
+        kv[f"M_{seg}_Km_ros_scav"] = fit.Km_ros_scav
     r_adapt.setValues(list(kv.keys()), [float(v) for v in kv.values()])
 
 
