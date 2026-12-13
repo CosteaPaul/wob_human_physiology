@@ -96,7 +96,7 @@ model MuscleCell()
     V_gly_max  = 22.0;
     Km_ADP_gly = 0.065;
     Ki_lac_gly = 26.0;
-    k_lac_ox   = 0.37;
+    k_lac_ox   = 0.28;
 
     var v_gly := V_gly_max * (max(0.0, ADP^3 - ADP_rest^3) / (Km_ADP_gly^3 + ADP^3)) * (Pi / (Pi + 3.0)) / (1 + (lactate / Ki_lac_gly)^2);
     J_gly_ATP:  ADP + Pi -> ATP; 0.35 * v_gly;
@@ -153,6 +153,10 @@ model MuscleModule()
     Fast_j_mito     is Fast.j_mito;
     Slow_j_mito_pot is Slow.j_mito_pot;
     Fast_j_mito_pot is Fast.j_mito_pot;
+    Slow_j_basal_eq is Slow.j_basal_eq;
+    Fast_j_basal_eq is Fast.j_basal_eq;
+    Slow_j_mito_act is Slow.j_mito_act;
+    Fast_j_mito_act is Fast.j_mito_act;
     Slow_v_gly      is Slow.v_gly;
     Fast_v_gly      is Fast.v_gly;
     Slow_u_drive    is Slow.u_drive;
@@ -175,6 +179,7 @@ model MuscleModule()
     Fast_dca_pdh    is Fast.dca_pdh;
 
     var mito_scale        = 1.0;
+    var global_mito_scale = 1.0;
     var Slow_V_mito_scale = 1.0;
     var Fast_V_mito_scale = 1.0;
     var Slow_A_CSA        = 1.0;
@@ -183,8 +188,8 @@ model MuscleModule()
     base_Slow_N_mito = 2.15;
     base_Fast_N_mito = 0.72;
 
-    Slow_N_mito := (mito_scale * base_Slow_N_mito * Slow_V_mito_scale) / max(0.25, Slow_A_CSA);
-    Fast_N_mito := (mito_scale * base_Fast_N_mito * Fast_V_mito_scale) / max(0.25, Fast_A_CSA);
+    Slow_N_mito := (global_mito_scale * mito_scale * base_Slow_N_mito * Slow_V_mito_scale) / max(0.25, Slow_A_CSA);
+    Fast_N_mito := (global_mito_scale * mito_scale * base_Fast_N_mito * Fast_V_mito_scale) / max(0.25, Fast_A_CSA);
     Slow.k_ATPase = 9.5;
     Fast.k_ATPase = 48.0;
 
@@ -261,6 +266,7 @@ model MuscleModule()
 
     var F_fatigue  := f_relax * (w_slow_eff * Slow_f_fatigue + (1.0 - w_slow_eff) * Fast_f_fatigue);
     var Force_norm := f_relax * (w_slow_eff * Slow_f_force   + (1.0 - w_slow_eff) * Fast_f_force);
+    var VO2_basal  := alpha_slow * Slow_N_mito * Slow_j_basal_eq + (1.0 - alpha_slow) * Fast_N_mito * Fast_j_basal_eq;
     var VO2_flux   := alpha_slow * Slow_N_mito * Slow_j_mito + (1.0 - alpha_slow) * Fast_N_mito * Fast_j_mito;
-    var O2_demand_unthrottled := alpha_slow * Slow_N_mito * Slow_j_mito_pot + (1.0 - alpha_slow) * Fast_N_mito * Fast_j_mito_pot + 0.25 * ((1.0 - alpha_slow) * Fast_v_gly);
+    var O2_demand_unthrottled := alpha_slow * Slow_N_mito * Slow_j_mito_act + (1.0 - alpha_slow) * Fast_N_mito * Fast_j_mito_act + 0.25 * ((1.0 - alpha_slow) * Fast_v_gly);
 end

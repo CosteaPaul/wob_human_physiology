@@ -6,6 +6,6 @@ model BloodstreamModule()
     lactate = 1.0;
 
     // Obligate basal glycolytic lactate release from mitochondria-free erythrocytes and non-muscle tissues
-    k_basal_lac = 0.48;
+    k_basal_lac = 0.32;
     J_basal_lac: -> lactate; k_basal_lac;
 end

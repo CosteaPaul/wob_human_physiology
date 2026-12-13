@@ -158,5 +158,31 @@ def test_j_lac_ox_linear_in_pdha():
     assert np.isclose(j_hi / j_lo, 2.0, rtol=1e-12)
 
 
+def test_resting_hr_converges_to_hr_rest_and_vo2_demand_matches_flux():
+    r = load_global_model()
+    r["GlobalPower"] = 0.0
+    r.simulate(0.0, 20.0, 81)
+    assert np.isclose(float(r["HR"]), float(r["H_HR_rest"]), atol=0.1)
+    assert np.isclose(float(r["H_O2_demand"]), 0.0, atol=1e-6)
+    assert np.isclose(float(r["raw_O2_dem"]), float(r["total_VO2_flux"]), rtol=1e-6)
+
+
+def test_athlete_mito_scale_wired_in_antimony_for_both_dict_and_attr():
+    r = load_global_model()
+    base_slow = float(r["M_legs_Slow_N_mito"])
+    base_fast = float(r["M_arms_Fast_N_mito"])
+
+    # Dict-style SBML assignment must propagate natively without Python __setattr__ hooks
+    r["athlete_mito_scale"] = 1.6
+    assert np.isclose(float(r["M_legs_Slow_N_mito"]), 1.6 * base_slow, rtol=1e-12)
+    assert np.isclose(float(r["M_arms_Fast_N_mito"]), 1.6 * base_fast, rtol=1e-12)
+
+    # Per-segment mito_scale composes multiplicatively and remains independently writable
+    r["M_legs_mito_scale"] = 1.25
+    assert np.isclose(float(r["M_legs_Slow_N_mito"]), 2.0 * base_slow, rtol=1e-12)
+    assert np.isclose(float(r["M_arms_Fast_N_mito"]), 1.6 * base_fast, rtol=1e-12)
+
+
+
 
 

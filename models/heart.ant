@@ -13,7 +13,7 @@ model HeartModule()
     var sv_in_vo2cap   = 0.0;
 
     var O2_demand_sv := O2_demand_norm / piecewise(1.0, sv_in_vo2cap > 0.5, max(0.35, SV_scale));
-    var symp_drive   := min(1.0, max(0.0, 0.95 * (O2_demand_sv / (O2_demand_sv + 0.30)) + 0.025 * max(0.0, blood_lac_in - 1.2)));
+    var symp_drive   := min(1.0, max(0.0, 0.95 * (O2_demand_sv / (O2_demand_sv + 0.18)) + 0.025 * max(0.0, blood_lac_in - 1.2)));
     var HR_target    := HR_rest + (HR_max - HR_rest) * symp_drive;
 
     HR  = 82.0;

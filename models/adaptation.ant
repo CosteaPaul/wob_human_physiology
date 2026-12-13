@@ -43,7 +43,7 @@ model AdaptationPool()
     var neural_gate    = 1.0;
     var sys_eff        = 1.0;
     var overtrain      = 0.0;
-    var gamma_mito_dim = 1.2990;
+    var gamma_mito_dim = 1.3004;
 
     k_mito_syn    = 0.068;
     k_mito_decay  = 0.065;
@@ -83,10 +83,10 @@ model AdaptationMuscleModule()
     base_Fast_N_mito  = 0.72;
     k_sig_S           = 10.0;
     k_sig_F           = 14.0;
-    aero_to_max_power = 0.4867;
-    theta_gly_ox      = 0.0457;
-    gamma_mito_dim    = 1.2990;
-    int_exp_ampk      = 1.2327;
+    aero_to_max_power = 0.4857;
+    theta_gly_ox      = 0.0428;
+    gamma_mito_dim    = 1.3004;
+    int_exp_ampk      = 1.2677;
 
     Slow.base_N_mito := base_Slow_N_mito;
     Fast.base_N_mito := base_Fast_N_mito;
@@ -210,7 +210,7 @@ model AthleteAdaptationModel()
     M_arms.alpha_slow       = 0.42;  M_arms.base_MaxPower       = 54.0;
 
     // Systemic landmarks synced from main.ant via wob_physio.multiscale
-    theta_cp        = 0.8267;
+    theta_cp        = 0.8187;
     f_ros_biogen    = 0.72;
     k_antiox_quench = 2.20;
     Km_ros_scav     = 0.002;
@@ -353,7 +353,7 @@ model AthleteAdaptationModel()
     VO2_max_scale      = 1.0;
     VO2_max_basal      = 1.0;
     base_VO2_max       = 3.2;
-    int_exp_central    = 1.2327;
+    int_exp_central    = 1.2677;
     k_vo2_syn          = 0.0096;
     k_vo2_stretch      = 0.22;
     Km_dur_central     = 0.85;
