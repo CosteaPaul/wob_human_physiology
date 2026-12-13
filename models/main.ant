@@ -28,6 +28,12 @@ model BrooksLactateShuttle()
     // Global athlete mitochondrial biogenesis scalar:
     // Scales mitochondrial volume density uniformly across all muscles in the body.
     var athlete_mito_scale = 1.0;
+    M.global_mito_scale            := athlete_mito_scale;
+    M_legs.global_mito_scale       := athlete_mito_scale;
+    M_lower_back.global_mito_scale := athlete_mito_scale;
+    M_upper_back.global_mito_scale := athlete_mito_scale;
+    M_arms.global_mito_scale       := athlete_mito_scale;
+
     M_mito_scale            is M.mito_scale;
     M_legs_mito_scale       is M_legs.mito_scale;
     M_lower_back_mito_scale is M_lower_back.mito_scale;
@@ -75,6 +81,11 @@ model BrooksLactateShuttle()
     dem_upper_back is M_upper_back.O2_demand_unthrottled;
     dem_arms       is M_arms.O2_demand_unthrottled;
 
+    bas_legs       is M_legs.VO2_basal;
+    bas_lower_back is M_lower_back.VO2_basal;
+    bas_upper_back is M_upper_back.VO2_basal;
+    bas_arms       is M_arms.VO2_basal;
+
     B_lactate   is B.lactate;
     H_O2_demand is H.O2_demand_norm;
     H_lac_in    is H.blood_lac_in;
@@ -98,9 +109,10 @@ model BrooksLactateShuttle()
 
     var base_O2_sat := min(0.98, O2_sat_normox * FiO2_mod);
     var eff_VO2_cap := piecewise(VO2_max_fick, UseFickVO2max > 0.5, VO2_max_cap) * FiO2_mod;
+    var VO2_rest    := VO2_somatic_rest + c_atp_to_vo2 * (0.48 * bas_legs + 0.22 * bas_lower_back + 0.18 * bas_upper_back + 0.12 * bas_arms);
     var act_O2_dem  := c_atp_to_vo2 * base_O2_sat * (0.48 * dem_legs + 0.22 * dem_lower_back + 0.18 * dem_upper_back + 0.12 * dem_arms);
-    var raw_O2_dem  := VO2_somatic_rest + act_O2_dem;
-    var sys_O2_sat  := base_O2_sat / ((1.0 + (act_O2_dem / max(0.3, eff_VO2_cap - VO2_somatic_rest))^6)^(1.0 / 6.0));
+    var raw_O2_dem  := VO2_rest + act_O2_dem;
+    var sys_O2_sat  := base_O2_sat / ((1.0 + (act_O2_dem / max(0.3, eff_VO2_cap - VO2_rest))^6)^(1.0 / 6.0));
 
     M.O2_sys            := sys_O2_sat;
     M_legs.O2_sys       := sys_O2_sat;
@@ -109,8 +121,9 @@ model BrooksLactateShuttle()
     M_arms.O2_sys       := sys_O2_sat;
 
     var total_VO2_flux := VO2_somatic_rest + c_atp_to_vo2 * (0.48 * VO2_legs + 0.22 * VO2_lower_back + 0.18 * VO2_upper_back + 0.12 * VO2_arms);
-    H_O2_demand := max(raw_O2_dem, total_VO2_flux) / max(0.5, eff_VO2_cap);
-    H_lac_in    := B_lactate;
+    H_O2_demand    := max(0.0, max(raw_O2_dem, total_VO2_flux) - VO2_rest) / max(0.5, eff_VO2_cap - VO2_rest);
+    H.sv_in_vo2cap := UseFickVO2max;
+    H_lac_in       := B_lactate;
 
     // 5. Systemic Cell-to-Cell Lactate Shuttle
     //    Active muscles export interstitial lactate into blood; less-active muscles and
@@ -120,11 +133,11 @@ model BrooksLactateShuttle()
     Km_sys_lac      = 4.0;
     f_blood_to_musc = 0.28;
 
-    J_export_ref:     M.lactate            -> ; (k_mct4 / 0.16) * (M.lactate            - B.lactate);
-    J_out_legs:       M_legs.lactate       -> ; (k_mct4 / 0.16) * (M_legs.lactate       - B.lactate);
-    J_out_lower_back: M_lower_back.lactate -> ; (k_mct4 / 0.16) * (M_lower_back.lactate - B.lactate);
-    J_out_upper_back: M_upper_back.lactate -> ; (k_mct4 / 0.16) * (M_upper_back.lactate - B.lactate);
-    J_out_arms:       M_arms.lactate       -> ; (k_mct4 / 0.16) * (M_arms.lactate       - B.lactate);
+    J_export_ref:     M.lactate            -> ; (k_mct4 / M.f_interstitial)            * (M.lactate            - B.lactate);
+    J_out_legs:       M_legs.lactate       -> ; (k_mct4 / M_legs.f_interstitial)       * (M_legs.lactate       - B.lactate);
+    J_out_lower_back: M_lower_back.lactate -> ; (k_mct4 / M_lower_back.f_interstitial) * (M_lower_back.lactate - B.lactate);
+    J_out_upper_back: M_upper_back.lactate -> ; (k_mct4 / M_upper_back.f_interstitial) * (M_upper_back.lactate - B.lactate);
+    J_out_arms:       M_arms.lactate       -> ; (k_mct4 / M_arms.f_interstitial)       * (M_arms.lactate       - B.lactate);
     J_in_blood:       -> B.lactate; (k_mct4 / f_blood_to_musc) * (0.48 * (M_legs.lactate - B.lactate) + 0.22 * (M_lower_back.lactate - B.lactate) + 0.18 * (M_upper_back.lactate - B.lactate) + 0.12 * (M_arms.lactate - B.lactate));
     J_import:         B.lactate -> H.lactate; H_lac_mult * k_mct1 * B.lactate / (1.0 + B.lactate / Km_sys_lac);
 end

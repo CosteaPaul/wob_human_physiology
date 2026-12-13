@@ -33,9 +33,6 @@ def load_global_model(models_dir=None):
                 if not name.startswith("_") and name != "this":
                     try:
                         self[name] = value
-                        if name == "athlete_mito_scale":
-                            for _m in ("M", "M_legs", "M_lower_back", "M_upper_back", "M_arms"):
-                                self[f"{_m}_mito_scale"] = value
                         return
                     except Exception:
                         pass

@@ -33,7 +33,7 @@ _BIOPHYSICAL_SPECS = (
     ("V_gly_max", tuple(f"{m}_{p}_V_gly_max" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 22.0, 22.0, 4.0),
     ("Km_ADP_gly", tuple(f"{m}_{p}_Km_ADP_gly" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 0.065, 0.070, 0.020),
     ("Ki_lac_gly", tuple(f"{m}_{p}_Ki_lac_gly" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 26.0, 26.0, 3.0),
-    ("k_lac_ox", tuple(f"{m}_{p}_k_lac_ox" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 0.37, 0.25, 0.06),
+    ("k_lac_ox", tuple(f"{m}_{p}_k_lac_ox" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 0.28, 0.25, 0.06),
     ("Km_MCT1", tuple(f"{m}_Km_MCT1" for m in _ALL_MUSCLE_MODULES), 4.4, 4.4, 0.6),
     ("Km_MCT4", tuple(f"{m}_Km_MCT4" for m in _ALL_MUSCLE_MODULES), 28.0, 28.0, 3.5),
     ("f_interstitial", tuple(f"{m}_f_interstitial" for m in _ALL_MUSCLE_MODULES), 0.16, 0.16, 0.025),

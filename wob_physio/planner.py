@@ -22,6 +22,7 @@ from wob_physio.priors import resolve_prior
 from wob_physio.training import (
     TrainingPhase,
     TrainingProgram,
+    _reset_roadrunner_pristine,
     resolve_initial_state,
     sample_adaptation_parameter_overrides,
     simulate_training_program,
@@ -1027,7 +1028,7 @@ def run_plan_mc_uncertainty(
             f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
             f"M_{seg}_k_aero_neural",
         ])
-    r.resetToOrigin()
+    _reset_roadrunner_pristine(r)
     base_defaults = {k: float(r[k]) for k in param_keys}
 
     total_weeks = int(plan.constraints.total_weeks)
@@ -1180,7 +1181,7 @@ def run_pareto_mc_uncertainty(
             f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
             f"M_{seg}_k_aero_neural",
         ])
-    r.resetToOrigin()
+    _reset_roadrunner_pristine(r)
     base_defaults = {k: float(r[k]) for k in param_keys}
     base_ot_clear = base_defaults["k_ot_clear"]
 
