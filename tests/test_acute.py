@@ -50,6 +50,19 @@ def test_whole_cost_increases_with_drive_only_for_mixed_phenotypes():
         assert costs[-1] == pytest.approx(slow * 9.5 + (1 - slow) * 48)
 
 
+def test_whole_force_tracks_phosphorylation_at_fixed_drive_and_phosphate():
+    r = load_global_model()
+    r["M_legs_UseDirectDrive"] = 1
+    r["M_legs_u_direct"] = 1
+    r["M_legs_Whole_Pi"] = 12
+    r["M_legs_Whole_ADP"] = 0.06
+    depleted = r["M_legs_Force_norm"]
+    r["M_legs_Whole_ADP"] = 0.03
+    assert 0 < depleted < r["M_legs_Force_norm"] < 1
+    r["M_legs_Whole_ATP"] = 0
+    assert r["M_legs_Force_norm"] == 0
+
+
 def test_whole_glycogen_yield_and_non_pyruvate_respiration():
     r = load_global_model()
     r["M_legs_Whole_ADP"] = 0.06
@@ -60,6 +73,82 @@ def test_whole_glycogen_yield_and_non_pyruvate_respiration():
     assert r["M_legs_Whole_j_mito_act"] > 0
     r["GlobalPower"] = 0
     assert r["M_legs_Whole_J_gly_ATP"] == 0
+
+
+def test_mrs_baseline_preserves_resting_equilibrium_across_session_reset():
+    r = load_session_model(closed_loop=True)
+    r.simulate(0, 1, 2)
+    r.resetAll()
+    r["GlobalPower"] = 0
+    pcr, pi, atp = (r[f"M_legs_{name}_total"] for name in ("PCr", "Pi", "ATP"))
+    assert 3.81 <= pcr / atp <= 5.80
+    assert 0.33 <= pi / atp <= 0.60
+    assert 0.09 <= pi / pcr <= 0.13
+    assert 32 <= pcr + r["M_legs_Whole_Cr"] <= 43
+    assert r["M_legs_Whole_J_CK"] == pytest.approx(0)
+    r.simulate(0, 5, 2)
+    assert r["M_legs_PCr_total"] == pytest.approx(pcr)
+    assert r["M_legs_Pi_total"] == pytest.approx(pi)
+
+
+@pytest.mark.parametrize(("mrs_baseline", "target"), [(False, 129), (True, 158)])
+def test_closed_loop_compensates_then_reports_local_failure(mrs_baseline, target):
+    r = load_session_model(closed_loop=True, mrs_baseline=mrs_baseline)
+    r.resetAll()
+    r["UseSegmentPowers"] = 1
+    for seg in ("lower_back", "upper_back", "arms"):
+        r[f"P_{seg}"] = 0
+    r["P_legs"] = target
+    drive = r["M_legs_drive"]
+    cost = r["M_legs_Whole_J_ATPase"] + r["M_legs_Whole_J_pump_ATP"]
+    r.simulate(0, 1, 2)
+    assert drive < r["M_legs_drive"] < 1
+    assert r["supported_power_W"] == pytest.approx(target)
+    assert r["M_legs_Whole_J_ATPase"] + r["M_legs_Whole_J_pump_ATP"] > cost
+    r.simulate(1, 15, 2)
+    assert r["M_legs_drive"] == 1
+    assert 0 < r["M_legs_shortfall_W"] < target
+    assert r["supported_power_W"] + r["M_legs_shortfall_W"] == pytest.approx(target)
+    work_cost = r["M_legs_Whole_J_myosin"]
+    r["P_legs"] = 300
+    assert r["M_legs_Whole_J_myosin"] == pytest.approx(work_cost)
+
+
+def test_closed_loop_sustains_moderate_load_despite_lactate_accumulation():
+    r = load_global_model(closed_loop=True)
+    r["UseSegmentPowers"] = 1
+    for seg in ("lower_back", "upper_back", "arms"):
+        r[f"P_{seg}"] = 0
+    r["P_legs"] = 100
+    trace = np.asarray(r.simulate(0, 15, 181, ["M_legs_delivered_W", "M_legs_Lac_intra"]))
+    assert trace[-1, 1] > trace[0, 1]
+    assert np.allclose(trace[:, 0], 100)
+    drive = r["M_legs_drive"]
+    r["M_legs_Lac_intra"] = 20
+    assert r["M_legs_drive"] == pytest.approx(drive)
+    r["M_legs_Whole_ADP"] *= 2
+    assert r["M_legs_drive"] > drive
+
+
+def test_closed_loop_direct_drive_preserves_tension_without_work():
+    r = load_global_model(closed_loop=True)
+    r["M_legs_UseDirectDrive"] = 1
+    r["M_legs_u_direct"] = 0.5
+    r["GlobalPower"] = 0
+    pump = r["M_legs_Whole_J_pump_ATP"]
+    tension = r["M_legs_Whole_J_myosin"]
+    assert pump > 0 and tension > 0
+    assert pump / (pump + tension) == pytest.approx(r["M_legs_Whole_activation_share"])
+    r["GlobalPower"] = 450
+    assert r["M_legs_drive"] == 0.5
+    assert r["M_legs_delivered_W"] == pytest.approx(0.5 * r["M_legs_EffectiveMaxPower"])
+    assert r["M_legs_Whole_J_pump_ATP"] == pytest.approx(pump)
+    dynamic = pump + r["M_legs_Whole_J_myosin"]
+    assert dynamic == pytest.approx(0.5 * r["M_legs_active_cost"])
+    assert (pump + tension) / dynamic == pytest.approx(0.0202 / 0.0333)
+    r["M_legs_Whole_shortening_fraction"] = 1
+    assert r["M_legs_delivered_W"] == 0
+    assert r["M_legs_Whole_J_myosin"] == 0
 
 
 def test_energy_budget_uses_only_contractile_cost_and_local_work():

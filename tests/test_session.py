@@ -99,6 +99,15 @@ def test_net_impulses_recovery_and_equal_work_intervals():
     assert not np.isclose(steady["M_legs_Whole_S_cell_biogen"], sprint["M_legs_Whole_S_cell_biogen"])
 
 
+def test_isolated_leg_work_draws_only_on_leg_share_of_systemic_glycogen():
+    model = load_adaptation_model()
+    model["P_legs"] = model["M_legs_base_MaxPower"]
+    for seg in ("lower_back", "upper_back", "arms"):
+        model[f"P_{seg}"] = 0
+    assert model["legs_GlycoFlux"] > 0
+    assert model["Active_GlycoFlux"] == pytest.approx(model["legs_w_mass"] * model["legs_GlycoFlux"])
+
+
 def test_interval_feedback_and_rest_transition():
     program = TrainingProgram.from_dict({"phases": [
         dict(weeks=2/7, work_sec=20, rest_sec=10, reps=8, power_watts=400,

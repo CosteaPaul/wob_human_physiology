@@ -133,7 +133,7 @@ model AdaptationMuscleModule()
     Km_ros_scav    = 0.002;
 
     Cap_ratio   = 1.0;
-    k_cap_syn   = 0.0118;
+    k_cap_syn   = 0.015;
     k_cap_decay = 0.0080;
 
     // Intrinsic respiratory quality Q_mito separates fast reversible oxidative impairment from
@@ -376,7 +376,8 @@ model AthleteAdaptationModel()
     theta_ot_catabolic = 0.35;
     eps_smooth         = 0.02;
 
-    var Active_GlycoFlux := (max(0.0, P_legs) * legs_GlycoFlux + max(0.0, P_lower_back) * lower_back_GlycoFlux + max(0.0, P_upper_back) * upper_back_GlycoFlux + max(0.0, P_arms) * arms_GlycoFlux) / max(1.0, P_total);
+    // Local flux already includes activation. Weight by tissue mass as in the acute session integral.
+    var Active_GlycoFlux := legs_w_mass * legs_GlycoFlux + lower_back_w_mass * lower_back_GlycoFlux + upper_back_w_mass * upper_back_GlycoFlux + arms_w_mass * arms_GlycoFlux;
     // Fractional glycolytic capacity is a substrate demand proxy, not grams of glycogen.
     var glycolytic_dose = 0.0;
     var glyc_burn := c_cho_fast * ((1.0 - direct_session) * dur_norm_global * Active_GlycoFlux + glycolytic_dose);
@@ -445,7 +446,7 @@ model AthleteAdaptationModel()
     HR_rest'        = -k_hr_rest_adapt * max(0.0, HR_rest - 42.0) * submax_central_drive * Systemic_Adaptation_Eff + k_hr_rest_decay * (HR_rest_basal - HR_rest);
 
     // Post-exercise repair heat dissipated overnight elevates sleeping HR, fragments sleep continuity, and delays sleep onset
-    f_noct_repair   = 0.14;
+    f_noct_repair   = 0.17;
     k_heat_tau      = 0.70;
     k_hr_sleep_heat = 1.45;
     Sleep_eff_base  = 0.88;

@@ -27,8 +27,15 @@ def get_models_dir() -> Path:
 
 
 def load_global_model(models_dir=None, *, reduced_activation: bool | None = None,
-                      energy_budget: bool = False, compressed: bool = True):
-    """Load the minute-scale model. Compressed mode instantiates one cell per muscle."""
+                      energy_budget: bool = False, compressed: bool = True,
+                      closed_loop: bool = False, mrs_baseline: bool | None = None):
+    """Load acute physiology. Closed-loop runs default to the MRS resting pools."""
+    if mrs_baseline is None:
+        mrs_baseline = closed_loop
+    if mrs_baseline and not compressed:
+        raise ValueError("The MRS baseline requires compressed muscle")
+    if closed_loop and (not compressed or energy_budget):
+        raise ValueError("Closed-loop power requires compressed muscle without the energy budget")
     if reduced_activation is None:
         reduced_activation = compressed or energy_budget or _ACTIVATION == "reduced"
     if compressed and not reduced_activation:
@@ -62,6 +69,11 @@ def load_global_model(models_dir=None, *, reduced_activation: bool | None = None
             r["init(UseReducedActivation)"] = 1.0
             if energy_budget:
                 r["init(UseEnergyBudget)"] = 1.0
+            for muscle in ("M", *(f"M_{seg}" for seg in SEGMENTS)):
+                if closed_loop:
+                    r[f"init({muscle}_closed_loop)"] = 1.0
+                if mrs_baseline:
+                    r[f"init({muscle}_Whole_mrs_baseline)"] = 1.0
         cls = type(r)
         if not getattr(cls, "_safe_setattr_installed", False):
             orig_setattr = cls.__setattr__

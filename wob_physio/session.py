@@ -10,10 +10,11 @@ from wob_physio.model import SEGMENTS, load_global_model, muscle_pools
 
 def load_session_model(extra_outputs: Sequence[str] = (), *, measured_serca: bool = False,
                        reduced_activation: bool | None = None, energy_budget: bool = False,
-                       compressed: bool = True):
+                       compressed: bool = True, closed_loop: bool = False,
+                       mrs_baseline: bool | None = None):
     """Add CVODE quadratures only to the session runner, not to acute MC or MuJoCo."""
     model = load_global_model(reduced_activation=reduced_activation, energy_budget=energy_budget,
-                              compressed=compressed)
+                              compressed=compressed, closed_loop=closed_loop, mrs_baseline=mrs_baseline)
     signals = (
         "total_VO2_flux", "HR",
         *(f"M_{seg}_{pool}_{signal}"

@@ -53,8 +53,17 @@ reference sweep: approximately 205 W at 2 mM, 252 W at 4 mM and 296 W at
 not a measured critical power. The surrogate uses the change in fractional
 glycolysis from LT1 to peak and scales peak net ROS by the fraction of the
 severe power range traversed. These are approximations, not measured
-glycogen depletion or oxidant exposure. The planner is experimental; even
+glycogen depletion or oxidant exposure. Both paths weight local glycolytic
+demand by tissue mass, not by the fraction of external power produced.
+The planner is experimental; even
 the best candidate can predict a loss of fitness.
+
+Calibration notes: `k_cap_syn` (0.015/day) was adjusted against six-week
+capillary growth and cross-checked against trained cycling outcomes.
+`f_noct_repair` (0.17) jointly fits the two sleep changes in each of the
+Killer and Hausswirth overload protocols by minimizing squared residuals
+divided by squared interval half-widths. These are calibration data, not
+independent validation. The protocols approximate the original workloads.
 
 ## Experimental direct session coupling
 
@@ -106,7 +115,13 @@ The reduced loader fixes free and stored calcium as boundary species.
 Their values and `a_Ca` are not predictions.
 `activation` is bounded neural drive for force, PDH, NOX2 and biogenesis.
 Linear recruitment is a hypothesis, not a single-fibre calcium dose response.
-Force retains phosphate and lactate-surrogate fatigue. Myosin retains the
+Whole-muscle force falls with the ATP hydrolysis reaction quotient
+`ADP * Pi / ATP` above rest and with the lactate surrogate for acidosis.
+The half-force quotient uses the original phosphate midpoint at reference
+creatine kinase equilibrium, not the current creatine pool size. This
+lets creatine loading spare force when it reduces ADP despite higher Pi.
+It is an effective force law, not a calculation of ATP free energy.
+Paired force retains its phosphate-only energetic term. Myosin retains the
 weaker legacy phosphate suppression; activation cost has no such suppression.
 Both active costs retain ATP availability protection. Total hydrolysis is
 `J_ATPase` (basal + myosin) plus `J_pump_ATP` (effective activation cost,
@@ -121,7 +136,7 @@ fibres at 20 C. Their transfer to exercise and the mixed fast pool is unverified
 `M_legs_Whole_shortening_fraction` (likewise other muscles) is concentric speed
 divided by unloaded speed. Watts alone leave it unspecified: zero means
 no extra velocity correction, not that cycling is isometric. For `v` in
-[0,1], force scales by `(1-v)/(1+v/0.25)` and myosin cost by `1+v`.
+[0,1], force scales by `(1-v)/(1+v/0.25)` and open-loop myosin cost by `1+v`.
 [Human fibre experiments](https://pubmed.ncbi.nlm.nih.gov/10920025/) support
 the increasing ATP cost, not these provisional slope and curvature values.
 Do not stack these corrections with external force or cadence corrections.
@@ -131,6 +146,49 @@ PCr rose from 0.60 to 14.46 mM, but seven-day leg mitochondrial quality
 still fell to 0.53. The reduced model misses the continuous vs sprint
 biopsy contrast and regresses on sprint ATP and critical-power PCr.
 Keep it experimental; commanded power is still not achieved power.
+
+### Experimental fixed-cadence power control
+
+Use `load_global_model(closed_loop=True)` or `load_session_model(closed_loop=True)`
+with the compressed model, not `energy_budget=True`. The planner and default
+acute simulations retain the original open-loop calibration.
+
+Closed-loop runs default to 31 mM PCr and 3.41 mM Pi at 8 mM ATP.
+For either compressed loader, set `mrs_baseline=True` or `False` to choose
+these pools or the older 26/2 mM pools independently of power control.
+The same reference is applied to all segments, not measured separately.
+With Cr/PCr = 0.375 at CK equilibrium, the [thigh MRS ranges](https://pmc.ncbi.nlm.nih.gov/articles/PMC8243949/table/nbm4246-tbl-0002/)
+and the [creatine study](https://doi.org/10.1152/ajpendo.1996.271.1.E31)
+screen of 32-43 mM total creatine jointly allow PCr of 30.48-31.27 mM.
+Use 31 mM and the mean Pi/PCr ratio of 0.11 as calibration, not individual
+measurements. The resulting 42.625 mM total creatine is conserved.
+
+At fixed reference cadence, available watts equal fresh segment capacity
+times fatigue and velocity factors. Drive rises to demand / available watts,
+capped at one. Direct drive bypasses compensation. `M_legs_delivered_W` is
+limited by both the request and recruited capacity; `M_legs_shortfall_W`
+reports unmet demand. In this mode `supported_power_W` sums delivered watts
+over the four segments. Include it in session `extra_outputs` for traces.
+
+Unlike open loop, force reserve is `1 / (1 + max(0, Q/Q_rest - 1) / 47)`
+for `Q = ADP * Pi / ATP`. The half-force scale is calibrated from the
+[maximal knee-extension trial](https://doi.org/10.1113/expphysiol.2010.052688)
+using end PCr and Pi at assumed CK equilibrium. Lactate still affects
+metabolism but is not a separate force multiplier. The calibration does
+not predict the end metabolites: a forward isometric replay retains too
+much PCr and force. Transfer to dynamic exercise is experimental.
+
+At matched fresh force, the isometric share `s = 0.0202 / 0.0333` comes
+from the [isometric and shortening energy/force-time slopes](https://doi.org/10.1242/jeb.114512).
+Transferring this hand-muscle ratio to other muscles and reference speeds
+is provisional. For activation fraction `a` of isometric ATP, the active
+cost multiplier is `s*a*drive + s*(1-a)*Force_norm + (1-s)*delivered_W/EffectiveMaxPower`.
+Thus a static hold costs both activation and tension ATP. Fresh reference
+cycling retains the original total. Delivered work replaces the open-loop
+shortening surcharge; neither velocity nor Pi is charged a second time.
+This is not a calibrated efficiency or endurance prediction: the
+controller can saturate early, and continuing a simulation after failure
+is **not** equivalent to completing a constant-power protocol.
 
 ### ATP and mechanical demand audit
 

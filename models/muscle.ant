@@ -24,9 +24,13 @@ model MuscleCell()
     ADP_rest = 0.015;
     ATP      = 8.0;
     ADP      = 0.015;
-    Pi       = 2.0;
-    PCr      = 26.0;
-    Cr       = 9.75;
+    var mrs_baseline = 0;
+    PCr_rest = piecewise(31, mrs_baseline > 0.5, 26);
+    Pi_rest  = piecewise(0.11 * PCr_rest, mrs_baseline > 0.5, 2);
+    Cr_rest  = PCr_rest * k_ck_f * ADP_rest / (k_ck_r * 8);
+    Pi       = Pi_rest;
+    PCr      = PCr_rest;
+    Cr       = Cr_rest;
     Ca       = 0.00005;
     Ca_SR    = 1.5;
     lactate  = 1.0;
@@ -68,14 +72,15 @@ model MuscleCell()
     J_buffer: Ca -> ; (J_Ca_release - J_SERCA) * beta_Ca / (1 + beta_Ca);
 
     // 2. Cytoplasmic Cross-Bridge Fatigue (Pi + H+/Lactate)
-    Pi_rest  = 2.0;
     lac_rest = 1.0;
     Ki_Pi    = 13.5;
     Ki_H     = 9.0;
 
     var f_Pi      := 1.0 / (1.0 + (max(0, Pi - Pi_rest) / Ki_Pi)^3);
     var f_H       := 1.0 / (1.0 + (max(0, lactate - lac_rest) / Ki_H)^2);
-    var f_fatigue := f_Pi * f_H;
+    var force_reserve = 1;
+    // In power control, lactate affects fuel fluxes, not force a second time.
+    var f_fatigue := force_reserve * piecewise(1, closed_loop > 0.5, f_H);
     // Concentric velocity as a fraction of this pool's unloaded speed.
     var shortening_fraction = 0.0;
     hill_curvature = 0.25;
@@ -90,9 +95,17 @@ model MuscleCell()
     var f_atp := ((1.0 + (K_ATP_rig / 8.0)^4) * (ATP^4)) / (ATP^4 + K_ATP_rig^4);
     // Partition the reference active ATP budget, excluding basal turnover.
     activation_share = 51 / (51 + 46);
-    var cost_share := reduced_activation * activation_share;
+    var closed_loop = 0;
+    var work_fraction = 0;
+    // Activation is part of the isometric cost, not an extra charge on top of it.
+    isometric_share = 0.0202 / 0.0333;
+    var cost_share := reduced_activation * activation_share * piecewise(isometric_share, closed_loop > 0.5, 1);
     var J_basal := k_basal * (ATP / (ATP + 0.5));
-    var J_myosin := activation * (0.28 + 0.72 * f_Pi) * k_ATPase * f_atp * (1 - cost_share) * (1 + shortening_cost * v_rel);
+    var tension_load := (isometric_share - cost_share) * f_force;
+    var work_load := (1 - isometric_share) * work_fraction;
+    var open_load := activation * (0.28 + 0.72 * f_Pi) * (1 - cost_share) * (1 + shortening_cost * v_rel);
+    var contractile_load := piecewise(tension_load + work_load, closed_loop > 0.5, open_load);
+    var J_myosin := contractile_load * k_ATPase * f_atp;
     J_ATPase: ATP -> ADP + Pi; J_basal + J_myosin;
     J_pump_ATP: ATP -> ADP + Pi; activation * k_ATPase * f_atp * cost_share + piecewise(0.5 * J_SERCA, measured_serca > 0.5, 0);
 
@@ -100,6 +113,17 @@ model MuscleCell()
     k_ck_f = 800.0;
     k_ck_r = 4.0;
     J_CK: PCr + ADP -> Cr + ATP; k_ck_f * PCr * ADP - k_ck_r * Cr * ATP;
+
+    // Map the phosphate midpoint to ADP*Pi/ATP at reference CK equilibrium.
+    // The reference stays fixed when the measured creatine pool changes.
+    var ck_ratio := k_ck_r / k_ck_f;
+    var q_rest := ck_ratio * Cr_rest * Pi_rest / PCr_rest;
+    var q_half := ck_ratio * (Cr_rest + Ki_Pi) * (Pi_rest + Ki_Pi) / max(1e-6, PCr_rest - Ki_Pi);
+    var q_excess := max(0, ADP * Pi - q_rest * ATP);
+    // Half force at this fractional rise in ADP*Pi/ATP above rest.
+    q_half_excess = 47;
+    var q_scale := piecewise(q_half_excess * q_rest, closed_loop > 0.5, q_half - q_rest) * max(0, ATP);
+    var f_energy := q_scale / max(1e-12, q_scale + q_excess);
 
     // 5. Mitochondrial Oxidative Phosphorylation (second-order [ADP] + PDH acetyl-CoA inertia)1.08 ± 0.01 
     v_mito_unit = 14.0;
@@ -191,6 +215,8 @@ model PairedMuscleModule()
     Fast_f_fatigue  is Fast.f_fatigue;
     Slow_f_Pi       is Slow.f_Pi;
     Fast_f_Pi       is Fast.f_Pi;
+    Slow.force_reserve := Slow_f_Pi;
+    Fast.force_reserve := Fast_f_Pi;
     Slow_f_force    is Slow.f_force;
     Fast_f_force    is Fast.f_force;
     Slow_J_myosin   is Slow.J_myosin;
@@ -353,9 +379,19 @@ model MuscleModule()
     var energy_budget = 0;
     var watts_per_mM_min = 0;
     var EffectiveMaxPower := MaxPower * Whole_A_CSA;
-    var u_mech := min(1, max(0, Power / max(1, EffectiveMaxPower)));
+    var closed_loop = 0;
+    Whole.closed_loop := closed_loop;
+    Whole_f_velocity is Whole.f_velocity;
+    // At fixed cadence, force reserve scales the power ceiling, not the requested watts.
+    var available_W := max(0, EffectiveMaxPower) * Whole_f_fatigue * Whole_f_velocity;
+    var demand_W := max(0, Power);
+    var required_drive := demand_W / max(1e-12, available_W);
+    var u_mech := min(1, piecewise(required_drive, closed_loop > 0.5, demand_W / max(1, EffectiveMaxPower)));
     var drive := piecewise(min(1, max(0, u_direct)), UseDirectDrive > 0.5, u_mech);
     Whole.u_drive := drive;
+    var delivered_W := min(demand_W, drive * available_W);
+    var shortfall_W := demand_W - delivered_W;
+    Whole.work_fraction := delivered_W / max(1e-12, EffectiveMaxPower);
     var UseLocalO2 = 0;
     var O2_avail = 0.8;
     Whole.O2_sat := piecewise(O2_avail, UseLocalO2 > 0.5, O2_sys);
@@ -388,6 +424,8 @@ model MuscleModule()
     Whole_Pi is Whole.Pi;
     Whole_ATP is Whole.ATP;
     Whole_ADP is Whole.ADP;
+    Whole_f_energy is Whole.f_energy;
+    Whole.force_reserve := Whole_f_energy;
     var PCr_total := Whole_PCr;
     var Pi_total := Whole_Pi;
     var ATP_total := Whole_ATP;
@@ -415,5 +453,5 @@ model MuscleModule()
     var VO2_flux := Whole_N_mito * Whole_j_mito;
     var VO2_basal := Whole_N_mito * Whole_j_basal_eq;
     var O2_demand_unthrottled := Whole_N_mito * Whole_j_mito_act;
-    var supported_W := min(max(0, Power), watts_per_mM_min * Whole_J_myosin);
+    var supported_W := piecewise(delivered_W, closed_loop > 0.5, min(demand_W, watts_per_mM_min * Whole_J_myosin));
 end
