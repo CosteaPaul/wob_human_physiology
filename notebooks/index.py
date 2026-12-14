@@ -23,7 +23,7 @@ def _():
     from wob_physio import load_global_model, load_model_priors
 
     r_global = load_global_model()
-    r_global.timeCourseSelections = ["time", "[B_lactate]", "HR", "[M_legs_Fast_PCr]", "[M_legs_Slow_PCr]"]
+    r_global.timeCourseSelections = ["time", "[B_lactate]", "HR", "M_legs_PCr_total"]
     sandbox_url = os.getenv("WOB_SANDBOX_URL", "").strip()
     return alt, load_model_priors, mo, np, os, pd, r_global, sandbox_url
 
@@ -83,7 +83,7 @@ def _(alt, mo, pd, r_global, ui_minutes, ui_mito, ui_power):
     r_global.athlete_mito_scale = float(ui_mito.value)
     r_global.GlobalPower = float(ui_power.value)
     _sim = r_global.simulate(0.0, float(ui_minutes.value), 120)
-    _df = pd.DataFrame(_sim, columns=["Time (min)", "Blood Lactate (mM)", "Heart Rate (bpm)", "Fast-Pool PCr (mM)", "Slow-Pool PCr (mM)"])
+    _df = pd.DataFrame(_sim, columns=["Time (min)", "Blood Lactate (mM)", "Heart Rate (bpm)", "PCr (mM)"])
 
     _c_lac = (
         alt.Chart(_df)
@@ -91,19 +91,18 @@ def _(alt, mo, pd, r_global, ui_minutes, ui_mito, ui_power):
         .encode(x="Time (min):Q", y=alt.Y("Blood Lactate (mM):Q", scale=alt.Scale(zero=True)))
         .properties(width=420, height=210, title="Systemic Blood Lactate (mM)")
     )
-    _pcr_df = _df.melt(id_vars="Time (min)", value_vars=["Slow-Pool PCr (mM)", "Fast-Pool PCr (mM)"], var_name="Pool", value_name="PCr (mM)")
     _c_pcr = (
-        alt.Chart(_pcr_df)
+        alt.Chart(_df)
         .mark_line(strokeWidth=2.5)
-        .encode(x="Time (min):Q", y="PCr (mM):Q", color="Pool:N")
-        .properties(width=420, height=210, title="Quadriceps Slow vs. Fast Fiber PCr Depletion")
+        .encode(x="Time (min):Q", y="PCr (mM):Q")
+        .properties(width=420, height=210, title="Quadriceps PCr Depletion")
     )
 
     mo.vstack([
         mo.hstack([
             mo.stat(label="End Blood Lactate", value=f"{_df['Blood Lactate (mM)'].iloc[-1]:.2f} mM", bordered=True),
             mo.stat(label="End Heart Rate", value=f"{_df['Heart Rate (bpm)'].iloc[-1]:.0f} bpm", bordered=True),
-            mo.stat(label="End Fast-Pool PCr", value=f"{_df['Fast-Pool PCr (mM)'].iloc[-1]:.1f} mM", bordered=True),
+            mo.stat(label="End Quadriceps PCr", value=f"{_df['PCr (mM)'].iloc[-1]:.1f} mM", bordered=True),
         ], widths="equal", gap=1.0),
         alt.hconcat(_c_lac, _c_pcr),
     ])

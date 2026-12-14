@@ -15,6 +15,23 @@ from wob_physio.model import load_global_model
 from wob_physio.priors import PooledPrior
 
 
+def contraction_atp_rate(*, tension_cost_w: float, positive_work_w: float,
+                         atp_j_per_mmol: float, work_cost: float = 1.0,
+                         basal_mmol_s: float = 0.0) -> float:
+    """Mean ATP demand (mmol/s) for measured mechanics, not commanded watts.
+
+    Tension cost is k_F times mean active force, including activation. This
+    product can be constrained even if force itself is unavailable. Supply
+    positive work per second, not net work over a shortening/return cycle.
+    """
+    terms = (tension_cost_w, positive_work_w, work_cost, basal_mmol_s)
+    if not all(np.isfinite(x) and x >= 0 for x in terms):
+        raise ValueError("Contraction costs and positive work must be finite and nonnegative")
+    if not np.isfinite(atp_j_per_mmol) or atp_j_per_mmol <= 0:
+        raise ValueError("ATP free energy magnitude must be finite and positive")
+    return basal_mmol_s + (tension_cost_w + work_cost * positive_work_w) / atp_j_per_mmol
+
+
 ACUTE_OUTPUTS = (
     "[B_lactate]",
     "M_legs_PCr_total",
@@ -148,6 +165,7 @@ def sample_biophysical_prior(
     n: int,
     center: str = "model",
     seed: int = 42,
+    *, compressed: bool = True,
 ) -> Dict[str, np.ndarray]:
     """Sample shared cellular/transport biophysical constants from published SEs.
 
@@ -168,6 +186,8 @@ def sample_biophysical_prior(
             vals = np.clip(vals, 0.50, 0.96)
         else:
             vals = np.clip(vals, 0.25 * mu, 2.5 * mu)
+        if compressed and "_Slow_" in targets[0]:
+            targets = tuple(f"{muscle}_Whole_{name}" for muscle in _ALL_MUSCLE_MODULES)
         for target in targets:
             draws[target] = vals.copy()
     return draws
@@ -465,6 +485,7 @@ def simulate_acute_mc(
     observations: Sequence[AcuteObservation] = (),
     measurement_sd: Optional[Mapping[str, float]] = None,
     seed: int = 42,
+    *, compressed: bool = True,
 ) -> Dict:
     """Simulate joint model-parameter draws and optionally condition on step observations.
 
@@ -519,7 +540,7 @@ def simulate_acute_mc(
         if key not in ACUTE_OUTPUTS or not np.isfinite(sd) or sd < 0:
             raise ValueError(f"Invalid measurement SD for {key}")
 
-    model = load_global_model()
+    model = load_global_model(compressed=compressed)
     rest_hr = samples.get("H_HR_rest", np.full(n, float(model["H_HR_rest"])))
     max_hr = samples.get("H_HR_max", np.full(n, float(model["H_HR_max"])))
     if np.any(max_hr <= rest_hr):

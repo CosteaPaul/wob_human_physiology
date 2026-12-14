@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
-from wob_physio.model import SEGMENTS, load_adaptation_model, load_global_model
+from wob_physio.model import SEGMENTS, load_adaptation_model, load_global_model, muscle_pools
+from wob_physio.acute import AcuteStep
+from wob_physio.session import integrate_session, load_session_model
 
 if TYPE_CHECKING:
     from utils.athlete_twin import AthleteProfile
@@ -116,6 +118,7 @@ def resolve_initial_state(
     athlete: Optional[Any] = None,
     overrides: Optional[Dict[str, float]] = None,
     fitness_z: Optional[float] = None,
+    *, compressed: bool = True,
 ) -> Dict[str, float]:
     """Build a complete initial state dictionary for ``models/adaptation.ant`` from a
     continuous ``fitness_z`` (or legacy cohort category ``'sedentary'``, ``'untrained'``,
@@ -162,14 +165,12 @@ def resolve_initial_state(
                 # mito_scale_<seg> is mitochondrial volume density Vv_mito = V_mito / A_CSA
                 v_m = float(m_attr) * csa
                 cap = 1.0 + 0.65 * (float(m_attr) - 1.0)
-        state[f"M_{seg}_Slow_V_mito"] = v_m
-        state[f"M_{seg}_Fast_V_mito"] = v_m
-        state[f"M_{seg}_Slow_V_mito_basal"] = csa
-        state[f"M_{seg}_Fast_V_mito_basal"] = csa
-        state[f"M_{seg}_Slow_A_CSA"] = csa
-        state[f"M_{seg}_Fast_A_CSA"] = csa
-        state[f"M_{seg}_Slow_A_CSA_basal"] = csa
-        state[f"M_{seg}_Fast_A_CSA_basal"] = csa
+        for pool in muscle_pools(compressed):
+            prefix = f"M_{seg}_{pool}_"
+            state[prefix + "V_mito"] = v_m
+            state[prefix + "V_mito_basal"] = csa
+            state[prefix + "A_CSA"] = csa
+            state[prefix + "A_CSA_basal"] = csa
         state[f"M_{seg}_Cap_ratio"] = cap
         q_basal = float(preset.get("Q_mito", 1.0))
         state[f"{seg}_Q_mito"] = q_basal
@@ -200,6 +201,10 @@ def resolve_initial_state(
 
     if overrides:
         for k, v in overrides.items():
+            if compressed and ("_Slow_" in k or "_Fast_" in k) and "_base_" not in k:
+                raise ValueError(f"Use whole-muscle inputs instead of {k} in compressed mode")
+            if compressed and k.endswith("_alpha_slow") and not 0 <= float(v) <= 1:
+                raise ValueError(f"{k} must be a fraction in [0, 1]")
             state[k] = float(v)
     if "VO2_max_basal" not in (overrides or {}):
         v0 = float(state["VO2_max_scale"])
@@ -252,6 +257,32 @@ class TrainingPhase:
     antioxidant_supp: float = 0.0
     energy_intake_delta_kcal: float = 0.0
     power_watts: Optional[float] = None
+    direct_session: bool = False
+    work_sec: Optional[float] = None
+    rest_sec: Optional[float] = None
+    reps: Optional[int] = None
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.direct_session, bool):
+            raise ValueError("direct_session must be a boolean")
+        if self.work_sec is None and self.rest_sec is None and self.reps is None:
+            return
+        if (self.work_sec is None or not np.isfinite(self.work_sec) or self.work_sec <= 0
+                or self.rest_sec is None or not np.isfinite(self.rest_sec) or self.rest_sec < 0
+                or type(self.reps) is not int or self.reps < 1):
+            raise ValueError("Intervals require positive work_sec, nonnegative rest_sec and integer reps >= 1")
+        self.direct_session = True
+
+    def session_steps(self, power_w: float) -> List[AcuteStep]:
+        if self.work_sec is None:
+            return [AcuteStep(power_w, self.aerobic_duration_min)]
+        assert self.reps is not None and self.rest_sec is not None
+        steps = []
+        for i in range(self.reps):
+            if i and self.rest_sec:
+                steps.append(AcuteStep(0.0, self.rest_sec / 60.0))
+            steps.append(AcuteStep(power_w, self.work_sec / 60.0))
+        return steps
 
     @property
     def duration_days(self) -> float:
@@ -303,6 +334,10 @@ class TrainingProgram:
                     p.get("energy_intake_delta_kcal", spec.get("energy_intake_delta_kcal", 0.0))
                 ),
                 power_watts=(float(p["power_watts"]) if p.get("power_watts") is not None else None),
+                direct_session=p.get("direct_session", False),
+                work_sec=p.get("work_sec"),
+                rest_sec=p.get("rest_sec"),
+                reps=p.get("reps"),
             )
             for i, p in enumerate(spec.get("phases", []))
         ]
@@ -378,6 +413,58 @@ _DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
 )
 
 
+def _prepare_session(slow, fast, phase: TrainingPhase) -> None:
+    if slow._compressed != fast._compressed:
+        raise ValueError("Acute and training muscle layouts must match")
+    pools = muscle_pools(slow._compressed)
+    state = {key: float(slow[key]) for key in ("VO2_max_cap", "SV_scale", "HR_rest")}
+    for seg in SEGMENTS:
+        for pool in pools:
+            for attr in ("V_mito", "A_CSA"):
+                key = f"M_{seg}_{pool}_{attr}"
+                state[key] = float(slow[key])
+    apply_adaptation_to_metabolic_model(state, fast)
+    for seg in SEGMENTS:
+        fast[f"M_{seg}_antioxidant_supp"] = phase.antioxidant_supp
+        fast[f"M_{seg}_alpha_slow"] = slow[f"M_{seg}_alpha_slow"]
+        for pool in pools:
+            key = f"M_{seg}_{pool}_v_mito_unit"
+            fast[key] = fast[f"init({key})"] * slow[f"{seg}_Q_mito"]
+
+
+def _session_inputs(slow, fast, phase: TrainingPhase, power_w: float) -> Dict[str, float]:
+    _prepare_session(slow, fast, phase)
+    impulses = integrate_session(fast, phase.session_steps(power_w), phase.modality_shares())
+    frequency = phase.aerobic_sessions_per_week / 7.0
+    # Slow synthesis rates use a 30-minute reference session per day.
+    dose = frequency / 30.0
+    reserve = fast["H_HR_max"] - slow["HR_rest"]
+    if reserve <= 0:
+        raise ValueError("Maximum heart rate must exceed resting heart rate")
+    recovery = impulses["recovery_o2_l"]
+    inputs = {
+        "direct_session": 1.0,
+        "work_o2_l_day": frequency * (impulses["total_VO2_flux"] - recovery),
+        "recovery_o2_l_day": frequency * recovery,
+        "hr_reserve_dose": dose * impulses["HR"] / reserve,
+        "glycolytic_dose": 0.0,
+    }
+    for seg in SEGMENTS:
+        prefix = f"M_{seg}_"
+        alpha = fast[prefix + "alpha_slow"]
+        weights = (("Whole", 1.0),) if fast._compressed else (("Slow", alpha), ("Fast", 1.0 - alpha))
+        for pool, weight in weights:
+            cell = prefix + pool + "_"
+            glycolysis = max(0.0, impulses[cell + "v_gly"]) / fast[cell + "V_gly_max"]
+            inputs["glycolytic_dose"] += slow[seg + "_w_mass"] * weight * dose * glycolysis
+            inputs[cell + "biogen_dose"] = dose * max(0.0, impulses[cell + "S_cell_biogen"])
+            for target, source in (("remodel_dose", "S_cell_q_remodel"),
+                                   ("damage_dose", "J_ROS_excess"), ("force_dose", "f_force")):
+                value = weight * dose * max(0.0, impulses[cell + source])
+                inputs[prefix + target] = inputs.get(prefix + target, 0.0) + value
+    return inputs
+
+
 def simulate_training_program(
     program: TrainingProgram,
     r_adapt=None,
@@ -404,6 +491,7 @@ def simulate_training_program(
         athlete=athlete,
         overrides=initial_state,
         fitness_z=fitness_z,
+        compressed=r_adapt._compressed,
     )
     if resolved_init:
         r_adapt.setValues(list(resolved_init.keys()), [float(v) for v in resolved_init.values()])
@@ -419,6 +507,13 @@ def simulate_training_program(
         r_adapt[f"eval_w_{seg}"] = float(first_eval_shares.get(seg, 0.0))
 
     keys_tuple = tuple(tracked_keys) if tracked_keys is not None else _DEFAULT_TRACKED_KEYS
+    if r_adapt._compressed:
+        if tracked_keys is None:
+            keys_tuple = tuple(k for k in keys_tuple if "_Slow_" not in k and "_Fast_" not in k)
+            keys_tuple += tuple(f"M_{seg}_{key}" for seg in SEGMENTS
+                                for key in ("Whole_V_mito", "Whole_A_CSA", "alpha_slow"))
+        elif any("_Slow_" in k or "_Fast_" in k for k in keys_tuple):
+            raise ValueError("Compressed muscle has no fibre-specific trajectories")
     if getattr(r_adapt, "_cached_tc_keys", None) != keys_tuple:
         r_adapt.timeCourseSelections = ["time", *keys_tuple]
         r_adapt._cached_tc_keys = keys_tuple
@@ -443,6 +538,7 @@ def simulate_training_program(
                 if (
                     not ph.progressive_overload
                     and not prev_ph.progressive_overload
+                    and not ph.direct_session and not prev_ph.direct_session
                     and ph.modality == prev_ph.modality
                     and ph.custom_modality_shares == prev_ph.custom_modality_shares
                     and ph.aerobic_intensity == prev_ph.aerobic_intensity
@@ -468,7 +564,12 @@ def simulate_training_program(
 
     t_cur = 0.0
     last_vals = init_vals
+    fast = getattr(r_adapt, "_session_model", None)
+    session_inputs: Dict[str, float] = {}
     for phase, days in exec_phases:
+        if session_inputs:
+            r_adapt.setValues(list(session_inputs), [0.0] * len(session_inputs))
+            session_inputs = {}
         shares = phase.modality_shares()
         share_sum = sum(shares.values())
         if share_sum > 0.01 and shares != current_eval_shares:
@@ -494,6 +595,8 @@ def simulate_training_program(
 
         a_int = float(phase.aerobic_intensity)
         a_dur = float(phase.aerobic_duration_min or 0.0)
+        if phase.work_sec is not None and phase.reps is not None:
+            a_dur = phase.work_sec * phase.reps / 60.0
         a_swk = float(phase.aerobic_sessions_per_week or 0.0)
         has_power = phase.power_watts is not None and phase.power_watts > 0.0
         is_active = (has_power or a_int > 0.0) and a_dur > 0.0 and a_swk > 0.0 and share_sum > 0.01
@@ -513,11 +616,11 @@ def simulate_training_program(
             sess_per_day = a_swk / 7.0
             dur_norm = sess_per_day * (a_dur / 30.0)
             int_ceil = 1.0 / ((1.0 + 0.14 * max(0.0, dur_norm - 0.50)) ** 0.45)
-            int_eff = min(a_int, int_ceil)
+            int_eff = a_int if phase.direct_session else min(a_int, int_ceil)
             r_adapt.session_min = a_dur
             r_adapt.sessions_per_day = sess_per_day
 
-            if has_power or not phase.progressive_overload:
+            if not phase.direct_session and (has_power or not phase.progressive_overload):
                 p_tot_w = float(phase.power_watts) if has_power else int_eff * float(r_adapt["P_ref_modality_W"])
                 for seg in SEGMENTS:
                     r_adapt[f"P_{seg}"] = float(shares.get(seg, 0.0)) * p_tot_w
@@ -531,7 +634,14 @@ def simulate_training_program(
                 rem = days
                 while rem > 1e-9:
                     step_d = min(1.0, rem)
-                    p_tot_w = int_eff * float(r_adapt["P_struct_modality_W"])
+                    reference = "P_struct_modality_W" if phase.progressive_overload else "P_ref_modality_W"
+                    p_tot_w = float(phase.power_watts) if has_power else int_eff * float(r_adapt[reference])
+                    if phase.direct_session:
+                        if fast is None:
+                            fast = load_session_model(compressed=r_adapt._compressed)
+                            r_adapt._session_model = fast
+                        session_inputs = _session_inputs(r_adapt, fast, phase, p_tot_w)
+                        r_adapt.setValues(list(session_inputs), list(session_inputs.values()))
                     for seg in SEGMENTS:
                         r_adapt[f"P_{seg}"] = float(shares.get(seg, 0.0)) * p_tot_w
                     n_pts = max(2, int(round(step_d * steps_per_day)) + 1)
@@ -631,14 +741,13 @@ def sample_adaptation_parameter_overrides(
         sampled["k_vo2_stretch"] = base_defaults["k_vo2_stretch"] * m_vo2_syn
 
     for seg in SEGMENTS:
-        sampled[f"M_{seg}_Slow_k_mito_syn"] = base_defaults[f"M_{seg}_Slow_k_mito_syn"] * m_mito_syn
-        sampled[f"M_{seg}_Fast_k_mito_syn"] = base_defaults[f"M_{seg}_Fast_k_mito_syn"] * m_mito_syn
-        sampled[f"M_{seg}_Slow_k_mito_decay"] = base_defaults[f"M_{seg}_Slow_k_mito_decay"] * m_mito_dec
-        sampled[f"M_{seg}_Fast_k_mito_decay"] = base_defaults[f"M_{seg}_Fast_k_mito_decay"] * m_mito_dec
-        sampled[f"M_{seg}_Slow_k_csa_syn"] = base_defaults[f"M_{seg}_Slow_k_csa_syn"] * m_csa_syn
-        sampled[f"M_{seg}_Fast_k_csa_syn"] = base_defaults[f"M_{seg}_Fast_k_csa_syn"] * m_csa_syn
-        sampled[f"M_{seg}_Slow_k_csa_decay"] = base_defaults[f"M_{seg}_Slow_k_csa_decay"] * m_csa_dec
-        sampled[f"M_{seg}_Fast_k_csa_decay"] = base_defaults[f"M_{seg}_Fast_k_csa_decay"] * m_csa_dec
+        compressed = f"M_{seg}_mito_syn_scale" in base_defaults
+        for pool in muscle_pools(compressed):
+            for tissue, syn, decay in (("mito", m_mito_syn, m_mito_dec), ("csa", m_csa_syn, m_csa_dec)):
+                prefix = f"M_{seg}_{pool}_k_{tissue}_"
+                key = f"M_{seg}_{tissue}_syn_scale" if compressed else prefix + "syn"
+                sampled[key] = base_defaults[key] * syn
+                sampled[prefix + "decay"] = base_defaults[prefix + "decay"] * decay
         sampled[f"M_{seg}_k_cap_syn"] = base_defaults[f"M_{seg}_k_cap_syn"] * m_cap_syn
         sampled[f"M_{seg}_k_cap_decay"] = base_defaults[f"M_{seg}_k_cap_decay"] * m_cap_dec
         sampled[f"M_{seg}_k_neural_syn"] = base_defaults[f"M_{seg}_k_neural_syn"] * m_neur_syn
@@ -746,14 +855,10 @@ def simulate_training_program_mc(
     for seg in SEGMENTS:
         param_keys.extend([
             f"M_{seg}_alpha_slow",
-            f"M_{seg}_Slow_k_mito_syn",
-            f"M_{seg}_Fast_k_mito_syn",
-            f"M_{seg}_Slow_k_mito_decay",
-            f"M_{seg}_Fast_k_mito_decay",
-            f"M_{seg}_Slow_k_csa_syn",
-            f"M_{seg}_Fast_k_csa_syn",
-            f"M_{seg}_Slow_k_csa_decay",
-            f"M_{seg}_Fast_k_csa_decay",
+            *(f"M_{seg}_{tissue}_syn_scale" if r_adapt._compressed else f"M_{seg}_{pool}_k_{tissue}_syn"
+              for tissue in ("mito", "csa") for pool in muscle_pools(r_adapt._compressed)),
+            *(f"M_{seg}_{pool}_k_{tissue}_decay"
+              for tissue in ("mito", "csa") for pool in muscle_pools(r_adapt._compressed)),
             f"M_{seg}_k_cap_syn",
             f"M_{seg}_k_cap_decay",
             f"M_{seg}_k_neural_syn",
@@ -871,15 +976,17 @@ def apply_adaptation_to_metabolic_model(
 ):
     """Apply an adapted state (from ``simulate_training_program``) to ``models/main.ant``.
 
-    Transfers per-muscle Slow & Fast ``V_mito_scale`` and ``A_CSA`` (so ``N_mito``
+    Transfers whole-muscle or paired ``V_mito_scale`` and ``A_CSA`` (so ``N_mito``
     reflects ``V_mito / A_CSA`` including hypertrophy dilution and ``EffectiveMaxPower``
     reflects myofibrillar CSA), updates the whole-body reference muscle ``M``, and
     updates central ``VO2_max_cap``.
     """
     state = adaptation_state.get("final_state", adaptation_state)
     if r_fast is None:
-        r_fast = load_global_model()
+        r_fast = load_global_model(compressed="M_legs_Whole_V_mito" in state)
     else:
+        if r_fast._compressed != ("M_legs_Whole_V_mito" in state):
+            raise ValueError("Acute and training muscle layouts must match")
         r_fast.resetAll()
 
     r_fast.athlete_mito_scale = 1.0
@@ -891,25 +998,19 @@ def apply_adaptation_to_metabolic_model(
 
     # Update each of the 4 segment muscles
     weights = {"legs": 0.48, "lower_back": 0.22, "upper_back": 0.18, "arms": 0.12}
-    for seg in SEGMENTS:
-        r_fast[f"M_{seg}_Slow_V_mito_scale"] = float(state[f"M_{seg}_Slow_V_mito"])
-        r_fast[f"M_{seg}_Fast_V_mito_scale"] = float(state[f"M_{seg}_Fast_V_mito"])
-        r_fast[f"M_{seg}_Slow_A_CSA"] = float(state[f"M_{seg}_Slow_A_CSA"])
-        r_fast[f"M_{seg}_Fast_A_CSA"] = float(state[f"M_{seg}_Fast_A_CSA"])
-
-    # Update the whole-body lumped reference muscle M using rowing segment weights
-    r_fast.M_Slow_V_mito_scale = sum(
-        w * float(state[f"M_{seg}_Slow_V_mito"]) for seg, w in weights.items()
-    )
-    r_fast.M_Fast_V_mito_scale = sum(
-        w * float(state[f"M_{seg}_Fast_V_mito"]) for seg, w in weights.items()
-    )
-    r_fast.M_Slow_A_CSA = sum(
-        w * float(state[f"M_{seg}_Slow_A_CSA"]) for seg, w in weights.items()
-    )
-    r_fast.M_Fast_A_CSA = sum(
-        w * float(state[f"M_{seg}_Fast_A_CSA"]) for seg, w in weights.items()
-    )
+    for pool in muscle_pools(r_fast._compressed):
+        for source, target in (("V_mito", "V_mito_scale"), ("A_CSA", "A_CSA")):
+            total = 0.0
+            for seg, weight in weights.items():
+                value = float(state[f"M_{seg}_{pool}_{source}"])
+                r_fast[f"M_{seg}_{pool}_{target}"] = value
+                total += weight * value
+            r_fast[f"M_{pool}_{target}"] = total
+    if r_fast._compressed:
+        for seg in SEGMENTS:
+            key = f"M_{seg}_alpha_slow"
+            if key in state:
+                r_fast[key] = float(state[key])
 
     return r_fast
 

@@ -16,6 +16,21 @@ model BrooksLactateShuttle()
     M_upper_back: MuscleModule();
     M_arms:       MuscleModule();
 
+    // Compare fibre uptake kinetics with cycle-averaged transport in every muscle.
+    var UseMeasuredSERCA = 0.0;
+    M.measured_serca            := UseMeasuredSERCA;
+    M_legs.measured_serca       := UseMeasuredSERCA;
+    M_lower_back.measured_serca := UseMeasuredSERCA;
+    M_upper_back.measured_serca := UseMeasuredSERCA;
+    M_arms.measured_serca       := UseMeasuredSERCA;
+
+    var UseReducedActivation = 1.0;
+    M.reduced_activation            := UseReducedActivation;
+    M_legs.reduced_activation       := UseReducedActivation;
+    M_lower_back.reduced_activation := UseReducedActivation;
+    M_upper_back.reduced_activation := UseReducedActivation;
+    M_arms.reduced_activation       := UseReducedActivation;
+
     // Physiological fiber compositions (Type I slow-twitch fraction) & power capacities
     // (summing to 450 W whole-body MaxPower):
     // - Lumbar erectors are postural (~72% slow); Quads/Lats are mixed (~50-55%);
@@ -97,7 +112,34 @@ model BrooksLactateShuttle()
     VO2_somatic_rest = 0.30;  // Non-muscle organ resting O2 consumption (L/min)
     O2_sat_normox    = 0.80;  // Normoxic tissue O2 saturation relative to hyperoxic Vmax
     var FiO2_mod     = 1.0;   // Inspired O2 perturbation factor (1.0 = normoxia)
-    c_atp_to_vo2     = 0.38;  // Stoichiometric conversion from myocyte mM ATP/min to whole-body L O2/min
+    c_atp_to_vo2     = 0.38;  // Legacy effective scale
+    var UseEnergyBudget = 0;
+    muscle_water_L = 22;
+    ATP_J_per_mmol = 55;
+    myosin_efficiency = 0.40;
+    ATP_per_O2 = 5;
+    // Use the same reference volume fractions for mechanical and oxidative fluxes.
+    water_legs = 0.48;
+    water_lower_back = 0.22;
+    water_upper_back = 0.18;
+    water_arms = 0.12;
+    M.energy_budget            := UseEnergyBudget;
+    M_legs.energy_budget       := UseEnergyBudget;
+    M_lower_back.energy_budget := UseEnergyBudget;
+    M_upper_back.energy_budget := UseEnergyBudget;
+    M_arms.energy_budget       := UseEnergyBudget;
+    var work_scale := muscle_water_L * ATP_J_per_mmol * myosin_efficiency / 60;
+    M.watts_per_mM_min            := work_scale;
+    M_legs.watts_per_mM_min       := water_legs * work_scale;
+    M_lower_back.watts_per_mM_min := water_lower_back * work_scale;
+    M_upper_back.watts_per_mM_min := water_upper_back * work_scale;
+    M_arms.watts_per_mM_min       := water_arms * work_scale;
+    supported_legs       is M_legs.supported_W;
+    supported_lower_back is M_lower_back.supported_W;
+    supported_upper_back is M_upper_back.supported_W;
+    supported_arms       is M_arms.supported_W;
+    var supported_power_W := supported_legs + supported_lower_back + supported_upper_back + supported_arms;
+    var oxygen_scale := (1 - UseEnergyBudget) * c_atp_to_vo2 + UseEnergyBudget * muscle_water_L * 0.022414 / ATP_per_O2;
 
     // Optional Fick convective O2 delivery law: VO2_max_fick = SV_max * HR_max * CaO2 * E_O2_max (L/min)
     var UseFickVO2max = 0.0;
@@ -109,8 +151,8 @@ model BrooksLactateShuttle()
 
     var base_O2_sat := min(0.98, O2_sat_normox * FiO2_mod);
     var eff_VO2_cap := piecewise(VO2_max_fick, UseFickVO2max > 0.5, VO2_max_cap) * FiO2_mod;
-    var VO2_rest    := VO2_somatic_rest + c_atp_to_vo2 * (0.48 * bas_legs + 0.22 * bas_lower_back + 0.18 * bas_upper_back + 0.12 * bas_arms);
-    var act_O2_dem  := c_atp_to_vo2 * base_O2_sat * (0.48 * dem_legs + 0.22 * dem_lower_back + 0.18 * dem_upper_back + 0.12 * dem_arms);
+    var VO2_rest    := VO2_somatic_rest + oxygen_scale * (water_legs * bas_legs + water_lower_back * bas_lower_back + water_upper_back * bas_upper_back + water_arms * bas_arms);
+    var act_O2_dem  := oxygen_scale * base_O2_sat * (water_legs * dem_legs + water_lower_back * dem_lower_back + water_upper_back * dem_upper_back + water_arms * dem_arms);
     var raw_O2_dem  := VO2_rest + act_O2_dem;
     var sys_O2_sat  := base_O2_sat / ((1.0 + (act_O2_dem / max(0.3, eff_VO2_cap - VO2_rest))^6)^(1.0 / 6.0));
 
@@ -120,7 +162,7 @@ model BrooksLactateShuttle()
     M_upper_back.O2_sys := sys_O2_sat;
     M_arms.O2_sys       := sys_O2_sat;
 
-    var total_VO2_flux := VO2_somatic_rest + c_atp_to_vo2 * (0.48 * VO2_legs + 0.22 * VO2_lower_back + 0.18 * VO2_upper_back + 0.12 * VO2_arms);
+    var total_VO2_flux := VO2_somatic_rest + oxygen_scale * (water_legs * VO2_legs + water_lower_back * VO2_lower_back + water_upper_back * VO2_upper_back + water_arms * VO2_arms);
     H_O2_demand    := max(0.0, max(raw_O2_dem, total_VO2_flux) - VO2_rest) / max(0.5, eff_VO2_cap - VO2_rest);
     H.sv_in_vo2cap := UseFickVO2max;
     H_lac_in       := B_lactate;

@@ -63,6 +63,8 @@ def test_multiresolution_sync_consistency_and_propagation():
         "M_legs_aero_to_max_power",
         "M_legs_theta_cp",
         "M_legs_theta_lt1",
+        "M_legs_gly_fraction_slope",
+        "M_legs_peak_ros_excess",
         "M_legs_int_exp_ampk",
         "M_legs_gamma_mito_dim",
     ):
@@ -72,8 +74,8 @@ def test_multiresolution_sync_consistency_and_propagation():
 
     # Perturbing acute ODE kinetics (e.g. glycolytic Vmax) and redox parameters propagates into adaptation.ant
     r_fast = load_global_model()
-    r_fast["M_legs_Fast_V_gly_max"] = 35.0
-    r_fast["M_legs_Slow_f_ros_coact"] = 0.55
+    r_fast["M_legs_Whole_V_gly_max"] = 35.0
+    r_fast["M_legs_Whole_f_ros_coact"] = 0.55
     fit_perturbed = fit_surrogate_from_muscle_cell(r_fast=r_fast)
     assert fit_perturbed.theta_cp < float(r_synced["theta_cp"]) - 0.005
     assert abs(fit_perturbed.f_ros_biogen - 0.55) < 1e-9

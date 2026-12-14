@@ -7,6 +7,16 @@ import tellurium as te
 SEGMENTS = ("legs", "lower_back", "upper_back", "arms")
 
 
+def muscle_pools(compressed: bool) -> tuple[str, ...]:
+    return ("Whole",) if compressed else ("Slow", "Fast")
+
+
+# A comparison run must use the same mode for every model, including cached fits.
+_ACTIVATION = os.environ.get("WOB_PHYSIO_ACTIVATION", "calcium")
+if _ACTIVATION not in ("calcium", "reduced"):
+    raise ValueError("WOB_PHYSIO_ACTIVATION must be 'calcium' or 'reduced'")
+
+
 def get_models_dir() -> Path:
     """Return the directory containing bundled ``*.ant`` and ``priors.yaml`` files."""
     candidate = Path(__file__).resolve().parent.parent / "models"
@@ -16,15 +26,42 @@ def get_models_dir() -> Path:
     return Path(_models_pkg.__file__).resolve().parent
 
 
-def load_global_model(models_dir=None):
-    """Load the fast-timescale modular Antimony metabolic model from ``main.ant`` (time unit = 1 min)."""
+def load_global_model(models_dir=None, *, reduced_activation: bool | None = None,
+                      energy_budget: bool = False, compressed: bool = True):
+    """Load the minute-scale model. Compressed mode instantiates one cell per muscle."""
+    if reduced_activation is None:
+        reduced_activation = compressed or energy_budget or _ACTIVATION == "reduced"
+    if compressed and not reduced_activation:
+        raise ValueError("Compressed muscle requires reduced activation")
+    if energy_budget and not reduced_activation:
+        raise ValueError("The energy budget requires reduced activation to isolate myosin ATP")
     if models_dir is None:
         models_dir = str(get_models_dir())
 
     current_dir = os.getcwd()
     try:
         os.chdir(models_dir)
-        r = te.loada("main.ant")
+        source = "main.ant"
+        if not compressed:
+            source = Path(source).read_text()
+            if source.count("MuscleModule()") != len(SEGMENTS) + 1:
+                raise ValueError("Expected a reference muscle and one module per segment")
+            source = source.replace("MuscleModule()", "PairedMuscleModule()")
+        r = te.loada(source)
+        r._compressed = compressed
+        if not reduced_activation:
+            r["init(UseReducedActivation)"] = 0.0
+        if reduced_activation:
+            # Retain the resting concentrations for compatibility but remove
+            # free and stored calcium from the integrated state vector.
+            for muscle in ("M", *(f"M_{seg}" for seg in SEGMENTS)):
+                for pool in muscle_pools(compressed):
+                    for species in ("Ca", "Ca_SR"):
+                        r.setBoundary(f"{muscle}_{pool}_{species}", True, False)
+            r.regenerateModel()
+            r["init(UseReducedActivation)"] = 1.0
+            if energy_budget:
+                r["init(UseEnergyBudget)"] = 1.0
         cls = type(r)
         if not getattr(cls, "_safe_setattr_installed", False):
             orig_setattr = cls.__setattr__
@@ -45,12 +82,13 @@ def load_global_model(models_dir=None):
         os.chdir(current_dir)
 
 
-def load_adaptation_model(models_dir=None, sync_from_muscle: bool = True):
+def load_adaptation_model(models_dir=None, sync_from_muscle: bool = True, *, compressed: bool = True):
     """Load the slow-timescale (day-by-day / multi-week) Antimony training adaptation
     model from ``adaptation.ant`` in an isolated RoadRunner instance (time unit = 1 day).
 
     When ``sync_from_muscle=True`` (default), automatically injects the cached cellular
     surrogate parameters derived from ``muscle.ant`` via ``wob_physio.multiscale``.
+    Compressed mode uses the matching one-cell landmarks and one adaptive tissue per segment.
     """
     import roadrunner
 
@@ -60,15 +98,21 @@ def load_adaptation_model(models_dir=None, sync_from_muscle: bool = True):
     current_dir = os.getcwd()
     try:
         os.chdir(models_dir)
-        sbml = te.antimonyToSBML("adaptation.ant")
+        source = "adaptation.ant"
+        if not compressed:
+            before, layout = Path(source).read_text().split("// BEGIN fibre layout")
+            _, after = layout.split("// END fibre layout")
+            source = before + Path("paired_tissue.ant").read_text() + after
+        sbml = te.antimonyToSBML(source)
         r_adapt = roadrunner.RoadRunner(sbml)
+        r_adapt._compressed = compressed
     finally:
         os.chdir(current_dir)
 
     if sync_from_muscle:
         from wob_physio.multiscale import apply_multiscale_fit, get_cached_multiscale_fit
 
-        fit = get_cached_multiscale_fit(models_dir=models_dir)
+        fit = get_cached_multiscale_fit(models_dir=models_dir, compressed=compressed)
         apply_multiscale_fit(r_adapt, fit)
         r_adapt._multiscale_fit = fit
     return r_adapt

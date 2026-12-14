@@ -841,7 +841,12 @@ def compute_vo2max_plan(
         })
 
     warnings: List[str] = []
-    if opt_nominal["fold_changes"]["Modality_Vv_mito"] < 1.0:
+    if opt_nominal["fold_changes"]["VO2_max_scale"] < 1.0:
+        warnings.append(
+            "The highest-scoring schedule still predicts a VO2max decline. "
+            "Compare the alternatives and recovery markers before interpreting this plan."
+        )
+    elif opt_nominal["fold_changes"]["Modality_Vv_mito"] < 1.0:
         warnings.append(
             f"Maintenance deficit: {max_s}×{int(max_d)} min/wk is below the volume needed to expand a "
             f"'{resolved.quantile_label}' mitochondrial baseline; increasing session duration or frequency will help."
@@ -904,8 +909,8 @@ def replan_next_week_from_feedback(
                 state_now[k] = float(sim_pre["final_state"][k])
         for s in SEGMENTS:
             for attr in (
-                f"M_{s}_Slow_V_mito", f"M_{s}_Fast_V_mito",
-                f"M_{s}_Slow_A_CSA", f"M_{s}_Fast_A_CSA",
+                f"M_{s}_Whole_V_mito",
+                f"M_{s}_Whole_A_CSA",
                 f"M_{s}_Cap_ratio", f"M_{s}_Neural_drive",
             ):
                 if attr in sim_pre["final_state"]:
@@ -1024,10 +1029,10 @@ def run_plan_mc_uncertainty(
     for seg in SEGMENTS:
         param_keys.extend([
             f"M_{seg}_alpha_slow",
-            f"M_{seg}_Slow_k_mito_syn", f"M_{seg}_Fast_k_mito_syn",
-            f"M_{seg}_Slow_k_mito_decay", f"M_{seg}_Fast_k_mito_decay",
-            f"M_{seg}_Slow_k_csa_syn", f"M_{seg}_Fast_k_csa_syn",
-            f"M_{seg}_Slow_k_csa_decay", f"M_{seg}_Fast_k_csa_decay",
+            f"M_{seg}_mito_syn_scale",
+            f"M_{seg}_Whole_k_mito_decay",
+            f"M_{seg}_csa_syn_scale",
+            f"M_{seg}_Whole_k_csa_decay",
             f"M_{seg}_k_cap_syn", f"M_{seg}_k_cap_decay",
             f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
             f"M_{seg}_k_aero_neural",
@@ -1177,10 +1182,10 @@ def run_pareto_mc_uncertainty(
     for seg in SEGMENTS:
         param_keys.extend([
             f"M_{seg}_alpha_slow",
-            f"M_{seg}_Slow_k_mito_syn", f"M_{seg}_Fast_k_mito_syn",
-            f"M_{seg}_Slow_k_mito_decay", f"M_{seg}_Fast_k_mito_decay",
-            f"M_{seg}_Slow_k_csa_syn", f"M_{seg}_Fast_k_csa_syn",
-            f"M_{seg}_Slow_k_csa_decay", f"M_{seg}_Fast_k_csa_decay",
+            f"M_{seg}_mito_syn_scale",
+            f"M_{seg}_Whole_k_mito_decay",
+            f"M_{seg}_csa_syn_scale",
+            f"M_{seg}_Whole_k_csa_decay",
             f"M_{seg}_k_cap_syn", f"M_{seg}_k_cap_decay",
             f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
             f"M_{seg}_k_aero_neural",

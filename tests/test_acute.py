@@ -5,12 +5,143 @@ from wob_physio.acute import (
     ACUTE_OUTPUTS,
     AcuteObservation,
     AcuteStep,
+    contraction_atp_rate,
     resolve_fick_vo2max_prior,
     sample_biophysical_prior,
     sample_fick_population_prior,
     simulate_acute_mc,
 )
 from wob_physio.model import load_global_model
+from wob_physio.session import load_session_model
+
+
+def test_compressed_acute_ensemble_uses_whole_muscle_priors():
+    draws = sample_biophysical_prior(3)
+    assert not any("_Slow_" in key or "_Fast_" in key for key in draws)
+    run = simulate_acute_mc([AcuteStep(100, 3)], draws)
+    pcr = run["samples"][:, 0, ACUTE_OUTPUTS.index("M_legs_PCr_total")]
+    assert np.ptp(pcr) > 0 and np.all((0 < pcr) & (pcr < 26))
+
+
+def test_contraction_cost_integrates_force_time_and_positive_work():
+    # Same force-time integral and positive work at different durations.
+    for duration in (1, 4):
+        rate = contraction_atp_rate(tension_cost_w=20 / duration, positive_work_w=30 / duration,
+                                    atp_j_per_mmol=50, basal_mmol_s=0.1)
+        assert (rate - 0.1) * duration == pytest.approx(1)
+    assert contraction_atp_rate(tension_cost_w=20, positive_work_w=0, atp_j_per_mmol=50) == 0.4
+    with pytest.raises(ValueError, match="positive work"):
+        contraction_atp_rate(tension_cost_w=20, positive_work_w=-30, atp_j_per_mmol=50)
+
+
+def test_whole_cost_increases_with_drive_only_for_mixed_phenotypes():
+    r = load_global_model()
+    r["M_legs_UseDirectDrive"] = 1
+    for slow in (0, 0.5, 1):
+        r["M_legs_alpha_slow"] = slow
+        costs = []
+        for drive in (0.2, 0.6, 1):
+            r["M_legs_u_direct"] = drive
+            costs.append((r["M_legs_Whole_J_myosin"] + r["M_legs_Whole_J_pump_ATP"]) / drive)
+        if slow == 0.5:
+            assert costs[0] < costs[1] < costs[2]
+        else:
+            assert costs == pytest.approx([costs[0]] * 3)
+        assert costs[-1] == pytest.approx(slow * 9.5 + (1 - slow) * 48)
+
+
+def test_whole_glycogen_yield_and_non_pyruvate_respiration():
+    r = load_global_model()
+    r["M_legs_Whole_ADP"] = 0.06
+    r["M_legs_Whole_PDHa"] = 0
+    assert r["M_legs_Whole_J_lac_prod"] > 0
+    assert r["M_legs_Whole_J_gly_ATP"] == pytest.approx(1.5 * r["M_legs_Whole_J_lac_prod"])
+    assert r["M_legs_Whole_J_lac_ox"] == 0
+    assert r["M_legs_Whole_j_mito_act"] > 0
+    r["GlobalPower"] = 0
+    assert r["M_legs_Whole_J_gly_ATP"] == 0
+
+
+def test_energy_budget_uses_only_contractile_cost_and_local_work():
+    with pytest.raises(ValueError, match="reduced activation"):
+        load_global_model(energy_budget=True, reduced_activation=False)
+    r = load_global_model(energy_budget=True)
+    r.resetAll()
+    r["UseSegmentPowers"] = 1
+    for seg in ("legs", "lower_back", "upper_back", "arms"):
+        r[f"P_{seg}"] = 0
+        r[f"M_{seg}_UseDirectDrive"] = 1
+        r[f"M_{seg}_u_direct"] = 1
+    assert r["supported_power_W"] == 0
+    r["P_legs"] = 200
+    r["M_legs_alpha_slow"] = 0.75
+    r["muscle_water_L"] = 20
+    r["myosin_efficiency"] = 0.3
+    r["ATP_J_per_mmol"] = 60
+    expected = 20 * 0.48 * r["M_legs_Whole_J_myosin"] * 0.3
+    assert 1 < expected < 200
+    assert r["supported_power_W"] == pytest.approx(expected)
+    r["P_legs"] = 1
+    assert r["supported_power_W"] == pytest.approx(1)
+
+
+def test_energy_budget_oxygen_matches_oxidative_reactions_during_sprint():
+    r = load_session_model(energy_budget=True)
+    r.resetAll()
+    r["GlobalPower"] = 400
+    r["muscle_water_L"] = 18
+    r["ATP_per_O2"] = 4
+    r.simulate(0, 0.25, 2)
+    assert r["M_legs_Whole_J_gly_ATP"] > 0
+    oxidative = 0
+    for seg, fraction in zip(("legs", "lower_back", "upper_back", "arms"), (0.48, 0.22, 0.18, 0.12)):
+        oxidative += 18 * fraction * r[f"M_{seg}_Whole_J_mito_ATP"]
+    oxygen = r["total_VO2_flux"] - r["VO2_somatic_rest"]
+    assert oxygen == pytest.approx(oxidative / 4 * 0.022414)
+    assert r["raw_O2_dem"] >= r["total_VO2_flux"] - 1e-9
+
+
+def test_reduced_activation_partitions_cost_without_calcium_feedback():
+    r = load_global_model(compressed=False, reduced_activation=True)
+    r.resetAll()
+    r["M_legs_UseDirectDrive"] = 1
+    for pool in ("Slow", "Fast"):
+        prefix = f"M_legs_{pool}_"
+        assert prefix + "Ca" not in r.model.getFloatingSpeciesIds()
+        drive = f"M_legs_u_{pool.lower()}_direct"
+        r[drive] = 0
+        assert r[prefix + "J_ATPase"] == r[prefix + "J_basal"]
+        assert r[prefix + "J_pump_ATP"] == 0
+        r[drive] = 0.2
+        pump = r[prefix + "J_pump_ATP"]
+        myosin = r[prefix + "J_myosin"]
+        assert pump > 0 and myosin > 0
+        assert pump + myosin == pytest.approx(0.2 * r[prefix + "k_ATPase"])
+        force = r[prefix + "f_force"]
+        r[prefix + "shortening_fraction"] = 0.3
+        assert r[prefix + "f_force"] < force
+        assert r[prefix + "J_myosin"] > myosin
+        assert r[prefix + "J_pump_ATP"] == pump
+        r[prefix + "shortening_fraction"] = 0
+        r[f"[{prefix}Pi]"] = 28
+        assert r[prefix + "activation"] == pytest.approx(0.2)
+        assert r[prefix + "f_force"] / force < r[prefix + "J_myosin"] / myosin < 1
+        assert r[prefix + "J_SERCA"] == r[prefix + "J_Ca_release"] == 0
+        r[f"[{prefix}ATP]"] = 0
+        assert r[prefix + "J_ATPase"] == r[prefix + "J_pump_ATP"] == 0
+
+
+def test_reduced_session_conserves_creatine_and_adenylates():
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        load_session_model(measured_serca=True, reduced_activation=True)
+    r = load_session_model(reduced_activation=True)
+    r.resetAll()
+    r["GlobalPower"] = 300
+    keys = ["PCr", "Cr", "ATP", "ADP"]
+    data = r.simulate(0, 5, 31, [f"[M_legs_Whole_{key}]" for key in keys])
+    assert np.ptp(data[:, 0]) > 1
+    for i in (0, 2):
+        assert np.ptp(data[:, i] + data[:, i + 1]) < 1e-6
 
 
 def test_joint_draws_propagate_and_step_observation_conditions_future():
@@ -88,7 +219,7 @@ def test_fick_vo2max_and_generative_priors_condition_acute_mc():
 
 
 def test_mct1_and_mct4_fluxes_are_km_decoupled():
-    r = load_global_model()
+    r = load_global_model(compressed=False)
     r["M_legs_Slow_lac"] = 12.0
     r["M_legs_Fast_lac"] = 30.0
     r["[M_legs_lactate]"] = 6.0
@@ -126,6 +257,42 @@ def test_fick_vo2max_does_not_double_divide_sv_scale():
     assert np.isclose(float(r["H_O2_demand_sv"]), float(r["H_O2_demand"]) / 1.5, rtol=1e-12)
 
 
+def test_measured_serca_saturates_and_charges_transport_to_atp():
+    r = load_global_model(compressed=False)
+    r["UseMeasuredSERCA"] = 1
+    for pool in ("Slow", "Fast"):
+        prefix = f"M_legs_{pool}_"
+        r[f"[{prefix}Ca]"] = 0.1
+        rate = float(r[prefix + "J_SERCA"])
+        assert rate * r[prefix + "water_fraction"] / 60 == pytest.approx(
+            r[prefix + "V_SERCA_fibre_s"], rel=1e-4
+        )
+        assert r[prefix + "J_pump_ATP"] == pytest.approx(rate / 2)
+        r[f"[{prefix}ATP]"] = 0
+        assert r[prefix + "J_SERCA"] == 0
+        assert r[prefix + "J_pump_ATP"] == 0
+
+
+def test_measured_serca_conserves_free_bound_and_stored_calcium():
+    r = load_global_model(compressed=False)
+    r["init(UseMeasuredSERCA)"] = 1
+    r.resetAll()
+    r["GlobalPower"] = 0
+    r.integrator.absolute_tolerance = 1e-12
+    r.integrator.relative_tolerance = 1e-9
+    for pool in ("Slow", "Fast"):
+        r[f"[M_legs_{pool}_Ca]"] = 0.002
+    keys = [f"M_legs_{pool}_{key}" for pool in ("Slow", "Fast")
+            for key in ("Ca", "Ca_bound", "Ca_SR")]
+    sim = np.asarray(r.simulate(0, 0.02, 101, ["time", *keys]))
+    for offset in (1, 4):
+        free, bound, store = sim[:, offset:offset + 3].T
+        assert bound[0] > free[0] > free[-1]
+        assert store[-1] > store[0]
+        total = free + bound + store
+        np.testing.assert_allclose(total, total[0], rtol=1e-7)
+
+
 def test_interstitial_blood_lactate_mass_conservation_across_f_interstitial():
     r = load_global_model()
     r["GlobalPower"] = 220.0
@@ -147,13 +314,13 @@ def test_j_lac_ox_linear_in_pdha():
     r = load_global_model()
     r["M_legs_UseLocalO2"] = 1.0
     r["M_legs_O2_avail"] = 0.80
-    r["M_legs_Slow_ADP"] = 0.045
-    r["M_legs_Slow_Pi"] = 6.0
-    r["M_legs_Slow_lac"] = 4.0
-    r["M_legs_Slow_PDHa"] = 0.4
-    j_lo = float(r["M_legs_Slow_J_lac_ox"])
-    r["M_legs_Slow_PDHa"] = 0.8
-    j_hi = float(r["M_legs_Slow_J_lac_ox"])
+    r["M_legs_Whole_ADP"] = 0.045
+    r["M_legs_Whole_Pi"] = 6.0
+    r["M_legs_Lac_intra"] = 4.0
+    r["M_legs_Whole_PDHa"] = 0.4
+    j_lo = float(r["M_legs_Whole_J_lac_ox"])
+    r["M_legs_Whole_PDHa"] = 0.8
+    j_hi = float(r["M_legs_Whole_J_lac_ox"])
     assert j_lo > 0.0
     assert np.isclose(j_hi / j_lo, 2.0, rtol=1e-12)
 
@@ -169,18 +336,18 @@ def test_resting_hr_converges_to_hr_rest_and_vo2_demand_matches_flux():
 
 def test_athlete_mito_scale_wired_in_antimony_for_both_dict_and_attr():
     r = load_global_model()
-    base_slow = float(r["M_legs_Slow_N_mito"])
-    base_fast = float(r["M_arms_Fast_N_mito"])
+    base_legs = float(r["M_legs_Whole_N_mito"])
+    base_arms = float(r["M_arms_Whole_N_mito"])
 
     # Dict-style SBML assignment must propagate natively without Python __setattr__ hooks
     r["athlete_mito_scale"] = 1.6
-    assert np.isclose(float(r["M_legs_Slow_N_mito"]), 1.6 * base_slow, rtol=1e-12)
-    assert np.isclose(float(r["M_arms_Fast_N_mito"]), 1.6 * base_fast, rtol=1e-12)
+    assert np.isclose(float(r["M_legs_Whole_N_mito"]), 1.6 * base_legs, rtol=1e-12)
+    assert np.isclose(float(r["M_arms_Whole_N_mito"]), 1.6 * base_arms, rtol=1e-12)
 
     # Per-segment mito_scale composes multiplicatively and remains independently writable
     r["M_legs_mito_scale"] = 1.25
-    assert np.isclose(float(r["M_legs_Slow_N_mito"]), 2.0 * base_slow, rtol=1e-12)
-    assert np.isclose(float(r["M_arms_Fast_N_mito"]), 1.6 * base_fast, rtol=1e-12)
+    assert np.isclose(float(r["M_legs_Whole_N_mito"]), 2.0 * base_legs, rtol=1e-12)
+    assert np.isclose(float(r["M_arms_Whole_N_mito"]), 1.6 * base_arms, rtol=1e-12)
 
 
 
