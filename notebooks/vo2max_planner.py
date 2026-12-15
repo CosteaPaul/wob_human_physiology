@@ -592,7 +592,9 @@ def _(alt, computed_plan, mc_results, mo, pd):
 
 @app.cell(hide_code=True)
 def _(computed_plan, mo, pd):
-    _bench_df = pd.DataFrame(computed_plan.benchmarks)
+    _bench_df = pd.DataFrame(computed_plan.benchmarks).round({
+        "VO2max Δ (%)": 1, "Mito Density Δ (%)": 1, "Sust. Power Δ (%)": 1,
+    })
     _priors_df = pd.DataFrame(computed_plan.priors.table_rows)
 
     mo.vstack([

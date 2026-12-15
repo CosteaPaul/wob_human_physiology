@@ -833,9 +833,9 @@ def compute_vo2max_plan(
             status = "🟡 High Fatigue / Tight Margin"
         benchmarks.append({
             "Strategy": s_name,
-            "VO2max Δ (%)": round((fc["VO2_max_scale"] - 1.0) * 100.0, 1),
-            "Mito Density Δ (%)": round((fc["Modality_Vv_mito"] - 1.0) * 100.0, 1),
-            "Sust. Power Δ (%)": round((fc["Maintained_Power_scale"] - 1.0) * 100.0, 1),
+            "VO2max Δ (%)": (fc["VO2_max_scale"] - 1.0) * 100.0,
+            "Mito Density Δ (%)": (fc["Modality_Vv_mito"] - 1.0) * 100.0,
+            "Sust. Power Δ (%)": (fc["Maintained_Power_scale"] - 1.0) * 100.0,
             "End Q_mito": round(s_guard["end_q"], 2),
             "Peak Overtraining": round(s_guard["max_ot"], 2),
             "Status": status,

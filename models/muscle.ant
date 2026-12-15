@@ -91,14 +91,14 @@ model MuscleCell()
     k_basal   = 0.20;
     K_ATP_rig = 5.2;
     var f_atp := ((1.0 + (K_ATP_rig / 8.0)^4) * (ATP^4)) / (ATP^4 + K_ATP_rig^4);
-    // Partition the reference active ATP budget, excluding basal turnover.
+    // Cycle-averaged demand is not a maximally activated single-fibre rate.
     activation_share = 51 / (51 + 46);
     var cost_share := reduced_activation * activation_share;
     var J_basal := k_basal * (ATP / (ATP + 0.5));
     var open_load := activation * (0.28 + 0.72 * f_Pi) * (1 - cost_share) * (1 + shortening_cost * v_rel);
     var J_myosin := open_load * k_ATPase * f_atp;
     J_ATPase: ATP -> ADP + Pi; J_basal + J_myosin;
-    J_pump_ATP: ATP -> ADP + Pi; activation * k_ATPase * f_atp * cost_share + piecewise(0.5 * J_SERCA, measured_serca > 0.5, 0);
+    J_pump_ATP: ATP -> ADP + Pi; activation * k_ATPase * f_atp * cost_share + 0.5 * J_SERCA;
 
     // 4. Creatine Kinase Equilibrium Buffer (PCr + ADP <-> Cr + ATP)
     k_ck_f = 800.0;

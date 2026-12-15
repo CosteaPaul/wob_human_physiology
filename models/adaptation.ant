@@ -43,7 +43,7 @@ model AdaptationPool()
     var neural_gate    = 1.0;
     var sys_eff        = 1.0;
     var overtrain      = 0.0;
-    var gamma_mito_dim = 1.3004;
+    var gamma_mito_dim = 1.2941;
 
     k_mito_syn    = 0.068;
     k_mito_decay  = 0.065;
@@ -126,11 +126,11 @@ model AdaptationMuscleModule()
     base_Slow_N_mito  = 2.15;
     base_Fast_N_mito  = 0.72;
     rho_periph_o2     = 2.2063;
-    aero_to_max_power = 0.4856953;
-    theta_cp          = 0.8186507;
-    theta_lt1         = 0.6922;
-    gamma_mito_dim    = 1.3004;
-    int_exp_ampk      = 1.2677;
+    aero_to_max_power = 0.4840;
+    theta_cp          = 0.8182;
+    theta_lt1         = 0.6888;
+    gamma_mito_dim    = 1.2941;
+    int_exp_ampk      = 1.2413;
 
     // Physical mechanical input to this muscle segment (Watts) + central cardiac O2 state
     var P_mech          = 0.0;
@@ -241,9 +241,9 @@ model AthleteAdaptationModel()
     M_arms.alpha_slow       = 0.42;  M_arms.base_MaxPower       = 54.0;
 
     // Systemic landmarks synced from main.ant via wob_physio.multiscale
-    theta_cp          = 0.8186507;
+    theta_cp          = 0.8182;
     rho_periph_o2     = 2.2063;
-    aero_to_max_power = 0.4856953;
+    aero_to_max_power = 0.4840;
     f_ros_biogen      = 0.72;
     k_antiox_quench   = 2.20;
     Km_ros_scav       = 0.002;
@@ -432,7 +432,7 @@ model AthleteAdaptationModel()
 
     // Central cardiovascular adaptation driven by cardiac demand u_heart and severe-domain preload,
     // with smooth pericardial/chamber Laplace buffering (1 / VO2_max_scale^gamma_vo2_dim).
-    int_exp_central = 1.2677;
+    int_exp_central = 1.2413;
     k_vo2_syn       = 0.0082;
     k_vo2_stretch   = 0.215;
     Km_dur_central  = 0.85;
