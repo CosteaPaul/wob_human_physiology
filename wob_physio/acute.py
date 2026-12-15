@@ -165,7 +165,6 @@ def sample_biophysical_prior(
     n: int,
     center: str = "model",
     seed: int = 42,
-    *, compressed: bool = True,
 ) -> Dict[str, np.ndarray]:
     """Sample shared cellular/transport biophysical constants from published SEs.
 
@@ -186,8 +185,6 @@ def sample_biophysical_prior(
             vals = np.clip(vals, 0.50, 0.96)
         else:
             vals = np.clip(vals, 0.25 * mu, 2.5 * mu)
-        if compressed and "_Slow_" in targets[0]:
-            targets = tuple(f"{muscle}_Whole_{name}" for muscle in _ALL_MUSCLE_MODULES)
         for target in targets:
             draws[target] = vals.copy()
     return draws
@@ -485,7 +482,6 @@ def simulate_acute_mc(
     observations: Sequence[AcuteObservation] = (),
     measurement_sd: Optional[Mapping[str, float]] = None,
     seed: int = 42,
-    *, compressed: bool = True,
 ) -> Dict:
     """Simulate joint model-parameter draws and optionally condition on step observations.
 
@@ -540,7 +536,7 @@ def simulate_acute_mc(
         if key not in ACUTE_OUTPUTS or not np.isfinite(sd) or sd < 0:
             raise ValueError(f"Invalid measurement SD for {key}")
 
-    model = load_global_model(compressed=compressed)
+    model = load_global_model()
     rest_hr = samples.get("H_HR_rest", np.full(n, float(model["H_HR_rest"])))
     max_hr = samples.get("H_HR_max", np.full(n, float(model["H_HR_max"])))
     if np.any(max_hr <= rest_hr):

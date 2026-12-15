@@ -5,20 +5,17 @@ from typing import Mapping, Sequence
 import numpy as np
 
 from wob_physio.acute import AcuteStep
-from wob_physio.model import SEGMENTS, load_global_model, muscle_pools
+from wob_physio.model import SEGMENTS, load_global_model, MUSCLE_POOLS
 
 
 def load_session_model(extra_outputs: Sequence[str] = (), *, measured_serca: bool = False,
-                       reduced_activation: bool | None = None, energy_budget: bool = False,
-                       compressed: bool = True, closed_loop: bool = False,
-                       mrs_baseline: bool | None = None):
+                       reduced_activation: bool | None = None, energy_budget: bool = False):
     """Add CVODE quadratures only to the session runner, not to acute MC or MuJoCo."""
-    model = load_global_model(reduced_activation=reduced_activation, energy_budget=energy_budget,
-                              compressed=compressed, closed_loop=closed_loop, mrs_baseline=mrs_baseline)
+    model = load_global_model(reduced_activation=reduced_activation, energy_budget=energy_budget)
     signals = (
         "total_VO2_flux", "HR",
         *(f"M_{seg}_{pool}_{signal}"
-          for seg in SEGMENTS for pool in muscle_pools(compressed)
+          for seg in SEGMENTS for pool in MUSCLE_POOLS
           for signal in ("S_cell_biogen", "S_cell_q_remodel", "J_ROS_excess",
                          "f_force", "v_gly")),
     )

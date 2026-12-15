@@ -4,7 +4,7 @@
 
 Mechanistic state-space ODE suite of **human acute exercise bioenergetics** (`models/main.ant`, time unit = 1 min) and **daily/multi-week training adaptation** (`models/adaptation.ant`, time unit = 1 day), paired with standalone population group intervals (`models/priors.yaml`) and interactive **Marimo** applications.
 
-## Single-phenotype muscle (default)
+## Slow and fast muscle fibres
 
 ```python
 from wob_physio import TrainingPhase, TrainingProgram, load_adaptation_model, simulate_training_program
@@ -18,44 +18,27 @@ run = simulate_training_program(TrainingProgram("Cycling", [phase]), r_adapt=mod
 bouts, week = diagnostic_battery(reference_watts=182.85)
 ```
 
-The default (`compressed=True`) uses one metabolic cell per muscle, with one activation,
-metabolite history, fatigue and redox response. It implies reduced activation.
-`alpha_slow` retains the repository convention (1 = slow, 0 = fast). It
-interpolates ATP cost, pump share weighted by ATP cost, mitochondrial density
-and lactate transport capacity. Activation is fractional segment power demand
-or an explicit `M_legs_u_direct` when `M_legs_UseDirectDrive` is enabled.
-There are no independent motor-unit trajectories. For drive `u` and slow
-fraction `a`, the cost weights are proportional to `a` and `(1-a)*u`.
-This favors economical contractions at low drive and recovers the tissue
-mixture at full drive. It is not a fit to whole-muscle efficiency measurements.
-Contraction-driven glycogenolysis yields 3 ATP per 2 lactate. The slow
-phenotype's share of oxidative capacity approximates the fraction of spare
-capacity accessible to non-PDH substrates; it does not oxidize lactate.
+Each segment (legs, lower back, upper back, arms) has independent
+`Slow` and `Fast` metabolic histories, mitochondrial volumes and cross-sectional
+areas (CSA). Capillaries, mitochondrial quality and neural state are shared
+within a segment. The regions are not individual muscles. The planner uses
+vastus lateralis composition as a leg proxy, not a whole-body measurement.
 
-[Training adaptation](models/adaptation.ant) uses one tissue per segment with one
-`Whole_V_mito` and `Whole_A_CSA` trajectory, composition-dependent synthesis
-rates and shared quality, capillary and neural states. Composition stays
-fixed during a program. Use `M_legs_V_mito_total`, `M_legs_A_CSA_total`
-and `legs_Vv_mito` for comparisons. No fibre biopsy predictions are generated.
-The surrogate uses its own acute sweep and cache; direct sessions integrate
-one set of doses per segment. Set identical `reference_watts` for matched
-workloads when comparing `diagnostic_battery` runs across layouts.
+`M_legs_alpha_slow` is the fixed reference slow **area** share, not a fibre
+count. `M_legs_Slow_A_CSA` and `M_legs_Fast_A_CSA` are relative area scales.
+`M_legs_slow_area_fraction` is `alpha * slow / (alpha * slow + (1-alpha) * fast)`.
+This approximates volume share for equal, unchanged fibre lengths. The model
+does not simulate fibre birth, loss or type conversion. A count fraction is
+only an area fraction if reference mean fibre areas match. Whole-muscle
+concentrations use current shares. Absolute mitochondrial volume already
+tracks growth, so its aggregate uses reference weights. The planner uses a
+baseline mitochondrial-mass-weighted harmonic mean of relative pool volumes
+as a provisional capacity proxy, not a measured law of recruitment.
 
-The planner, training simulations, acute ensembles and literature runner use
-the same default. To compare against the old layout, explicitly pass
-`compressed=False` to both loaders (also to `resolve_initial_state`,
-`sample_biophysical_prior` and `simulate_acute_mc` when used separately).
-Training simulations inherit the layout of the supplied adaptation instance.
-The paired layout is still required for separate fibre assays and dual-drive
-MuJoCo coupling. Run `python3 -m wob_physio.multiscale` to reproduce the
-reference sweep: approximately 205 W at 2 mM, 252 W at 4 mM and 296 W at
+Run `python3 -m wob_physio.multiscale` to reproduce the
+paired reference sweep: approximately 151 W at 2 mM, 179 W at 4 mM and 219 W at
 98.2% of maximum simulated oxygen uptake. The 4 mM crossing is a proxy,
-not a measured critical power. The surrogate uses the change in fractional
-glycolysis from LT1 to peak and scales peak net ROS by the fraction of the
-severe power range traversed. These are approximations, not measured
-glycogen depletion or oxidant exposure. Both paths weight local glycolytic
-demand by tissue mass, not by the fraction of external power produced.
-The planner is experimental; even
+not a measured critical power. The planner is experimental; even
 the best candidate can predict a loss of fitness.
 
 Calibration notes: `k_cap_syn` (0.015/day) was adjusted against six-week
@@ -107,88 +90,17 @@ are not measured percentages of VO2peak. The diagnostic does not fit parameters.
 
 ### Reduced activation
 
-Reduced activation is native to the single-muscle model. The paired
-comparison defaults to `calcium`; set `WOB_PHYSIO_ACTIVATION=reduced`
-before starting Python to compare paired runs without calcium feedback.
+The paired muscle uses calcium dynamics by default. For reduced activation,
+pass `reduced_activation=True` to the acute or session loader. This replaces
+calcium dynamics with neural drive for both fibre populations.
 
-The reduced loader fixes free and stored calcium as boundary species.
-Their values and `a_Ca` are not predictions.
-`activation` is bounded neural drive for force, PDH, NOX2 and biogenesis.
-Linear recruitment is a hypothesis, not a single-fibre calcium dose response.
-Whole-muscle force falls with the ATP hydrolysis reaction quotient
-`ADP * Pi / ATP` above rest and with the lactate surrogate for acidosis.
-The half-force quotient uses the original phosphate midpoint at reference
-creatine kinase equilibrium, not the current creatine pool size. This
-lets creatine loading spare force when it reduces ADP despite higher Pi.
-It is an effective force law, not a calculation of ATP free energy.
-Paired force retains its phosphate-only energetic term. Myosin retains the
-weaker legacy phosphate suppression; activation cost has no such suppression.
-Both active costs retain ATP availability protection. Total hydrolysis is
-`J_ATPase` (basal + myosin) plus `J_pump_ATP` (effective activation cost,
-not explicit transport). Do not combine this mode with measured SERCA.
-
-At fresh, full drive the reference active budgets remain 9.5/48 mM/min.
-These are effective scales, **not** unit conversions of isolated ATPase.
-[Szentesi et al.](https://pmc.ncbi.nlm.nih.gov/articles/PMC2278479/) supply
-only the pump fractions 51/(51+46) and 69/(69+139) from type I and IIA
-fibres at 20 C. Their transfer to exercise and the mixed fast pool is unverified.
-
-`M_legs_Whole_shortening_fraction` (likewise other muscles) is concentric speed
+`M_legs_Slow_shortening_fraction` and `M_legs_Fast_shortening_fraction` (likewise other segments) specify concentric speed
 divided by unloaded speed. Watts alone leave it unspecified: zero means
 no extra velocity correction, not that cycling is isometric. For `v` in
 [0,1], force scales by `(1-v)/(1+v/0.25)` and open-loop myosin cost by `1+v`.
 [Human fibre experiments](https://pubmed.ncbi.nlm.nih.gov/10920025/) support
 the increasing ATP cost, not these provisional slope and curvature values.
 Do not stack these corrections with external force or cadence corrections.
-
-In the historical paired comparison at 119 W for 30 minutes, minimum fast
-PCr rose from 0.60 to 14.46 mM, but seven-day leg mitochondrial quality
-still fell to 0.53. The reduced model misses the continuous vs sprint
-biopsy contrast and regresses on sprint ATP and critical-power PCr.
-Keep it experimental; commanded power is still not achieved power.
-
-### Experimental fixed-cadence power control
-
-Use `load_global_model(closed_loop=True)` or `load_session_model(closed_loop=True)`
-with the compressed model, not `energy_budget=True`. The planner and default
-acute simulations retain the original open-loop calibration.
-
-Closed-loop runs default to 31 mM PCr and 3.41 mM Pi at 8 mM ATP.
-For either compressed loader, set `mrs_baseline=True` or `False` to choose
-these pools or the older 26/2 mM pools independently of power control.
-The same reference is applied to all segments, not measured separately.
-With Cr/PCr = 0.375 at CK equilibrium, the [thigh MRS ranges](https://pmc.ncbi.nlm.nih.gov/articles/PMC8243949/table/nbm4246-tbl-0002/)
-and the [creatine study](https://doi.org/10.1152/ajpendo.1996.271.1.E31)
-screen of 32-43 mM total creatine jointly allow PCr of 30.48-31.27 mM.
-Use 31 mM and the mean Pi/PCr ratio of 0.11 as calibration, not individual
-measurements. The resulting 42.625 mM total creatine is conserved.
-
-At fixed reference cadence, available watts equal fresh segment capacity
-times fatigue and velocity factors. Drive rises to demand / available watts,
-capped at one. Direct drive bypasses compensation. `M_legs_delivered_W` is
-limited by both the request and recruited capacity; `M_legs_shortfall_W`
-reports unmet demand. In this mode `supported_power_W` sums delivered watts
-over the four segments. Include it in session `extra_outputs` for traces.
-
-Unlike open loop, force reserve is `1 / (1 + max(0, Q/Q_rest - 1) / 47)`
-for `Q = ADP * Pi / ATP`. The half-force scale is calibrated from the
-[maximal knee-extension trial](https://doi.org/10.1113/expphysiol.2010.052688)
-using end PCr and Pi at assumed CK equilibrium. Lactate still affects
-metabolism but is not a separate force multiplier. The calibration does
-not predict the end metabolites: a forward isometric replay retains too
-much PCr and force. Transfer to dynamic exercise is experimental.
-
-At matched fresh force, the isometric share `s = 0.0202 / 0.0333` comes
-from the [isometric and shortening energy/force-time slopes](https://doi.org/10.1242/jeb.114512).
-Transferring this hand-muscle ratio to other muscles and reference speeds
-is provisional. For activation fraction `a` of isometric ATP, the active
-cost multiplier is `s*a*drive + s*(1-a)*Force_norm + (1-s)*delivered_W/EffectiveMaxPower`.
-Thus a static hold costs both activation and tension ATP. Fresh reference
-cycling retains the original total. Delivered work replaces the open-loop
-shortening surcharge; neither velocity nor Pi is charged a second time.
-This is not a calibrated efficiency or endurance prediction: the
-controller can saturate early, and continuing a simulation after failure
-is **not** equivalent to completing a constant-power protocol.
 
 ### ATP and mechanical demand audit
 
@@ -258,18 +170,16 @@ Scenario assumptions, not fitted constants: 22 L muscle cell water split
 shares), 55 J/mmol, 5 ATP per O2 and 40% conversion of myosin energy
 ([isolated fibre peak efficiency](https://pubmed.ncbi.nlm.nih.gov/10920025/),
 optimistic for a complete cycle). These are not individual measurements.
-At 118.85 W requested after 30 minutes, only 15.84 W is supported with
-the inherited ATP rates. Do not interpret the predicted oxygen uptake as
-the oxygen cost of actually sustaining 118.85 W.
+Requested power is not necessarily sustainable. Interpret oxygen uptake alongside supported power.
 
 ### Comparing calcium reuptake
 
-`diagnostic_battery(compressed=False, measured_serca=True)` applies the experimental pump to
+`diagnostic_battery(measured_serca=True)` applies the experimental pump to
 the acute bouts and direct training arm at unchanged reference watts. The
 surrogate arm remains the comparator. For an isolated RoadRunner experiment
-load `load_global_model(compressed=False)` and set `model["init(UseMeasuredSERCA)"] = 1` before configuring output selections
+load `load_global_model()` and set `model["init(UseMeasuredSERCA)"] = 1` before configuring output selections
 and resetting the model. For session integrals use
-`load_session_model(compressed=False, measured_serca=True)` from `wob_physio.session`.
+`load_session_model(measured_serca=True)` from `wob_physio.session`.
 
 The experimental branch uses [human skinned-fibre measurements](https://pmc.ncbi.nlm.nih.gov/articles/PMC3961094/)
 at about 23 C and 8 mM ATP: slow/fast pCa50 6.79/6.60, Hill slopes 1.73/1.68,

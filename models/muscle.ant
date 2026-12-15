@@ -24,9 +24,8 @@ model MuscleCell()
     ADP_rest = 0.015;
     ATP      = 8.0;
     ADP      = 0.015;
-    var mrs_baseline = 0;
-    PCr_rest = piecewise(31, mrs_baseline > 0.5, 26);
-    Pi_rest  = piecewise(0.11 * PCr_rest, mrs_baseline > 0.5, 2);
+    PCr_rest = 26;
+    Pi_rest = 2;
     Cr_rest  = PCr_rest * k_ck_f * ADP_rest / (k_ck_r * 8);
     Pi       = Pi_rest;
     PCr      = PCr_rest;
@@ -79,8 +78,7 @@ model MuscleCell()
     var f_Pi      := 1.0 / (1.0 + (max(0, Pi - Pi_rest) / Ki_Pi)^3);
     var f_H       := 1.0 / (1.0 + (max(0, lactate - lac_rest) / Ki_H)^2);
     var force_reserve = 1;
-    // In power control, lactate affects fuel fluxes, not force a second time.
-    var f_fatigue := force_reserve * piecewise(1, closed_loop > 0.5, f_H);
+    var f_fatigue := force_reserve * f_H;
     // Concentric velocity as a fraction of this pool's unloaded speed.
     var shortening_fraction = 0.0;
     hill_curvature = 0.25;
@@ -95,17 +93,10 @@ model MuscleCell()
     var f_atp := ((1.0 + (K_ATP_rig / 8.0)^4) * (ATP^4)) / (ATP^4 + K_ATP_rig^4);
     // Partition the reference active ATP budget, excluding basal turnover.
     activation_share = 51 / (51 + 46);
-    var closed_loop = 0;
-    var work_fraction = 0;
-    // Activation is part of the isometric cost, not an extra charge on top of it.
-    isometric_share = 0.0202 / 0.0333;
-    var cost_share := reduced_activation * activation_share * piecewise(isometric_share, closed_loop > 0.5, 1);
+    var cost_share := reduced_activation * activation_share;
     var J_basal := k_basal * (ATP / (ATP + 0.5));
-    var tension_load := (isometric_share - cost_share) * f_force;
-    var work_load := (1 - isometric_share) * work_fraction;
     var open_load := activation * (0.28 + 0.72 * f_Pi) * (1 - cost_share) * (1 + shortening_cost * v_rel);
-    var contractile_load := piecewise(tension_load + work_load, closed_loop > 0.5, open_load);
-    var J_myosin := contractile_load * k_ATPase * f_atp;
+    var J_myosin := open_load * k_ATPase * f_atp;
     J_ATPase: ATP -> ADP + Pi; J_basal + J_myosin;
     J_pump_ATP: ATP -> ADP + Pi; activation * k_ATPase * f_atp * cost_share + piecewise(0.5 * J_SERCA, measured_serca > 0.5, 0);
 
@@ -113,17 +104,6 @@ model MuscleCell()
     k_ck_f = 800.0;
     k_ck_r = 4.0;
     J_CK: PCr + ADP -> Cr + ATP; k_ck_f * PCr * ADP - k_ck_r * Cr * ATP;
-
-    // Map the phosphate midpoint to ADP*Pi/ATP at reference CK equilibrium.
-    // The reference stays fixed when the measured creatine pool changes.
-    var ck_ratio := k_ck_r / k_ck_f;
-    var q_rest := ck_ratio * Cr_rest * Pi_rest / PCr_rest;
-    var q_half := ck_ratio * (Cr_rest + Ki_Pi) * (Pi_rest + Ki_Pi) / max(1e-6, PCr_rest - Ki_Pi);
-    var q_excess := max(0, ADP * Pi - q_rest * ATP);
-    // Half force at this fractional rise in ADP*Pi/ATP above rest.
-    q_half_excess = 47;
-    var q_scale := piecewise(q_half_excess * q_rest, closed_loop > 0.5, q_half - q_rest) * max(0, ATP);
-    var f_energy := q_scale / max(1e-12, q_scale + q_excess);
 
     // 5. Mitochondrial Oxidative Phosphorylation (second-order [ADP] + PDH acetyl-CoA inertia)1.08 ± 0.01 
     v_mito_unit = 14.0;
@@ -195,7 +175,7 @@ model MuscleCell()
 end
 
 
-model PairedMuscleModule()
+model MuscleModule()
     compartment muscle = 1.0;
     species lactate in muscle;
     lactate identity "http://identifiers.org/chebi/CHEBI:422"
@@ -274,6 +254,7 @@ model PairedMuscleModule()
     alpha_slow = 0.55;
     MaxPower   = 450.0;
     var CSA_scale         := alpha_slow * Slow_A_CSA + (1.0 - alpha_slow) * Fast_A_CSA;
+    var slow_area_fraction := alpha_slow * Slow_A_CSA / max(1e-12, CSA_scale);
     var EffectiveMaxPower := MaxPower * CSA_scale;
     var Power             = 150.0;
 
@@ -303,8 +284,8 @@ model PairedMuscleModule()
 
     k_sig_S = 10.0;
     k_sig_F = 14.0;
-    var theta_S := 0.45 * alpha_slow;
-    var theta_F := min(0.85, alpha_slow + 0.20 * (1.0 - alpha_slow) * (Slow_N_mito / base_Slow_N_mito));
+    var theta_S := 0.45 * slow_area_fraction;
+    var theta_F := min(0.85, slow_area_fraction + 0.20 * (1.0 - slow_area_fraction) * (Slow_N_mito / base_Slow_N_mito));
 
     var sig_S_u := 1.0 / (1.0 + exp(-k_sig_S * (u_raw - theta_S)));
     var sig_S_0 := 1.0 / (1.0 + exp(-k_sig_S * (0.0   - theta_S)));
@@ -329,16 +310,16 @@ model PairedMuscleModule()
 
     J_cell_slow: Slow.lactate -> ; j_mct1;
     J_cell_fast: Fast.lactate -> ; j_mct4;
-    J_inter_in:  -> lactate; (alpha_slow * j_mct1 + (1.0 - alpha_slow) * j_mct4) / f_interstitial;
+    J_inter_in:  -> lactate; (slow_area_fraction * j_mct1 + (1.0 - slow_area_fraction) * j_mct4) / f_interstitial;
 
     // Whole-muscle fiber-weighted metabolite & force readouts
-    var PCr_total := alpha_slow * Slow_PCr + (1.0 - alpha_slow) * Fast_PCr;
-    var Pi_total  := alpha_slow * Slow_Pi  + (1.0 - alpha_slow) * Fast_Pi;
-    var ATP_total := alpha_slow * Slow_ATP + (1.0 - alpha_slow) * Fast_ATP;
-    var ADP_total := alpha_slow * Slow_ADP + (1.0 - alpha_slow) * Fast_ADP;
-    var Lac_intra := alpha_slow * Slow_lac + (1.0 - alpha_slow) * Fast_lac;
+    var PCr_total := slow_area_fraction * Slow_PCr + (1.0 - slow_area_fraction) * Fast_PCr;
+    var Pi_total  := slow_area_fraction * Slow_Pi  + (1.0 - slow_area_fraction) * Fast_Pi;
+    var ATP_total := slow_area_fraction * Slow_ATP + (1.0 - slow_area_fraction) * Fast_ATP;
+    var ADP_total := slow_area_fraction * Slow_ADP + (1.0 - slow_area_fraction) * Fast_ADP;
+    var Lac_intra := slow_area_fraction * Slow_lac + (1.0 - slow_area_fraction) * Fast_lac;
 
-    var w_slow_eff  := max(0.20, (alpha_slow * fv_slow_weight) / max(1e-6, alpha_slow * fv_slow_weight + (1.0 - alpha_slow)));
+    var w_slow_eff  := slow_area_fraction * fv_slow_weight / max(1e-6, slow_area_fraction * fv_slow_weight + (1.0 - slow_area_fraction));
     var serca_crowd := max(0.0, (0.80 - rec_time_s) / 0.28) * (max(0.0, Fast_Pi - 11.0) / 7.5)^3;
     var f_relax     := max(0.24, 1.0 / (1.0 + serca_crowd));
 
@@ -346,112 +327,11 @@ model PairedMuscleModule()
     var Force_norm := f_relax * (w_slow_eff * Slow_f_force   + (1.0 - w_slow_eff) * Fast_f_force);
     // Cycle-average energetic ceiling, not a force-velocity solution.
     var watts_per_mM_min = 0;
-    var contractile_flux := alpha_slow * Slow_J_myosin + (1 - alpha_slow) * Fast_J_myosin;
+    var contractile_flux := slow_area_fraction * Slow_J_myosin + (1 - slow_area_fraction) * Fast_J_myosin;
     var energy_ceiling_W := watts_per_mM_min * contractile_flux;
     var supported_W := min(max(0, Power), energy_ceiling_W);
-    var VO2_basal  := alpha_slow * Slow_N_mito * Slow_j_basal_eq + (1.0 - alpha_slow) * Fast_N_mito * Fast_j_basal_eq;
-    var VO2_flux   := alpha_slow * Slow_N_mito * Slow_j_mito + (1.0 - alpha_slow) * Fast_N_mito * Fast_j_mito;
+    var VO2_basal  := slow_area_fraction * Slow_N_mito * Slow_j_basal_eq + (1.0 - slow_area_fraction) * Fast_N_mito * Fast_j_basal_eq;
+    var VO2_flux   := slow_area_fraction * Slow_N_mito * Slow_j_mito + (1.0 - slow_area_fraction) * Fast_N_mito * Fast_j_mito;
     var energy_budget = 0;
-    var O2_demand_unthrottled := alpha_slow * Slow_N_mito * Slow_j_mito_act + (1.0 - alpha_slow) * Fast_N_mito * Fast_j_mito_act + (1 - energy_budget) * 0.25 * ((1.0 - alpha_slow) * Fast_v_gly);
-end
-
-model MuscleModule()
-    compartment muscle = 1.0;
-    species lactate in muscle;
-    lactate identity "http://identifiers.org/chebi/CHEBI:422"
-    lactate = 1.0;
-    Whole: MuscleCell();
-    var reduced_activation = 1;
-    var measured_serca = 0;
-    Whole.reduced_activation := reduced_activation;
-    alpha_slow = 0.55;
-    MaxPower = 450;
-    var Power = 150;
-    var Whole_A_CSA = 1;
-    var Whole_V_mito_scale = 1;
-    var mito_scale = 1;
-    var global_mito_scale = 1;
-    var O2_sys = 0.8;
-    var antioxidant_supp = 0;
-    var dca_pdh_mod = 0;
-    var UseDirectDrive = 0;
-    var u_direct = 0;
-    var energy_budget = 0;
-    var watts_per_mM_min = 0;
-    var EffectiveMaxPower := MaxPower * Whole_A_CSA;
-    var closed_loop = 0;
-    Whole.closed_loop := closed_loop;
-    Whole_f_velocity is Whole.f_velocity;
-    // At fixed cadence, force reserve scales the power ceiling, not the requested watts.
-    var available_W := max(0, EffectiveMaxPower) * Whole_f_fatigue * Whole_f_velocity;
-    var demand_W := max(0, Power);
-    var required_drive := demand_W / max(1e-12, available_W);
-    var u_mech := min(1, piecewise(required_drive, closed_loop > 0.5, demand_W / max(1, EffectiveMaxPower)));
-    var drive := piecewise(min(1, max(0, u_direct)), UseDirectDrive > 0.5, u_mech);
-    Whole.u_drive := drive;
-    var delivered_W := min(demand_W, drive * available_W);
-    var shortfall_W := demand_W - delivered_W;
-    Whole.work_fraction := delivered_W / max(1e-12, EffectiveMaxPower);
-    var UseLocalO2 = 0;
-    var O2_avail = 0.8;
-    Whole.O2_sat := piecewise(O2_avail, UseLocalO2 > 0.5, O2_sys);
-    Whole.antioxidant_supp := antioxidant_supp;
-    Whole.dca_pdh := dca_pdh_mod;
-
-    // Interpolate capacities, not separately evolved concentrations or recruitment.
-    base_Slow_N_mito = 2.15;
-    base_Fast_N_mito = 0.72;
-    var density := alpha_slow * base_Slow_N_mito + (1 - alpha_slow) * base_Fast_N_mito;
-    Whole_N_mito is Whole.N_mito;
-    Whole_N_mito := global_mito_scale * mito_scale * density * Whole_V_mito_scale / max(0.25, Whole_A_CSA);
-    base_Slow_k_ATPase = 9.5;
-    base_Fast_k_ATPase = 48;
-    // Fast:slow cost weighting grows with drive, reaching tissue composition at full drive.
-    var economical_share := alpha_slow / max(1e-8, alpha_slow + (1 - alpha_slow) * drive);
-    var active_cost := economical_share * base_Slow_k_ATPase + (1 - economical_share) * base_Fast_k_ATPase;
-    Whole.k_ATPase := active_cost;
-    Whole.activation_share := (economical_share * base_Slow_k_ATPase * 51/97 + (1 - economical_share) * base_Fast_k_ATPase * 69/208) / active_cost;
-
-    // Contraction recruits glycogenolysis; one glucosyl residue yields 3 ATP and 2 lactate.
-    Whole.gly_availability := drive;
-    // Fat oxidation can use spare respiratory capacity but does not consume lactate.
-    Whole.non_pdh_reserve := alpha_slow * base_Slow_N_mito / density;
-    Whole.gly_atp_yield = 1.5;
-    Whole.gly_lac_yield = 1;
-
-    Lac_intra is Whole.lactate;
-    Whole_PCr is Whole.PCr;
-    Whole_Pi is Whole.Pi;
-    Whole_ATP is Whole.ATP;
-    Whole_ADP is Whole.ADP;
-    Whole_f_energy is Whole.f_energy;
-    Whole.force_reserve := Whole_f_energy;
-    var PCr_total := Whole_PCr;
-    var Pi_total := Whole_Pi;
-    var ATP_total := Whole_ATP;
-    var ADP_total := Whole_ADP;
-    Whole_f_fatigue is Whole.f_fatigue;
-    Whole_f_force is Whole.f_force;
-    var F_fatigue := Whole_f_fatigue;
-    var Force_norm := Whole_f_force;
-    f_interstitial = 0.16;
-    Km_MCT1 = 4.4;
-    Km_MCT4 = 28;
-    // One saturating transporter matching total capacity and dilute-limit conductance.
-    Vmax_mct1_slow = 8.8;
-    Vmax_mct4_fast = 15.4;
-    var transport := alpha_slow * Vmax_mct1_slow + (1 - alpha_slow) * Vmax_mct4_fast;
-    var Km_eff := transport / (alpha_slow * Vmax_mct1_slow / Km_MCT1 + (1 - alpha_slow) * Vmax_mct4_fast / Km_MCT4);
-    var export_rate := transport * (Lac_intra / (Km_eff + Lac_intra) - lactate / (Km_eff + lactate));
-    J_cell: Lac_intra -> ; export_rate;
-    J_inter_in: -> lactate; export_rate / f_interstitial;
-
-    Whole_j_mito is Whole.j_mito;
-    Whole_j_basal_eq is Whole.j_basal_eq;
-    Whole_j_mito_act is Whole.j_mito_act;
-    Whole_J_myosin is Whole.J_myosin;
-    var VO2_flux := Whole_N_mito * Whole_j_mito;
-    var VO2_basal := Whole_N_mito * Whole_j_basal_eq;
-    var O2_demand_unthrottled := Whole_N_mito * Whole_j_mito_act;
-    var supported_W := piecewise(delivered_W, closed_loop > 0.5, min(demand_W, watts_per_mM_min * Whole_J_myosin));
+    var O2_demand_unthrottled := slow_area_fraction * Slow_N_mito * Slow_j_mito_act + (1.0 - slow_area_fraction) * Fast_N_mito * Fast_j_mito_act + (1 - energy_budget) * 0.25 * ((1.0 - slow_area_fraction) * Fast_v_gly);
 end

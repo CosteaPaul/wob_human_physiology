@@ -17,12 +17,13 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from wob_physio.model import SEGMENTS, load_adaptation_model
+from wob_physio.model import SEGMENTS, load_adaptation_model, MUSCLE_POOLS
 from wob_physio.priors import resolve_prior
 from wob_physio.training import (
     TrainingPhase,
     TrainingProgram,
     _reset_roadrunner_pristine,
+    _tissue_keys,
     resolve_initial_state,
     sample_adaptation_parameter_overrides,
     simulate_training_program,
@@ -631,10 +632,10 @@ def compute_vo2max_plan(
     polarized (Z2 + Z5), threshold, or tempo wins for this athlete!
     """
     resolved = resolve_generic_athlete_priors(athlete_in, observations=observations)
-    init_state = build_initial_state_from_priors(resolved)
     primary_seg = PLANNER_MODALITIES[constraints.modality_key]["primary_segment"]
     fast_keys = _planner_tracked_keys(primary_seg)
     r = _get_adaptation_model(r_adapt)
+    init_state = build_initial_state_from_priors(resolved)
 
     base_wk, build_wk, taper_wk = _phase_week_split(constraints.total_weeks, constraints.include_taper)
     max_s = int(constraints.max_sessions_per_week)
@@ -909,8 +910,7 @@ def replan_next_week_from_feedback(
                 state_now[k] = float(sim_pre["final_state"][k])
         for s in SEGMENTS:
             for attr in (
-                f"M_{s}_Whole_V_mito",
-                f"M_{s}_Whole_A_CSA",
+                *(f"M_{s}_{pool}_{field}" for pool in MUSCLE_POOLS for field in ("V_mito", "A_CSA")),
                 f"M_{s}_Cap_ratio", f"M_{s}_Neural_drive",
             ):
                 if attr in sim_pre["final_state"]:
@@ -960,10 +960,17 @@ def replan_next_week_from_feedback(
     best_sim = None
     for s_cnt in sorted({max(1, max_s - 2), max(2, max_s - 1), max_s}):
         for n_h in range(0, min(2, s_cnt) + 1):
+            candidates = []
             for filler in ("Z2_BASE", "Z3_TEMPO", "Z4_THRESHOLD"):
-                cand_wk = build_weekly_microcycle(s_cnt, n_h, "Z5_VO2MAX", filler, max_d)
-                if (ot_after > 0.28 or q_after < 0.90) and cand_wk[0][0] == "Z5_VO2MAX":
-                    cand_wk = cand_wk[2:] + cand_wk[:2]
+                week = build_weekly_microcycle(s_cnt, n_h, "Z5_VO2MAX", filler, max_d)
+                candidates.append(week)
+                if ot_after > 0.28 or q_after < 0.90:
+                    rest_first = sorted(week, key=lambda day: day[0] != "REST")
+                    if rest_first != week:
+                        candidates.append(rest_first)
+                    if week[0][0] != "REST":
+                        candidates.append([("REST", 0.0), *week[1:]])
+            for cand_wk in candidates:
                 prog_7d = _assemble_program_from_weeks("Replan 7d", [cand_wk], plan.constraints.modality_key)
                 sim_7d = _safe_simulate(
                     prog_7d, r, plan.priors.fitness_z_effective, state_now,
@@ -1029,10 +1036,7 @@ def run_plan_mc_uncertainty(
     for seg in SEGMENTS:
         param_keys.extend([
             f"M_{seg}_alpha_slow",
-            f"M_{seg}_mito_syn_scale",
-            f"M_{seg}_Whole_k_mito_decay",
-            f"M_{seg}_csa_syn_scale",
-            f"M_{seg}_Whole_k_csa_decay",
+            *_tissue_keys(seg),
             f"M_{seg}_k_cap_syn", f"M_{seg}_k_cap_decay",
             f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
             f"M_{seg}_k_aero_neural",
@@ -1182,10 +1186,7 @@ def run_pareto_mc_uncertainty(
     for seg in SEGMENTS:
         param_keys.extend([
             f"M_{seg}_alpha_slow",
-            f"M_{seg}_mito_syn_scale",
-            f"M_{seg}_Whole_k_mito_decay",
-            f"M_{seg}_csa_syn_scale",
-            f"M_{seg}_Whole_k_csa_decay",
+            *_tissue_keys(seg),
             f"M_{seg}_k_cap_syn", f"M_{seg}_k_cap_decay",
             f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
             f"M_{seg}_k_aero_neural",

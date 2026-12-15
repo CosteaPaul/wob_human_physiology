@@ -309,6 +309,9 @@ def _(
         return float(np.clip(1.0 - 0.003 * max(0.0, float(age_yr) - 30.0), 0.78, 1.0))
 
     def simulate_cell_replicates(prog, cells, age_yr=None, measured_dict=None, seed=42, reps_per_cell=_REPS_PER_CELL):
+        from wob_physio.model import MUSCLE_POOLS
+        from wob_physio.training import _tissue_keys
+
         measured_dict = measured_dict or {}
         _r = r_adapt_shared
         _r.resetToOrigin()
@@ -316,8 +319,7 @@ def _(
         for _seg in SEGMENTS:
             _param_keys.extend([
                 f"M_{_seg}_alpha_slow",
-                f"M_{_seg}_mito_syn_scale", f"M_{_seg}_Whole_k_mito_decay",
-                f"M_{_seg}_csa_syn_scale", f"M_{_seg}_Whole_k_csa_decay",
+                *_tissue_keys(_seg),
                 f"M_{_seg}_k_cap_syn", f"M_{_seg}_k_cap_decay",
                 f"M_{_seg}_k_neural_syn", f"M_{_seg}_k_neural_decay",
                 f"M_{_seg}_k_aero_neural",
@@ -425,12 +427,15 @@ def _(
                 _seg_ovr = dict(_cs["base_init"])
                 _csa_ratio = _csa_scale / max(1e-9, float(_preset["A_CSA"]))
                 for _seg in SEGMENTS:
-                    _seg_c = float(_seg_ovr[f"M_{_seg}_Whole_A_CSA"]) * _csa_ratio
-                    _seg_ovr[f"M_{_seg}_Whole_A_CSA"] = _seg_c
-                    _seg_ovr[f"M_{_seg}_Whole_A_CSA_basal"] = _seg_c
+                    for _pool in MUSCLE_POOLS:
+                        _prefix = f"M_{_seg}_{_pool}_"
+                        _seg_c = float(_seg_ovr[_prefix + "A_CSA"]) * _csa_ratio
+                        _seg_ovr[_prefix + "A_CSA"] = _seg_c
+                        _seg_ovr[_prefix + "A_CSA_basal"] = _seg_c
+                        if _seg == "legs":
+                            _seg_ovr[_prefix + "V_mito"] = _v_mito_abs
+                            _seg_ovr[_prefix + "V_mito_basal"] = _v_mito_basal
                     if _seg == "legs":
-                        _seg_ovr["M_legs_Whole_V_mito"] = _v_mito_abs
-                        _seg_ovr["M_legs_Whole_V_mito_basal"] = _v_mito_basal
                         _seg_ovr["M_legs_Cap_ratio"] = max(0.75, 1.0 + 0.65 * (_vv_scale - 1.0))
 
                 _all_ovr = {

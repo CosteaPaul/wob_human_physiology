@@ -16,9 +16,9 @@ from wob_physio.session import load_session_model
 
 
 def test_compressed_acute_ensemble_uses_whole_muscle_priors():
-    draws = sample_biophysical_prior(3)
+    draws = sample_biophysical_prior(3, compressed=True)
     assert not any("_Slow_" in key or "_Fast_" in key for key in draws)
-    run = simulate_acute_mc([AcuteStep(100, 3)], draws)
+    run = simulate_acute_mc([AcuteStep(100, 3)], draws, compressed=True)
     pcr = run["samples"][:, 0, ACUTE_OUTPUTS.index("M_legs_PCr_total")]
     assert np.ptp(pcr) > 0 and np.all((0 < pcr) & (pcr < 26))
 
@@ -35,7 +35,7 @@ def test_contraction_cost_integrates_force_time_and_positive_work():
 
 
 def test_whole_cost_increases_with_drive_only_for_mixed_phenotypes():
-    r = load_global_model()
+    r = load_global_model(compressed=True)
     r["M_legs_UseDirectDrive"] = 1
     for slow in (0, 0.5, 1):
         r["M_legs_alpha_slow"] = slow
@@ -51,7 +51,7 @@ def test_whole_cost_increases_with_drive_only_for_mixed_phenotypes():
 
 
 def test_whole_force_tracks_phosphorylation_at_fixed_drive_and_phosphate():
-    r = load_global_model()
+    r = load_global_model(compressed=True)
     r["M_legs_UseDirectDrive"] = 1
     r["M_legs_u_direct"] = 1
     r["M_legs_Whole_Pi"] = 12
@@ -64,7 +64,7 @@ def test_whole_force_tracks_phosphorylation_at_fixed_drive_and_phosphate():
 
 
 def test_whole_glycogen_yield_and_non_pyruvate_respiration():
-    r = load_global_model()
+    r = load_global_model(compressed=True)
     r["M_legs_Whole_ADP"] = 0.06
     r["M_legs_Whole_PDHa"] = 0
     assert r["M_legs_Whole_J_lac_prod"] > 0
@@ -154,7 +154,7 @@ def test_closed_loop_direct_drive_preserves_tension_without_work():
 def test_energy_budget_uses_only_contractile_cost_and_local_work():
     with pytest.raises(ValueError, match="reduced activation"):
         load_global_model(energy_budget=True, reduced_activation=False)
-    r = load_global_model(energy_budget=True)
+    r = load_global_model(energy_budget=True, compressed=True)
     r.resetAll()
     r["UseSegmentPowers"] = 1
     for seg in ("legs", "lower_back", "upper_back", "arms"):
@@ -175,7 +175,7 @@ def test_energy_budget_uses_only_contractile_cost_and_local_work():
 
 
 def test_energy_budget_oxygen_matches_oxidative_reactions_during_sprint():
-    r = load_session_model(energy_budget=True)
+    r = load_session_model(energy_budget=True, compressed=True)
     r.resetAll()
     r["GlobalPower"] = 400
     r["muscle_water_L"] = 18
@@ -223,7 +223,7 @@ def test_reduced_activation_partitions_cost_without_calcium_feedback():
 def test_reduced_session_conserves_creatine_and_adenylates():
     with pytest.raises(ValueError, match="mutually exclusive"):
         load_session_model(measured_serca=True, reduced_activation=True)
-    r = load_session_model(reduced_activation=True)
+    r = load_session_model(reduced_activation=True, compressed=True)
     r.resetAll()
     r["GlobalPower"] = 300
     keys = ["PCr", "Cr", "ATP", "ADP"]
@@ -400,12 +400,12 @@ def test_interstitial_blood_lactate_mass_conservation_across_f_interstitial():
 
 
 def test_j_lac_ox_linear_in_pdha():
-    r = load_global_model()
+    r = load_global_model(compressed=True)
     r["M_legs_UseLocalO2"] = 1.0
     r["M_legs_O2_avail"] = 0.80
     r["M_legs_Whole_ADP"] = 0.045
     r["M_legs_Whole_Pi"] = 6.0
-    r["M_legs_Lac_intra"] = 4.0
+    r["M_legs_Slow_lac"] = 4.0
     r["M_legs_Whole_PDHa"] = 0.4
     j_lo = float(r["M_legs_Whole_J_lac_ox"])
     r["M_legs_Whole_PDHa"] = 0.8
@@ -424,7 +424,7 @@ def test_resting_hr_converges_to_hr_rest_and_vo2_demand_matches_flux():
 
 
 def test_athlete_mito_scale_wired_in_antimony_for_both_dict_and_attr():
-    r = load_global_model()
+    r = load_global_model(compressed=True)
     base_legs = float(r["M_legs_Whole_N_mito"])
     base_arms = float(r["M_arms_Whole_N_mito"])
 

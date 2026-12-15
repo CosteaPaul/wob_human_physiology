@@ -11,56 +11,46 @@ from wob_physio.training import (
 )
 
 
-def test_compressed_session_has_one_metabolic_history_per_segment():
-    fast = load_session_model()
-    species = fast.model.getFloatingSpeciesIds()
-    assert not any("_Slow_" in key or "_Fast_" in key for key in species)
-    assert "M_legs_Whole_PCr" in species
-    values = []
-    for fraction in (0.25, 0.75):
-        fast.resetAll()
-        fast["M_legs_alpha_slow"] = fraction
-        net = integrate_session(fast, [AcuteStep(100, 5)], MODALITY_SHARES["cycling"], recovery_min=0)
-        assert "M_legs_Whole_S_cell_biogen" in net
-        assert not any("_Slow_" in key or "_Fast_" in key for key in net)
-        values.append((fast["M_legs_Whole_N_mito"], fast["M_legs_PCr_total"]))
-        assert fast["M_legs_PCr_total"] + fast["M_legs_Whole_Cr"] == pytest.approx(35.75)
-    assert values[1][0] > values[0][0]
-    assert values[1][1] > values[0][1]
-
-
-def test_explicit_paired_training_preserves_both_session_histories():
-    model = load_adaptation_model(compressed=False)
+def test_default_training_preserves_both_session_histories():
+    model = load_adaptation_model()
     program = TrainingProgram("paired", [
         TrainingPhase(weeks=1/7, work_sec=20, rest_sec=10, reps=4,
                       aerobic_sessions_per_week=7, power_watts=200),
     ])
     result = simulate_training_program(program, r_adapt=model)
-    assert not model._session_model._compressed
     for pool in ("Slow", "Fast"):
         assert f"M_legs_{pool}_PCr" in model._session_model.model.getFloatingSpeciesIds()
         assert np.isfinite(result["final_state"][f"M_legs_{pool}_V_mito"])
+    assert result["final_state"]["M_legs_Slow_V_mito"] != result["final_state"]["M_legs_Fast_V_mito"]
 
 
-def test_compressed_training_couples_one_tissue_and_preserves_phenotype():
-    slow = load_adaptation_model()
-    assert 0 < slow["M_legs_theta_lt1"] < slow["theta_cp"]
-    program = TrainingProgram("mixed", [
-        TrainingPhase(weeks=2/7, work_sec=20, rest_sec=10, reps=4,
-                      aerobic_sessions_per_week=7, power_watts=200),
-        TrainingPhase(weeks=1, resistance_load={"legs": 0.8}, resistance_sets_norm={"legs": 1}),
-    ])
-    run = simulate_training_program_mc(program, r_adapt=slow, n_samples=2,
-                                       initial_state={"M_legs_alpha_slow": 0.65})
-    assert not any("_Slow_" in k or "_Fast_" in k for k in run["trajectory"])
-    assert run["phase_snapshots"][0]["M_legs_V_mito_total"] > 1
-    assert run["final_state"]["M_legs_A_CSA_total"] > 1
-    assert np.ptp(run["mc_fold_ci"]["M_legs_V_mito_total"]["samples"]) > 0
-    fast = apply_adaptation_to_metabolic_model(run, slow._session_model)
-    assert fast["M_legs_alpha_slow"] == pytest.approx(0.65)
-    assert fast["M_legs_Whole_V_mito_scale"] == pytest.approx(run["final_state"]["M_legs_V_mito_total"])
-    with pytest.raises(ValueError, match="fibre-specific"):
-        simulate_training_program(program, r_adapt=slow, tracked_keys=["M_legs_Fast_V_mito"])
+def test_selective_growth_changes_area_not_reference_composition():
+    model = load_adaptation_model(sync_from_muscle=False)
+    program = TrainingProgram("growth", [TrainingPhase(weeks=1, modality="rest")])
+    result = simulate_training_program(program, r_adapt=model, initial_state={
+        "M_legs_alpha_slow": 0.6, "M_legs_Fast_A_CSA": 1.5, "M_legs_Fast_A_CSA_basal": 1.5,
+    })
+    assert result["initial_state"]["M_legs_A_CSA_total"] == pytest.approx(1.2)
+    state = result["final_state"]
+    assert state["M_legs_alpha_slow"] == pytest.approx(0.6)
+    assert state["M_legs_slow_area_fraction"] == pytest.approx(0.5)
+    acute = apply_adaptation_to_metabolic_model(state)
+    assert acute["M_legs_slow_area_fraction"] == pytest.approx(0.5)
+    assert acute["M_legs_CSA_scale"] == pytest.approx(state["M_legs_A_CSA_total"])
+    acute["M_legs_Fast_PCr"] = 10
+    assert acute["M_legs_PCr_total"] == pytest.approx(18)
+
+
+def test_same_mitochondrial_volume_different_fibre_distribution():
+    model = load_adaptation_model(sync_from_muscle=False)
+    for segment in ("legs", "lower_back", "upper_back", "arms"):
+        model[f"eval_w_{segment}"] = float(segment == "legs")
+    volume = model["M_legs_V_mito_total"]
+    power = model["Maintained_Power_W"]
+    model["M_legs_Fast_V_mito"] = 0.5
+    model["M_legs_Slow_V_mito"] = 1 + 0.5 * model["M_legs_base_Fast_N_mito"] / model["M_legs_base_Slow_N_mito"]
+    assert model["M_legs_V_mito_total"] == pytest.approx(volume)
+    assert model["Maintained_Power_W"] < power
 
 
 def test_traced_redox_integrals_reconstruct_unsampled_day_one_dose():
@@ -96,7 +86,9 @@ def test_net_impulses_recovery_and_equal_work_intervals():
     assert sprint["total_VO2_flux"] - work["total_VO2_flux"] == pytest.approx(sprint["recovery_o2_l"])
     duration = sum(s.duration_min for s in steps)
     steady = run([AcuteStep(400 * 8 / 3 / duration, duration)])
-    assert not np.isclose(steady["M_legs_Whole_S_cell_biogen"], sprint["M_legs_Whole_S_cell_biogen"])
+    for pool in ("Slow", "Fast"):
+        key = f"M_legs_{pool}_S_cell_biogen"
+        assert not np.isclose(steady[key], sprint[key])
 
 
 def test_isolated_leg_work_draws_only_on_leg_share_of_systemic_glycogen():
@@ -115,12 +107,13 @@ def test_interval_feedback_and_rest_transition():
         dict(weeks=1/7, modality="rest"),
     ]})
     result = simulate_training_program(program, steps_per_day=1, tracked_keys=[
-        "M_legs_Whole_V_mito", "work_o2_l_day", "recovery_o2_l_day", "hr_reserve_dose",
+        "M_legs_Slow_V_mito", "M_legs_Fast_V_mito", "work_o2_l_day", "recovery_o2_l_day", "hr_reserve_dose",
         "glycolytic_dose", "E_exercise", "BMR_kcal_day",
     ])
     trajectory = result["trajectory"]
-    mito = trajectory["M_legs_Whole_V_mito"]
-    assert mito[0] < mito[1] < mito[2] > mito[3]
+    for pool in ("Slow", "Fast"):
+        mito = trajectory[f"M_legs_{pool}_V_mito"]
+        assert mito[0] < mito[1] < mito[2] > mito[3]
     for key in ("work_o2_l_day", "recovery_o2_l_day", "hr_reserve_dose", "glycolytic_dose"):
         values = trajectory[key]
         assert values[1] > 0 and values[2] > 0 and values[3] == 0
@@ -138,13 +131,15 @@ def test_continuous_session_reuse_does_not_carry_state_between_draws():
     def run(quality):
         return simulate_training_program(
             program, r_adapt=slow, initial_state={"legs_Q_mito": quality},
-            tracked_keys=["work_o2_l_day", "M_legs_Whole_biogen_dose"],
+            tracked_keys=["work_o2_l_day", "M_legs_Slow_biogen_dose", "M_legs_Fast_biogen_dose"],
         )["final_state"]
 
     initial = run(1.0)
     altered = run(0.7)
     assert initial["work_o2_l_day"] > 0
-    assert not np.isclose(initial["M_legs_Whole_biogen_dose"], altered["M_legs_Whole_biogen_dose"])
+    for pool in ("Slow", "Fast"):
+        key = f"M_legs_{pool}_biogen_dose"
+        assert not np.isclose(initial[key], altered[key])
     assert run(1.0) == pytest.approx(initial)
 
 

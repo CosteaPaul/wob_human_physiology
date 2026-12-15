@@ -27,9 +27,11 @@ def get_models_dir() -> Path:
 
 
 def load_global_model(models_dir=None, *, reduced_activation: bool | None = None,
-                      energy_budget: bool = False, compressed: bool = True,
+                      energy_budget: bool = False, compressed: bool | None = None,
                       closed_loop: bool = False, mrs_baseline: bool | None = None):
     """Load acute physiology. Closed-loop runs default to the MRS resting pools."""
+    if compressed is None:
+        compressed = closed_loop or bool(mrs_baseline)
     if mrs_baseline is None:
         mrs_baseline = closed_loop
     if mrs_baseline and not compressed:
@@ -94,13 +96,12 @@ def load_global_model(models_dir=None, *, reduced_activation: bool | None = None
         os.chdir(current_dir)
 
 
-def load_adaptation_model(models_dir=None, sync_from_muscle: bool = True, *, compressed: bool = True):
+def load_adaptation_model(models_dir=None, sync_from_muscle: bool = True, *, compressed: bool = False):
     """Load the slow-timescale (day-by-day / multi-week) Antimony training adaptation
     model from ``adaptation.ant`` in an isolated RoadRunner instance (time unit = 1 day).
 
     When ``sync_from_muscle=True`` (default), automatically injects the cached cellular
     surrogate parameters derived from ``muscle.ant`` via ``wob_physio.multiscale``.
-    Compressed mode uses the matching one-cell landmarks and one adaptive tissue per segment.
     """
     import roadrunner
 
@@ -127,4 +128,15 @@ def load_adaptation_model(models_dir=None, sync_from_muscle: bool = True, *, com
         fit = get_cached_multiscale_fit(models_dir=models_dir, compressed=compressed)
         apply_multiscale_fit(r_adapt, fit)
         r_adapt._multiscale_fit = fit
+    elif not compressed:
+        fallback = {"theta_cp": 0.8186507, "aero_to_max_power": 0.4856953, "int_exp_central": 1.2677}
+        for segment in SEGMENTS:
+            prefix = f"M_{segment}_"
+            fallback[prefix + "theta_cp"] = fallback["theta_cp"]
+            fallback[prefix + "aero_to_max_power"] = fallback["aero_to_max_power"]
+            fallback[prefix + "theta_lt1"] = 0.6922
+            fallback[prefix + "gamma_mito_dim"] = 1.3004
+            fallback[prefix + "int_exp_ampk"] = fallback["int_exp_central"]
+        for key, value in fallback.items():
+            r_adapt[f"init({key})"] = value
     return r_adapt

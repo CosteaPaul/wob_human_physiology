@@ -22,8 +22,8 @@ class MultiscaleFit:
 
     base_Slow_N_mito: float
     base_Fast_N_mito: float
-    k_sig_S: Optional[float]
-    k_sig_F: Optional[float]
+    k_sig_S: float
+    k_sig_F: float
     base_VO2_max: float
     base_HR_rest: float
     rho_periph_o2: float
@@ -40,8 +40,6 @@ class MultiscaleFit:
     int_exp_slow: float
     gamma_mito_dim_slow: float
     diagnostics: Dict[str, float]
-    gly_fraction_slope: Optional[float] = None
-    peak_ros_excess: Optional[float] = None
 
 
 _MULTISCALE_CACHE: Dict[Tuple, MultiscaleFit] = {}
@@ -70,11 +68,6 @@ def _simulate_cellular_workout(
     """Run one workout in main.ant (time unit = minutes) and return steady-state cellular means."""
     r.reset()
     cols = _WORKOUT_COLS
-    if r._compressed:
-        cols = ("time", "total_VO2_flux", "B_lactate", "M_legs_Whole_S_cell_AMPK",
-                "M_legs_Whole_J_ROS_nox2", "M_legs_Whole_u_drive",
-                "M_legs_Whole_J_ROS_excess", "M_legs_Whole_S_cell_q_remodel",
-                "M_legs_Whole_v_gly")
     r.timeCourseSelections = list(cols)
     r.GlobalPower = float(power_w)
     for k in (
@@ -98,14 +91,12 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
 
     base_slow_n = float(r["M_legs_base_Slow_N_mito"])
     base_fast_n = float(r["M_legs_base_Fast_N_mito"])
-    k_sig_s = None if r._compressed else float(r["M_legs_k_sig_S"])
-    k_sig_f = None if r._compressed else float(r["M_legs_k_sig_F"])
-    first = "M_legs_Whole_" if r._compressed else "M_legs_Slow_"
-    last = "M_legs_Whole_" if r._compressed else "M_legs_Fast_"
+    k_sig_s = float(r["M_legs_k_sig_S"])
+    k_sig_f = float(r["M_legs_k_sig_F"])
+    first = "M_legs_Slow_"
+    last = "M_legs_Fast_"
 
     def mean_signal(row, signal):
-        if r._compressed:
-            return row[first + signal]
         return 0.5 * row[first + signal] + 0.5 * row[last + signal]
     base_vo2_max = float(r["VO2_max_cap"])
     vo2_somatic_rest = float(r["VO2_somatic_rest"])
@@ -139,17 +130,9 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
 
     # 1. Power sweep to locate VO2peak power and the two lactate landmarks.
     p_grid = np.linspace(90.0, 260.0, 18)
-    if r._compressed:
-        # Cover the full mechanical range rather than truncating the oxygen plateau.
-        p_grid = np.linspace(0.0, total_max_power, 46)
     p_rows = [_simulate_cellular_workout(r, p, base_vo2_max=base_vo2_max, mito_scale=1.0) for p in p_grid]
     vo2_arr = np.array([d["total_VO2_flux"] for d in p_rows])
     lac_arr = np.array([d["B_lactate"] for d in p_rows])
-    if r._compressed:
-        if lac_arr[0] >= 0.5 * km_sys_lac or max(lac_arr) < km_sys_lac:
-            raise ValueError("Compressed power sweep did not bracket lactate landmarks")
-        lac_arr = np.maximum.accumulate(lac_arr)
-        vo2_arr = np.maximum.accumulate(vo2_arr)
     ros_ex_arr = np.array([d[last + "J_ROS_excess"] for d in p_rows])
     q_rem_arr = np.array([d[last + "S_cell_q_remodel"] for d in p_rows])
 
@@ -161,15 +144,6 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
 
     p_lt1 = float(np.interp(0.50 * km_sys_lac, lac_arr, p_grid))
     theta_lt1 = p_lt1 / max(1.0, p_vo2max)
-    gly_fraction_slope = None
-    if r._compressed:
-        if not 0 < theta_lt1 < theta_cp < 1:
-            raise ValueError("Expected LT1 and LT2 below peak aerobic power")
-        gly = np.array([row[first + "v_gly"] for row in p_rows]) / r[first + "V_gly_max"]
-        start, peak = np.interp([p_lt1, p_vo2max], p_grid, gly)
-        gly_fraction_slope = float((peak - start) / (1 - theta_lt1))
-        if not np.isfinite(gly_fraction_slope) or gly_fraction_slope <= 0:
-            raise ValueError("Expected increasing fractional glycolysis above LT1")
 
     # 2. Aerobic intensity exponent across [0.40 .. 0.90] * P_VO2max
     x_int = np.array([0.40, 0.50, 0.60, 0.70, 0.78, 0.84, 0.90])
@@ -212,19 +186,17 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
         theta_lt1=theta_lt1,
         int_exp_slow=int_exp_slow,
         gamma_mito_dim_slow=gamma_mito_dim_slow,
-        gly_fraction_slope=gly_fraction_slope,
-        peak_ros_excess=float(np.interp(p_vo2max, p_grid, ros_ex_arr)) if r._compressed else None,
         diagnostics={
             "p_vo2max_W": p_vo2max,
             "p_cp_W": p_cp,
-            ("max_whole_ros_excess" if r._compressed else "max_fast_ros_excess"): float(np.max(ros_ex_arr)),
-            ("max_whole_q_remodel" if r._compressed else "max_fast_q_remodel"): float(np.max(q_rem_arr)),
+            "max_fast_ros_excess": float(np.max(ros_ex_arr)),
+            "max_fast_q_remodel": float(np.max(q_rem_arr)),
             "wm_dAMPK_220_over_080": float(d_ampk_m[-1] / max(1e-9, d_ampk_m[0])),
         },
     )
 
 
-def get_cached_multiscale_fit(models_dir: Optional[str] = None, *, compressed: bool = True) -> MultiscaleFit:
+def get_cached_multiscale_fit(models_dir: Optional[str] = None) -> MultiscaleFit:
     """Return cached MultiscaleFit keyed by fast-model file timestamps and sizes."""
     mdir = Path(models_dir).resolve() if models_dir is not None else get_models_dir().resolve()
     stat_sig = tuple(
@@ -232,10 +204,10 @@ def get_cached_multiscale_fit(models_dir: Optional[str] = None, *, compressed: b
         for fname in ("main.ant", "muscle.ant", "heart.ant", "bloodstream.ant")
         for val in ((mdir / fname).stat().st_mtime_ns, (mdir / fname).stat().st_size)
     )
-    key = (str(mdir), compressed, *stat_sig)
+    key = (str(mdir), *stat_sig)
     fit = _MULTISCALE_CACHE.get(key)
     if fit is None:
-        fit = fit_surrogate_from_muscle_cell(r_fast=load_global_model(str(mdir), compressed=compressed))
+        fit = fit_surrogate_from_muscle_cell(r_fast=load_global_model(str(mdir)))
         _MULTISCALE_CACHE[key] = fit
     return fit
 
@@ -259,17 +231,12 @@ def apply_multiscale_fit(r_adapt, fit: MultiscaleFit) -> None:
         kv[f"M_{seg}_base_MaxPower"] = fit.segment_base_MaxPower[seg]
         kv[f"M_{seg}_base_Slow_N_mito"] = fit.base_Slow_N_mito
         kv[f"M_{seg}_base_Fast_N_mito"] = fit.base_Fast_N_mito
-        if fit.k_sig_S is not None and fit.k_sig_F is not None:
-            kv[f"M_{seg}_k_sig_S"] = fit.k_sig_S
-            kv[f"M_{seg}_k_sig_F"] = fit.k_sig_F
+        kv[f"M_{seg}_k_sig_S"] = fit.k_sig_S
+        kv[f"M_{seg}_k_sig_F"] = fit.k_sig_F
         kv[f"M_{seg}_rho_periph_o2"] = fit.rho_periph_o2
         kv[f"M_{seg}_aero_to_max_power"] = fit.aero_to_max_power
         kv[f"M_{seg}_theta_cp"] = fit.theta_cp
         kv[f"M_{seg}_theta_lt1"] = fit.theta_lt1
-        if fit.gly_fraction_slope is not None:
-            kv[f"M_{seg}_gly_fraction_slope"] = fit.gly_fraction_slope
-        if fit.peak_ros_excess is not None:
-            kv[f"M_{seg}_peak_ros_excess"] = fit.peak_ros_excess
         kv[f"M_{seg}_int_exp_ampk"] = fit.int_exp_slow
         kv[f"M_{seg}_gamma_mito_dim"] = fit.gamma_mito_dim_slow
         kv[f"M_{seg}_Km_ros_hormetic"] = fit.Km_ros_hormetic

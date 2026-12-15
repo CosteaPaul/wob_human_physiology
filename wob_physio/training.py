@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
-from wob_physio.model import SEGMENTS, load_adaptation_model, load_global_model, muscle_pools
+from wob_physio.model import SEGMENTS, load_adaptation_model, load_global_model, MUSCLE_POOLS
 from wob_physio.acute import AcuteStep
 from wob_physio.session import integrate_session, load_session_model
 
@@ -118,7 +118,6 @@ def resolve_initial_state(
     athlete: Optional[Any] = None,
     overrides: Optional[Dict[str, float]] = None,
     fitness_z: Optional[float] = None,
-    *, compressed: bool = True,
 ) -> Dict[str, float]:
     """Build a complete initial state dictionary for ``models/adaptation.ant`` from a
     continuous ``fitness_z`` (or legacy cohort category ``'sedentary'``, ``'untrained'``,
@@ -165,7 +164,7 @@ def resolve_initial_state(
                 # mito_scale_<seg> is mitochondrial volume density Vv_mito = V_mito / A_CSA
                 v_m = float(m_attr) * csa
                 cap = 1.0 + 0.65 * (float(m_attr) - 1.0)
-        for pool in muscle_pools(compressed):
+        for pool in MUSCLE_POOLS:
             prefix = f"M_{seg}_{pool}_"
             state[prefix + "V_mito"] = v_m
             state[prefix + "V_mito_basal"] = csa
@@ -201,9 +200,7 @@ def resolve_initial_state(
 
     if overrides:
         for k, v in overrides.items():
-            if compressed and ("_Slow_" in k or "_Fast_" in k) and "_base_" not in k:
-                raise ValueError(f"Use whole-muscle inputs instead of {k} in compressed mode")
-            if compressed and k.endswith("_alpha_slow") and not 0 <= float(v) <= 1:
+            if k.endswith("_alpha_slow") and not 0 <= float(v) <= 1:
                 raise ValueError(f"{k} must be a fraction in [0, 1]")
             state[k] = float(v)
     if "VO2_max_basal" not in (overrides or {}):
@@ -393,6 +390,8 @@ _DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
         for seg in SEGMENTS
         for k in (
             f"M_{seg}_Slow_V_mito",
+            f"M_{seg}_alpha_slow",
+            f"M_{seg}_slow_area_fraction",
             f"M_{seg}_Fast_V_mito",
             f"M_{seg}_Slow_A_CSA",
             f"M_{seg}_Fast_A_CSA",
@@ -414,9 +413,7 @@ _DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
 
 
 def _prepare_session(slow, fast, phase: TrainingPhase) -> None:
-    if slow._compressed != fast._compressed:
-        raise ValueError("Acute and training muscle layouts must match")
-    pools = muscle_pools(slow._compressed)
+    pools = MUSCLE_POOLS
     state = {key: float(slow[key]) for key in ("VO2_max_cap", "SV_scale", "HR_rest")}
     for seg in SEGMENTS:
         for pool in pools:
@@ -451,8 +448,8 @@ def _session_inputs(slow, fast, phase: TrainingPhase, power_w: float) -> Dict[st
     }
     for seg in SEGMENTS:
         prefix = f"M_{seg}_"
-        alpha = fast[prefix + "alpha_slow"]
-        weights = (("Whole", 1.0),) if fast._compressed else (("Slow", alpha), ("Fast", 1.0 - alpha))
+        alpha = fast[prefix + "slow_area_fraction"]
+        weights = (("Slow", alpha), ("Fast", 1.0 - alpha))
         for pool, weight in weights:
             cell = prefix + pool + "_"
             glycolysis = max(0.0, impulses[cell + "v_gly"]) / fast[cell + "V_gly_max"]
@@ -491,7 +488,6 @@ def simulate_training_program(
         athlete=athlete,
         overrides=initial_state,
         fitness_z=fitness_z,
-        compressed=r_adapt._compressed,
     )
     if resolved_init:
         r_adapt.setValues(list(resolved_init.keys()), [float(v) for v in resolved_init.values()])
@@ -507,13 +503,6 @@ def simulate_training_program(
         r_adapt[f"eval_w_{seg}"] = float(first_eval_shares.get(seg, 0.0))
 
     keys_tuple = tuple(tracked_keys) if tracked_keys is not None else _DEFAULT_TRACKED_KEYS
-    if r_adapt._compressed:
-        if tracked_keys is None:
-            keys_tuple = tuple(k for k in keys_tuple if "_Slow_" not in k and "_Fast_" not in k)
-            keys_tuple += tuple(f"M_{seg}_{key}" for seg in SEGMENTS
-                                for key in ("Whole_V_mito", "Whole_A_CSA", "alpha_slow"))
-        elif any("_Slow_" in k or "_Fast_" in k for k in keys_tuple):
-            raise ValueError("Compressed muscle has no fibre-specific trajectories")
     if getattr(r_adapt, "_cached_tc_keys", None) != keys_tuple:
         r_adapt.timeCourseSelections = ["time", *keys_tuple]
         r_adapt._cached_tc_keys = keys_tuple
@@ -638,7 +627,7 @@ def simulate_training_program(
                     p_tot_w = float(phase.power_watts) if has_power else int_eff * float(r_adapt[reference])
                     if phase.direct_session:
                         if fast is None:
-                            fast = load_session_model(compressed=r_adapt._compressed)
+                            fast = load_session_model()
                             r_adapt._session_model = fast
                         session_inputs = _session_inputs(r_adapt, fast, phase, p_tot_w)
                         r_adapt.setValues(list(session_inputs), list(session_inputs.values()))
@@ -698,6 +687,13 @@ ADAPTATION_PARAM_UNCERTAINTY_CV: Dict[str, float] = {
 }
 
 
+def _tissue_keys(seg):
+    for pool in MUSCLE_POOLS:
+        for tissue in ("mito", "csa"):
+            yield f"M_{seg}_{pool}_k_{tissue}_syn"
+            yield f"M_{seg}_{pool}_k_{tissue}_decay"
+
+
 def sample_adaptation_parameter_overrides(
     rng: np.random.Generator,
     base_defaults: Dict[str, float],
@@ -741,11 +737,10 @@ def sample_adaptation_parameter_overrides(
         sampled["k_vo2_stretch"] = base_defaults["k_vo2_stretch"] * m_vo2_syn
 
     for seg in SEGMENTS:
-        compressed = f"M_{seg}_mito_syn_scale" in base_defaults
-        for pool in muscle_pools(compressed):
+        for pool in MUSCLE_POOLS:
             for tissue, syn, decay in (("mito", m_mito_syn, m_mito_dec), ("csa", m_csa_syn, m_csa_dec)):
                 prefix = f"M_{seg}_{pool}_k_{tissue}_"
-                key = f"M_{seg}_{tissue}_syn_scale" if compressed else prefix + "syn"
+                key = prefix + "syn"
                 sampled[key] = base_defaults[key] * syn
                 sampled[prefix + "decay"] = base_defaults[prefix + "decay"] * decay
         sampled[f"M_{seg}_k_cap_syn"] = base_defaults[f"M_{seg}_k_cap_syn"] * m_cap_syn
@@ -855,10 +850,7 @@ def simulate_training_program_mc(
     for seg in SEGMENTS:
         param_keys.extend([
             f"M_{seg}_alpha_slow",
-            *(f"M_{seg}_{tissue}_syn_scale" if r_adapt._compressed else f"M_{seg}_{pool}_k_{tissue}_syn"
-              for tissue in ("mito", "csa") for pool in muscle_pools(r_adapt._compressed)),
-            *(f"M_{seg}_{pool}_k_{tissue}_decay"
-              for tissue in ("mito", "csa") for pool in muscle_pools(r_adapt._compressed)),
+                        *_tissue_keys(seg),
             f"M_{seg}_k_cap_syn",
             f"M_{seg}_k_cap_decay",
             f"M_{seg}_k_neural_syn",
@@ -983,10 +975,8 @@ def apply_adaptation_to_metabolic_model(
     """
     state = adaptation_state.get("final_state", adaptation_state)
     if r_fast is None:
-        r_fast = load_global_model(compressed="M_legs_Whole_V_mito" in state)
+        r_fast = load_global_model()
     else:
-        if r_fast._compressed != ("M_legs_Whole_V_mito" in state):
-            raise ValueError("Acute and training muscle layouts must match")
         r_fast.resetAll()
 
     r_fast.athlete_mito_scale = 1.0
@@ -998,7 +988,7 @@ def apply_adaptation_to_metabolic_model(
 
     # Update each of the 4 segment muscles
     weights = {"legs": 0.48, "lower_back": 0.22, "upper_back": 0.18, "arms": 0.12}
-    for pool in muscle_pools(r_fast._compressed):
+    for pool in MUSCLE_POOLS:
         for source, target in (("V_mito", "V_mito_scale"), ("A_CSA", "A_CSA")):
             total = 0.0
             for seg, weight in weights.items():
@@ -1006,11 +996,10 @@ def apply_adaptation_to_metabolic_model(
                 r_fast[f"M_{seg}_{pool}_{target}"] = value
                 total += weight * value
             r_fast[f"M_{pool}_{target}"] = total
-    if r_fast._compressed:
-        for seg in SEGMENTS:
-            key = f"M_{seg}_alpha_slow"
-            if key in state:
-                r_fast[key] = float(state[key])
+    for seg in SEGMENTS:
+        key = f"M_{seg}_alpha_slow"
+        if key in state:
+            r_fast[key] = float(state[key])
 
     return r_fast
 

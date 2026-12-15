@@ -2,7 +2,7 @@
 
 import pandas as pd
 
-from wob_physio.model import load_adaptation_model, muscle_pools
+from wob_physio.model import load_adaptation_model, MUSCLE_POOLS
 from wob_physio.session import integrate_session, load_session_model
 from wob_physio.training import (
     TrainingPhase, TrainingProgram, _prepare_session, simulate_training_program,
@@ -18,9 +18,9 @@ _CELL_OUTPUTS = (
 
 def _leg_energy_budget(model, end, leg_watts: float) -> dict[str, float]:
     """Necessary cell water at 100% conversion, not a prediction of achieved power."""
-    slow = model["M_legs_alpha_slow"]
+    slow = model["M_legs_slow_area_fraction"]
     total = contractile = 0.0
-    weights = (("Whole", 1.0),) if model._compressed else (("Slow", slow), ("Fast", 1 - slow))
+    weights = (("Slow", slow), ("Fast", 1 - slow))
     for pool, fraction in weights:
         prefix = f"M_legs_{pool}_"
         total += fraction * (end[prefix + "J_ATPase"] + end[prefix + "J_pump_ATP"])
@@ -40,7 +40,7 @@ def _leg_energy_budget(model, end, leg_watts: float) -> dict[str, float]:
 def diagnostic_battery(cohort: str = "recreationally_active", modality: str = "cycling",
                        *, measured_serca: bool = False,
                        reduced_activation: bool | None = None,
-                       energy_budget: bool = False, compressed: bool = True,
+                       energy_budget: bool = False,
                        reference_watts: float | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Independent bouts at fractions of the same fixed modality reference power.
 
@@ -54,11 +54,11 @@ def diagnostic_battery(cohort: str = "recreationally_active", modality: str = "c
     shares = phase.modality_shares()
     if not sum(shares.values()):
         raise ValueError("Diagnostic battery requires an active modality")
-    slow = load_adaptation_model(compressed=compressed)
-    pools = muscle_pools(compressed)
+    slow = load_adaptation_model()
+    pools = MUSCLE_POOLS
     outputs = ("B_lactate", "sys_O2_sat", "M_legs_EffectiveMaxPower", "supported_power_W",
                *(f"M_legs_{pool}_{key}" for pool in pools for key in _CELL_OUTPUTS))
-    fast = load_session_model(outputs, measured_serca=measured_serca, compressed=compressed,
+    fast = load_session_model(outputs, measured_serca=measured_serca,
                               reduced_activation=reduced_activation, energy_budget=energy_budget)
     slow._session_model = fast
     simulate_training_program(TrainingProgram("baseline", [phase]), r_adapt=slow, cohort=cohort)
