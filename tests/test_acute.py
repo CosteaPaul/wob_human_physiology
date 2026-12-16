@@ -21,7 +21,7 @@ def test_acute_ensemble_uses_fibre_priors():
         assert any(f"_{pool}_" in key for key in draws)
     run = simulate_acute_mc([AcuteStep(100, 3)], draws)
     pcr = run["samples"][:, 0, ACUTE_OUTPUTS.index("M_legs_PCr_total")]
-    assert np.ptp(pcr) > 0 and np.all((0 < pcr) & (pcr < 26))
+    assert np.ptp(pcr) > 0 and np.all((0 < pcr) & (pcr < draws["M_legs_Slow_PCr_rest"]))
 
 
 def test_contraction_cost_integrates_force_time_and_positive_work():
@@ -41,20 +41,7 @@ def _flux(model, segment, name):
     return slow * model[prefix + "Slow_" + name] + (1 - slow) * model[prefix + "Fast_" + name]
 
 
-def test_default_serca_charges_one_atp_per_two_calcium_ions():
-    model = load_global_model(reduced_activation=False)
-    for pool in ("Slow", "Fast"):
-        prefix = f"M_legs_{pool}_"
-        for calcium in (0.0, 0.002, 0.01):
-            model[f"[{prefix}Ca]"] = calcium
-            transport = model[prefix + "J_SERCA"]
-            assert (transport > 0) == (calcium > 0)
-            assert model[prefix + "J_pump_ATP"] == pytest.approx(transport / 2)
-
-
 def test_energy_budget_uses_only_contractile_cost_and_local_work():
-    with pytest.raises(ValueError, match="reduced activation"):
-        load_global_model(energy_budget=True, reduced_activation=False)
     r = load_global_model(energy_budget=True)
     r.resetAll()
     r["UseSegmentPowers"] = 1
@@ -93,12 +80,13 @@ def test_energy_budget_oxygen_matches_oxidative_reactions_during_sprint():
 
 
 def test_reduced_activation_partitions_cost_without_calcium_feedback():
-    r = load_global_model(reduced_activation=True)
+    r = load_global_model()
     r.resetAll()
     r["M_legs_UseDirectDrive"] = 1
     for pool in ("Slow", "Fast"):
         prefix = f"M_legs_{pool}_"
         assert prefix + "Ca" not in r.model.getFloatingSpeciesIds()
+        assert prefix + "Ca_SR" not in r.model.getFloatingSpeciesIds()
         drive = f"M_legs_u_{pool.lower()}_direct"
         r[drive] = 0
         assert r[prefix + "J_ATPase"] == r[prefix + "J_basal"]
@@ -117,16 +105,13 @@ def test_reduced_activation_partitions_cost_without_calcium_feedback():
         r[f"[{prefix}Pi]"] = 28
         assert r[prefix + "activation"] == pytest.approx(0.2)
         assert r[prefix + "f_force"] / force < r[prefix + "J_myosin"] / myosin < 1
-        assert r[prefix + "J_SERCA"] == r[prefix + "J_Ca_release"] == 0
         r[f"[{prefix}ATP]"] = 0
         assert r[prefix + "J_ATPase"] == r[prefix + "J_pump_ATP"] == 0
 
 
 @pytest.mark.parametrize("pool", ["Slow", "Fast"])
 def test_reduced_session_conserves_creatine_and_adenylates(pool):
-    with pytest.raises(ValueError, match="mutually exclusive"):
-        load_session_model(measured_serca=True, reduced_activation=True)
-    r = load_session_model(reduced_activation=True)
+    r = load_session_model()
     r.resetAll()
     r["GlobalPower"] = 300
     keys = ["PCr", "Cr", "ATP", "ADP"]
@@ -247,42 +232,6 @@ def test_fick_vo2max_does_not_double_divide_sv_scale():
     r["H_SV_scale"] = 1.5
     r.simulate(0.0, 5.0, 11)
     assert np.isclose(float(r["H_O2_demand_sv"]), float(r["H_O2_demand"]) / 1.5, rtol=1e-12)
-
-
-def test_measured_serca_saturates_and_charges_transport_to_atp():
-    r = load_global_model()
-    r["UseMeasuredSERCA"] = 1
-    for pool in ("Slow", "Fast"):
-        prefix = f"M_legs_{pool}_"
-        r[f"[{prefix}Ca]"] = 0.1
-        rate = float(r[prefix + "J_SERCA"])
-        assert rate * r[prefix + "water_fraction"] / 60 == pytest.approx(
-            r[prefix + "V_SERCA_fibre_s"], rel=1e-4
-        )
-        assert r[prefix + "J_pump_ATP"] == pytest.approx(rate / 2)
-        r[f"[{prefix}ATP]"] = 0
-        assert r[prefix + "J_SERCA"] == 0
-        assert r[prefix + "J_pump_ATP"] == 0
-
-
-def test_measured_serca_conserves_free_bound_and_stored_calcium():
-    r = load_global_model()
-    r["init(UseMeasuredSERCA)"] = 1
-    r.resetAll()
-    r["GlobalPower"] = 0
-    r.integrator.absolute_tolerance = 1e-12
-    r.integrator.relative_tolerance = 1e-9
-    for pool in ("Slow", "Fast"):
-        r[f"[M_legs_{pool}_Ca]"] = 0.002
-    keys = [f"M_legs_{pool}_{key}" for pool in ("Slow", "Fast")
-            for key in ("Ca", "Ca_bound", "Ca_SR")]
-    sim = np.asarray(r.simulate(0, 0.02, 101, ["time", *keys]))
-    for offset in (1, 4):
-        free, bound, store = sim[:, offset:offset + 3].T
-        assert bound[0] > free[0] > free[-1]
-        assert store[-1] > store[0]
-        total = free + bound + store
-        np.testing.assert_allclose(total, total[0], rtol=1e-7)
 
 
 def test_interstitial_blood_lactate_mass_conservation_across_f_interstitial():

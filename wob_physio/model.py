@@ -10,12 +10,6 @@ SEGMENTS = ("legs", "lower_back", "upper_back", "arms")
 MUSCLE_POOLS = ("Slow", "Fast")
 
 
-# A comparison run must use the same mode for every model, including cached fits.
-_ACTIVATION = os.environ.get("WOB_PHYSIO_ACTIVATION", "calcium")
-if _ACTIVATION not in ("calcium", "reduced"):
-    raise ValueError("WOB_PHYSIO_ACTIVATION must be 'calcium' or 'reduced'")
-
-
 def get_models_dir() -> Path:
     """Return the directory containing bundled ``*.ant`` and ``priors.yaml`` files."""
     candidate = Path(__file__).resolve().parent.parent / "models"
@@ -25,12 +19,7 @@ def get_models_dir() -> Path:
     return Path(_models_pkg.__file__).resolve().parent
 
 
-def load_global_model(models_dir=None, *, reduced_activation: bool | None = None,
-                      energy_budget: bool = False):
-    if reduced_activation is None:
-        reduced_activation = energy_budget or _ACTIVATION == "reduced"
-    if energy_budget and not reduced_activation:
-        raise ValueError("The energy budget requires reduced activation to isolate myosin ATP")
+def load_global_model(models_dir=None, *, energy_budget: bool = False):
     if models_dir is None:
         models_dir = str(get_models_dir())
 
@@ -38,19 +27,8 @@ def load_global_model(models_dir=None, *, reduced_activation: bool | None = None
     try:
         os.chdir(models_dir)
         r = te.loada("main.ant")
-        if not reduced_activation:
-            r["init(UseReducedActivation)"] = 0.0
-        if reduced_activation:
-            # Retain the resting concentrations for compatibility but remove
-            # free and stored calcium from the integrated state vector.
-            for muscle in ("M", *(f"M_{seg}" for seg in SEGMENTS)):
-                for pool in MUSCLE_POOLS:
-                    for species in ("Ca", "Ca_SR"):
-                        r.setBoundary(f"{muscle}_{pool}_{species}", True, False)
-            r.regenerateModel()
-            r["init(UseReducedActivation)"] = 1.0
-            if energy_budget:
-                r["init(UseEnergyBudget)"] = 1.0
+        if energy_budget:
+            r["init(UseEnergyBudget)"] = 1.0
         cls = type(r)
         if not getattr(cls, "_safe_setattr_installed", False):
             orig_setattr = cls.__setattr__

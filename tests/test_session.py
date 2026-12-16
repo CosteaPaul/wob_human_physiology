@@ -38,7 +38,7 @@ def test_selective_growth_changes_area_not_reference_composition():
     assert acute["M_legs_slow_area_fraction"] == pytest.approx(0.5)
     assert acute["M_legs_CSA_scale"] == pytest.approx(state["M_legs_A_CSA_total"])
     acute["M_legs_Fast_PCr"] = 10
-    assert acute["M_legs_PCr_total"] == pytest.approx(18)
+    assert acute["M_legs_PCr_total"] == pytest.approx(0.5 * acute["M_legs_Slow_PCr"] + 5.0)
 
 
 def test_same_mitochondrial_volume_different_fibre_distribution():
@@ -106,7 +106,7 @@ def test_interval_feedback_and_rest_transition():
              aerobic_sessions_per_week=7, aerobic_duration_min=0),
         dict(weeks=1/7, modality="rest"),
     ]})
-    result = simulate_training_program(program, steps_per_day=1, tracked_keys=[
+    result = simulate_training_program(program, steps_per_day=1, session_update_days=1.0, tracked_keys=[
         "M_legs_Slow_V_mito", "M_legs_Fast_V_mito", "work_o2_l_day", "recovery_o2_l_day", "hr_reserve_dose",
         "glycolytic_dose", "E_exercise", "BMR_kcal_day",
     ])

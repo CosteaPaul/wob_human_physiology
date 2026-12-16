@@ -43,7 +43,7 @@ model AdaptationPool()
     var neural_gate    = 1.0;
     var sys_eff        = 1.0;
     var overtrain      = 0.0;
-    var gamma_mito_dim = 1.2941;
+    var gamma_mito_dim = 1.3050;
 
     k_mito_syn    = 0.068;
     k_mito_decay  = 0.065;
@@ -91,7 +91,7 @@ model AdaptationMuscleModule()
     var V_mito_total := (alpha_slow * base_Slow_N_mito * Slow_V_mito + (1.0 - alpha_slow) * base_Fast_N_mito * Fast_V_mito) / base_total_mito;
     var V_mito_effective := base_total_mito / (alpha_slow * base_Slow_N_mito / max(1e-12, Slow_V_mito) + (1 - alpha_slow) * base_Fast_N_mito / max(1e-12, Fast_V_mito));
     k_sig_S = 10.0;
-    k_sig_F = 14.0;
+    k_sig_F = 20.0;
     var theta_S := 0.45 * slow_area_fraction;
     var theta_F := slow_area_fraction + 0.20 * (1.0 - slow_area_fraction);
     Slow_u_aero is Slow.u_aerobic;  Slow_u_aero := recruit_pool(aero_RelInt, k_sig_S, theta_S);
@@ -126,11 +126,11 @@ model AdaptationMuscleModule()
     base_Slow_N_mito  = 2.15;
     base_Fast_N_mito  = 0.72;
     rho_periph_o2     = 2.2063;
-    aero_to_max_power = 0.4840;
-    theta_cp          = 0.8182;
-    theta_lt1         = 0.6888;
-    gamma_mito_dim    = 1.2941;
-    int_exp_ampk      = 1.2413;
+    aero_to_max_power = 0.5234;
+    theta_cp          = 0.8324;
+    theta_lt1         = 0.6399;
+    gamma_mito_dim    = 1.3050;
+    int_exp_ampk      = 1.5206;
 
     // Physical mechanical input to this muscle segment (Watts) + central cardiac O2 state
     var P_mech          = 0.0;
@@ -241,9 +241,9 @@ model AthleteAdaptationModel()
     M_arms.alpha_slow       = 0.42;  M_arms.base_MaxPower       = 54.0;
 
     // Systemic landmarks synced from main.ant via wob_physio.multiscale
-    theta_cp          = 0.8182;
+    theta_cp          = 0.8324;
     rho_periph_o2     = 2.2063;
-    aero_to_max_power = 0.4840;
+    aero_to_max_power = 0.5234;
     f_ros_biogen      = 0.72;
     k_antiox_quench   = 2.20;
     Km_ros_scav       = 0.002;

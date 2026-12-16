@@ -472,6 +472,7 @@ def simulate_training_program(
     tracked_keys: Optional[Sequence[str]] = None,
     include_snapshots: bool = True,
     fitness_z: Optional[float] = None,
+    session_update_days: float = 7.0,
 ) -> Dict[str, Any]:
     """Simulate a ``TrainingProgram`` through ``models/adaptation.ant``.
 
@@ -621,8 +622,11 @@ def simulate_training_program(
                     t_cur += days
             else:
                 rem = days
+                cadence = float(session_update_days) if phase.direct_session else 1.0
+                if cadence <= 0.0:
+                    raise ValueError("session_update_days must be positive")
                 while rem > 1e-9:
-                    step_d = min(1.0, rem)
+                    step_d = min(cadence, rem)
                     reference = "P_struct_modality_W" if phase.progressive_overload else "P_ref_modality_W"
                     p_tot_w = float(phase.power_watts) if has_power else int_eff * float(r_adapt[reference])
                     if phase.direct_session:

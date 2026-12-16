@@ -90,9 +90,10 @@ are not measured percentages of VO2peak. The diagnostic does not fit parameters.
 
 ### Reduced activation
 
-The paired muscle uses calcium dynamics by default. For reduced activation,
-pass `reduced_activation=True` to the acute or session loader. This replaces
-calcium dynamics with neural drive for both fibre populations.
+Both fibre populations use cycle-averaged neural drive (`activation = u_drive`)
+directly, partitioning ATP demand algebraically between myosin (`J_myosin`) and
+ion-pumping activation cost (`J_pump_ATP`) via `activation_share` without
+explicit millisecond Ca²⁺/SR states.
 
 `M_legs_Slow_shortening_fraction` and `M_legs_Fast_shortening_fraction` (likewise other segments) specify concentric speed
 divided by unloaded speed. Watts alone leave it unspecified: zero means

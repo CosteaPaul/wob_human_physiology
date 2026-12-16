@@ -8,10 +8,9 @@ from wob_physio.acute import AcuteStep
 from wob_physio.model import SEGMENTS, load_global_model, MUSCLE_POOLS
 
 
-def load_session_model(extra_outputs: Sequence[str] = (), *, measured_serca: bool = False,
-                       reduced_activation: bool | None = None, energy_budget: bool = False):
+def load_session_model(extra_outputs: Sequence[str] = (), *, energy_budget: bool = False):
     """Add CVODE quadratures only to the session runner, not to acute MC or MuJoCo."""
-    model = load_global_model(reduced_activation=reduced_activation, energy_budget=energy_budget)
+    model = load_global_model(energy_budget=energy_budget)
     signals = (
         "total_VO2_flux", "HR",
         *(f"M_{seg}_{pool}_{signal}"
@@ -20,14 +19,9 @@ def load_session_model(extra_outputs: Sequence[str] = (), *, measured_serca: boo
                          "f_force", "v_gly")),
     )
     model._signals = signals
-    if measured_serca and model["UseReducedActivation"]:
-        raise ValueError("Measured SERCA and reduced activation are mutually exclusive")
     for signal in signals:
         model.addParameter("I_" + signal, 0.0, False)
         model.addRateRule("I_" + signal, signal, signal == signals[-1])
-    if measured_serca:
-        # Setting initial values rebuilds RoadRunner's selections; do it before selecting integrals.
-        model["init(UseMeasuredSERCA)"] = 1.0
     model.timeCourseSelections = ["time", *("I_" + key for key in signals), *signals, *extra_outputs]
     return model
 

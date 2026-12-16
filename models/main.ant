@@ -16,21 +16,6 @@ model BrooksLactateShuttle()
     M_upper_back: MuscleModule();
     M_arms:       MuscleModule();
 
-    // Compare fibre uptake kinetics with cycle-averaged transport in every muscle.
-    var UseMeasuredSERCA = 0.0;
-    M.measured_serca            := UseMeasuredSERCA;
-    M_legs.measured_serca       := UseMeasuredSERCA;
-    M_lower_back.measured_serca := UseMeasuredSERCA;
-    M_upper_back.measured_serca := UseMeasuredSERCA;
-    M_arms.measured_serca       := UseMeasuredSERCA;
-
-    var UseReducedActivation = 1.0;
-    M.reduced_activation            := UseReducedActivation;
-    M_legs.reduced_activation       := UseReducedActivation;
-    M_lower_back.reduced_activation := UseReducedActivation;
-    M_upper_back.reduced_activation := UseReducedActivation;
-    M_arms.reduced_activation       := UseReducedActivation;
-
     // Physiological fiber compositions (Type I slow-twitch fraction) & power capacities
     // (summing to 450 W whole-body MaxPower):
     // - Lumbar erectors are postural (~72% slow); Quads/Lats are mixed (~50-55%);

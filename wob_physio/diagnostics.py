@@ -10,8 +10,8 @@ from wob_physio.training import (
 
 
 _CELL_OUTPUTS = (
-    "u_drive", "activation", "J_ATPase", "J_basal", "J_myosin", "ADP", "Pi", "PCr", "J_SERCA", "J_pump_ATP",
-    "J_Ca_release", "Ca", "Ca_bound", "j_mito", "ETC_sat",
+    "u_drive", "activation", "J_ATPase", "J_basal", "J_myosin", "ADP", "Pi", "PCr", "J_pump_ATP",
+    "j_mito", "ETC_sat",
     "J_ROS_etc", "J_ROS_scav_cap", "S_cell_AMPK",
 )
 
@@ -38,16 +38,13 @@ def _leg_energy_budget(model, end, leg_watts: float) -> dict[str, float]:
 
 
 def diagnostic_battery(cohort: str = "recreationally_active", modality: str = "cycling",
-                       *, measured_serca: bool = False,
-                       reduced_activation: bool | None = None,
-                       energy_budget: bool = False,
+                       *, energy_budget: bool = False,
                        reference_watts: float | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Independent bouts at fractions of the same fixed modality reference power.
 
     Return pool summaries and a seven-day comparison at fixed watts. The 4x8
     protocol uses two minutes unloaded between efforts. These are model probes,
-    not inferred physiological thresholds or empirical training targets. The
-    SERCA comparison changes only acute sessions, not the reference watts.
+    not inferred physiological thresholds or empirical training targets.
     Use reference_watts to compare architectures at identical loads.
     """
     phase = TrainingPhase(modality=modality, weeks=0)
@@ -58,8 +55,7 @@ def diagnostic_battery(cohort: str = "recreationally_active", modality: str = "c
     pools = MUSCLE_POOLS
     outputs = ("B_lactate", "sys_O2_sat", "M_legs_EffectiveMaxPower", "supported_power_W",
                *(f"M_legs_{pool}_{key}" for pool in pools for key in _CELL_OUTPUTS))
-    fast = load_session_model(outputs, measured_serca=measured_serca,
-                              reduced_activation=reduced_activation, energy_budget=energy_budget)
+    fast = load_session_model(outputs, energy_budget=energy_budget)
     slow._session_model = fast
     simulate_training_program(TrainingProgram("baseline", [phase]), r_adapt=slow, cohort=cohort)
     reference = float(slow["P_ref_modality_W"]) if reference_watts is None else reference_watts
@@ -102,11 +98,10 @@ def diagnostic_battery(cohort: str = "recreationally_active", modality: str = "c
                 "lactate_peak": bout.B_lactate.max(), "o2_sat_min": bout.sys_O2_sat.min(),
                 "drive_peak": cell.u_drive.max(), "activation_peak": cell.activation.max(),
                 "atpase_peak": (cell.J_ATPase + cell.J_pump_ATP).max(), "adp_peak": cell.ADP.max(),
-                "activation_end": cell.activation.iloc[-1], "serca_end": cell.J_SERCA.iloc[-1],
+                "activation_end": cell.activation.iloc[-1],
                 "myosin_atp_end": cell.J_myosin.iloc[-1],
                 "basal_atp_end": cell.J_basal.iloc[-1], "force_peak": cell.f_force.max(),
-                "release_end": cell.J_Ca_release.iloc[-1], "pump_atp_end": cell.J_pump_ATP.iloc[-1],
-                "free_ca_end_uM": 1000 * cell.Ca.iloc[-1], "bound_ca_end_uM": 1000 * cell.Ca_bound.iloc[-1],
+                "pump_atp_end": cell.J_pump_ATP.iloc[-1],
                 "pi_peak": cell.Pi.max(), "pcr_min": cell.PCr.min(),
                 "pcr_final": data[prefix + "PCr"].iloc[-1],
                 "respiration_peak": cell.j_mito.max(), "etc_sat_peak": cell.ETC_sat.max(),
