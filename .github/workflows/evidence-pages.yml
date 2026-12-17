@@ -44,10 +44,10 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-      - name: Install model & referee CLI
+      - name: Install model, docs & referee CLI
         run: |
           python -m pip install --upgrade pip
-          pip install -e . ./_deps/wob_testing_orchestration
+          pip install -e . ./_deps/wob_testing_orchestration mkdocs-material
 
       - name: Fetch previous Monte Carlo report (if not running MC)
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.run_distributional == true) }}
@@ -55,7 +55,7 @@ jobs:
           curl -fsSL "https://costeapaul.github.io/wob_human_physiology/data/distributional.json" \
             -o _prev_distributional.json || true
 
-      - name: Run literature validation & build static evidence site
+      - name: Build MkDocs overview site & inject empirical evidence dashboards
         env:
           RUN_MC: ${{ github.event_name == 'workflow_dispatch' && inputs.run_distributional == true }}
         run: |
@@ -67,8 +67,7 @@ jobs:
           elif [ -s _prev_distributional.json ]; then
             EXTRA_ARGS+=(--distributional-cache _prev_distributional.json)
           fi
-          mkdir -p ./_site
-          cp -r ./docs/. ./_site/
+          mkdocs build -d ./_site
           wob-lit run ./_deps/wob_literature \
             --scorecard _site_scorecard.json \
             --catalog _site_catalog.json \

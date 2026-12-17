@@ -1,0 +1,53 @@
+site_name: "🐝 wob-human-physiology"
+site_url: "https://costeapaul.github.io/wob_human_physiology/"
+repo_url: "https://github.com/CosteaPaul/wob_human_physiology"
+repo_name: "CosteaPaul/wob_human_physiology"
+docs_dir: docs
+site_dir: _site
+use_directory_urls: false
+
+theme:
+  name: material
+  palette:
+    - scheme: slate
+      primary: black
+      accent: amber
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+    - scheme: default
+      primary: black
+      accent: amber
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+  features:
+    - navigation.tabs
+    - navigation.top
+    - content.code.copy
+
+nav:
+  - Guide & Overview: index.md
+  - Evidence Dashboard: evidence.html
+  - Individual Variation (MC): distributional.html
+  - "Play on webofbees.com ↗": https://webofbees.com
+
+markdown_extensions:
+  - tables
+  - attr_list
+  - md_in_html
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.arithmatex:
+      generic: true
+
+extra_javascript:
+  - https://unpkg.com/katex@0.16.11/dist/katex.min.js
+  - https://unpkg.com/katex@0.16.11/dist/contrib/auto-render.min.js
+  - javascripts/katex.js
+  - javascripts/wob_live.js
+
+extra_css:
+  - https://unpkg.com/katex@0.16.11/dist/katex.min.css
+  - stylesheets/extra.css

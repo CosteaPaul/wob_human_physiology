@@ -9,4 +9,5 @@ build/
 venv/
 __marimo__/
 tmp/
+_site/
 .DS_Store

@@ -1,0 +1,93 @@
+.wob-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.75rem;
+  margin: 1.25rem 0 1.5rem;
+}
+.wob-stat-card {
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  background: var(--md-code-bg-color);
+}
+.wob-stat-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.72;
+}
+.wob-stat-value {
+  font-size: 1.45rem;
+  font-weight: 700;
+  margin-top: 0.15rem;
+}
+.wob-stat-sub {
+  font-size: 0.72rem;
+  opacity: 0.75;
+  margin-top: 0.2rem;
+}
+.wob-pass { color: #34d399; }
+.wob-open { color: #fbbf24; }
+.wob-accent { color: #f5b942; }
+
+.wob-badge {
+  display: inline-block;
+  padding: 0.12rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  vertical-align: middle;
+  margin-left: 0.35rem;
+}
+.wob-badge-pass { background: rgba(52, 211, 153, 0.16); color: #34d399; }
+.wob-badge-open { background: rgba(251, 191, 36, 0.16); color: #fbbf24; }
+.wob-badge-muted { background: rgba(154, 164, 184, 0.16); color: #9aa4b8; }
+
+.wob-spotlights {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 0.85rem;
+  margin: 1rem 0 1.5rem;
+}
+.wob-spot-card {
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 8px;
+  padding: 0.9rem 1rem;
+  background: var(--md-code-bg-color);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.wob-spot-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+.wob-spot-meta { font-size: 0.72rem; opacity: 0.72; }
+.wob-spot-title { font-weight: 700; font-size: 0.84rem; line-height: 1.35; }
+.wob-spot-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 6px;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  font-size: 0.76rem;
+}
+.wob-spot-k { font-size: 0.64rem; text-transform: uppercase; opacity: 0.7; }
+.wob-spot-nums { display: flex; gap: 0.8rem; text-align: right; }
+.wob-spot-foot {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.74rem;
+  margin-top: auto;
+}
+.wob-provenance {
+  margin-top: 1.5rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--md-default-fg-color--lightest);
+  font-size: 0.74rem;
+  opacity: 0.8;
+}
