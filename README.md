@@ -1,4 +1,6 @@
-> **🐝 Want to play around right in your browser (no setup needed)? Check out [webofbees.com](https://webofbees.com)** — try the instant [VO2max & Mitochondrial Planner](https://webofbees.com/adaptations/planner/), explore [Group Priors & CI Narrowing](https://webofbees.com/adaptations/priors/), or launch a live Marimo sandbox and plug in your own AI key.
+> **📖 Start here (Guide, Reports & Live Evidence): [costeapaul.github.io/wob_human_physiology](https://costeapaul.github.io/wob_human_physiology/)** — plain-English overview of how the model works, live pass/fail checks against primary human studies, and Monte Carlo individual-variation calibration. *(Very much under construction!)*
+>
+> **🐝 Want to play around right in your browser?** Check out **[webofbees.com](https://webofbees.com)** — try the instant [VO2max & Mitochondrial Planner](https://webofbees.com/adaptations/planner/), explore [Group Priors & CI Narrowing](https://webofbees.com/adaptations/priors/), or launch a live Marimo sandbox.
 
 # `wob_human_physiology`
 
@@ -8,7 +10,7 @@ Mechanistic state-space ODE suite of **human acute exercise bioenergetics** (`mo
 
 This model is continuously tested against primary exercise-physiology datasets in [`wob_literature`](https://github.com/CosteaPaul/wob_literature) via [`wob_testing_orchestration`](https://github.com/CosteaPaul/wob_testing_orchestration) (`wob-lit`):
 
-- **Live Evidence Dashboard (GitHub Pages):** **[costeapaul.github.io/wob_human_physiology](https://costeapaul.github.io/wob_human_physiology/)** — browse constraints by model output ([VO2max](https://costeapaul.github.io/wob_human_physiology/#concept-vo2max), [Mitochondria](https://costeapaul.github.io/wob_human_physiology/#concept-mitochondria), [Lactate & Power](https://costeapaul.github.io/wob_human_physiology/#concept-lactate-power), [Population Priors](https://costeapaul.github.io/wob_human_physiology/#concept-priors)), inspect tracked open discrepancies, and see which papers still need human verification (`⏳`).
+- **Guide & Live Evidence Site (GitHub Pages):** **[costeapaul.github.io/wob_human_physiology](https://costeapaul.github.io/wob_human_physiology/)** — browse constraints by model output ([VO2max](https://costeapaul.github.io/wob_human_physiology/evidence.html#concept-vo2max), [Mitochondria](https://costeapaul.github.io/wob_human_physiology/evidence.html#concept-mitochondria), [Lactate & Power](https://costeapaul.github.io/wob_human_physiology/evidence.html#concept-lactate-power), [Population Priors](https://costeapaul.github.io/wob_human_physiology/evidence.html#concept-priors)), inspect tracked open discrepancies, and see which papers still need human verification (`⏳`).
 - **Monte Carlo & PIT-KS Calibration:** **[distributional.html](https://costeapaul.github.io/wob_human_physiology/distributional.html)** — tracks Monte Carlo 95% predictive intervals and individual-participant PIT Kolmogorov–Smirnov checks, stamped with the exact model commit they were last built against (refreshable on demand via `Actions → Empirical Evidence Pages → Run workflow`).
 - **See something weird?**
   - **Suspect a model bug or missing mechanism?** Open an issue right here in `wob_human_physiology`.

@@ -1,5 +1,8 @@
 # 🐝 One Physiology Model, Continuously Mugged by Reality
 
+!!! warning "🚧 Very much under construction"
+    Equations are still moving, studies are still being added, and half the pages you'd expect to see here don't exist yet. Poke around, break things, and tell us when something looks off.
+
 Most fitness apps hand you a mysterious "readiness score" cooked up by three moving averages in a trench coat. (Good horsey)
 
 `wob-human-physiology` tries something stubbornly different: one shared set of differential equations describing how your heart, muscles, mitochondria, and energy systems kinda work, continuously thrown into a cage match with real human training studies. Every pass *and* every embarrassing miss gets published right here.
@@ -54,7 +57,7 @@ These numbers are pulled live from the latest model build against published huma
 !!! note "Why we put our failures on the front page"
     - No paper-specific duct tape: every study runs through the exact same physiology equations. When a paper breaks the model, it becomes a public Open Target rather than getting quietly swept under the rug.
     - Honest spread, not fake precision: two athletes doing the exact same 8-week plan will not get identical results. Our [Individual Variation (Monte Carlo)](distributional.html) report checks whether our 95% uncertainty bands match real biopsy and VO₂max cohorts — and punishes overly wide "you're still alive" intervals just as hard as overconfident ones.
-    - Help us catch our own mistakes: papers marked ⏳ were extracted automatically and could use a skeptical human pair of eyes. Every row in the [Evidence Dashboard](evidence.html) has a one-click *Misread?* button.
+    - Help us catch our own mistakes: papers marked ⏳ were extracted automatically and could use a skeptical human pair of eyes (cause otherwise SISO). Every row in the [Evidence Dashboard](evidence.html) has a one-click *Misread?* button. Make an issue, complain.
 
 ---
 
