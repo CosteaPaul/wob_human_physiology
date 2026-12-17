@@ -4,6 +4,16 @@
 
 Mechanistic state-space ODE suite of **human acute exercise bioenergetics** (`models/main.ant`, time unit = 1 min) and **daily/multi-week training adaptation** (`models/adaptation.ant`, time unit = 1 day), paired with standalone population group intervals (`models/priors.yaml`) and interactive **Marimo** applications.
 
+## Empirical Literature Validation
+
+This model is continuously tested against primary exercise-physiology datasets in [`wob_literature`](https://github.com/CosteaPaul/wob_literature) via [`wob_testing_orchestration`](https://github.com/CosteaPaul/wob_testing_orchestration) (`wob-lit`):
+
+- **Live Evidence Dashboard (GitHub Pages):** **[costeapaul.github.io/wob_human_physiology](https://costeapaul.github.io/wob_human_physiology/)** — browse constraints by model output ([VO2max](https://costeapaul.github.io/wob_human_physiology/#concept-vo2max), [Mitochondria](https://costeapaul.github.io/wob_human_physiology/#concept-mitochondria), [Lactate & Power](https://costeapaul.github.io/wob_human_physiology/#concept-lactate-power), [Population Priors](https://costeapaul.github.io/wob_human_physiology/#concept-priors)), inspect tracked open discrepancies, and see which papers still need human verification (`⏳`).
+- **Monte Carlo & PIT-KS Calibration:** **[distributional.html](https://costeapaul.github.io/wob_human_physiology/distributional.html)** — tracks Monte Carlo 95% predictive intervals and individual-participant PIT Kolmogorov–Smirnov checks, stamped with the exact model commit they were last built against (refreshable on demand via `Actions → Empirical Evidence Pages → Run workflow`).
+- **See something weird?**
+  - **Suspect a model bug or missing mechanism?** Open an issue right here in `wob_human_physiology`.
+  - **Think we misread a paper's numbers or missed a primary dataset?** Inspect `papers/<paper_id>/numbers.yaml` and open an issue or PR in [`wob_literature`](https://github.com/CosteaPaul/wob_literature).
+
 ## Slow and fast muscle fibres
 
 ```python

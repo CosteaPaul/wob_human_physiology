@@ -1,0 +1,102 @@
+name: Empirical Evidence Pages
+
+on:
+  push:
+    branches: ["main"]
+  repository_dispatch:
+    types: [literature-updated]
+  workflow_dispatch:
+    inputs:
+      run_distributional:
+        description: "Run Monte Carlo & PIT-KS distributional checks and stamp MC page with current model commit"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout wob_human_physiology
+        uses: actions/checkout@v4
+
+      - name: Checkout wob_literature
+        uses: actions/checkout@v4
+        with:
+          repository: CosteaPaul/wob_literature
+          path: _deps/wob_literature
+
+      - name: Checkout wob_testing_orchestration
+        uses: actions/checkout@v4
+        with:
+          repository: CosteaPaul/wob_testing_orchestration
+          path: _deps/wob_testing_orchestration
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install model & referee CLI
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . ./_deps/wob_testing_orchestration
+
+      - name: Fetch previous Monte Carlo report (if not running MC)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.run_distributional == true) }}
+        run: |
+          curl -fsSL "https://costeapaul.github.io/wob_human_physiology/data/distributional.json" \
+            -o _prev_distributional.json || true
+
+      - name: Run literature validation & build static evidence site
+        env:
+          RUN_MC: ${{ github.event_name == 'workflow_dispatch' && inputs.run_distributional == true }}
+        run: |
+          MODEL_COMMIT="${GITHUB_SHA}"
+          LIT_COMMIT="$(git -C _deps/wob_literature rev-parse HEAD)"
+          EXTRA_ARGS=()
+          if [ "${RUN_MC}" = "true" ]; then
+            EXTRA_ARGS+=(--distributional --distributional-report _site_distributional.json)
+          elif [ -s _prev_distributional.json ]; then
+            EXTRA_ARGS+=(--distributional-cache _prev_distributional.json)
+          fi
+          wob-lit run ./_deps/wob_literature \
+            --scorecard _site_scorecard.json \
+            --catalog _site_catalog.json \
+            --site-dir ./_site \
+            --model-name "wob-human-physiology" \
+            --model-repo "${GITHUB_REPOSITORY}" \
+            --model-commit "${MODEL_COMMIT}" \
+            --lit-repo "CosteaPaul/wob_literature" \
+            --lit-commit "${LIT_COMMIT}" \
+            --no-fail-on-regression \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./_site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
