@@ -67,6 +67,8 @@ jobs:
           elif [ -s _prev_distributional.json ]; then
             EXTRA_ARGS+=(--distributional-cache _prev_distributional.json)
           fi
+          mkdir -p ./_site
+          cp -r ./docs/. ./_site/
           wob-lit run ./_deps/wob_literature \
             --scorecard _site_scorecard.json \
             --catalog _site_catalog.json \
@@ -76,6 +78,8 @@ jobs:
             --model-commit "${MODEL_COMMIT}" \
             --lit-repo "CosteaPaul/wob_literature" \
             --lit-commit "${LIT_COMMIT}" \
+            --cta-url "https://webofbees.com" \
+            --cta-label "Play on webofbees.com ↗" \
             --no-fail-on-regression \
             "${EXTRA_ARGS[@]}"
 
