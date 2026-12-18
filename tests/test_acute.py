@@ -292,6 +292,29 @@ def test_athlete_mito_scale_wired_in_antimony_for_both_dict_and_attr():
     assert np.isclose(float(r["M_arms_Slow_N_mito"]), 1.6 * base_arms, rtol=1e-12)
 
 
+def test_bone_and_tendon_priors_and_acute_strain_scaling():
+    d_m25 = sample_fick_population_prior(n=400, sex="M", age_yr=25.0, body_mass_kg=77.3, fitness_z=0.0, seed=1)
+    d_f25 = sample_fick_population_prior(n=400, sex="F", age_yr=25.0, body_mass_kg=64.3, fitness_z=0.0, seed=2)
+    d_f75 = sample_fick_population_prior(n=400, sex="F", age_yr=75.0, body_mass_kg=67.7, fitness_z=0.0, seed=3)
+
+    bmd_m25 = float(np.mean(d_m25["derived"]["bone_bmd_g_cm2"]))
+    bmd_f25 = float(np.mean(d_f25["derived"]["bone_bmd_g_cm2"]))
+    bmd_f75 = float(np.mean(d_f75["derived"]["bone_bmd_g_cm2"]))
+    assert 1.22 <= bmd_m25 <= 1.36
+    assert 1.08 <= bmd_f25 <= 1.20
+    assert bmd_f75 < bmd_f25 * 0.90 < bmd_m25
+
+    # Acute bone microstrain scales inversely with BMD^3 in main.ant
+    r = load_global_model()
+    r["GlobalPower"] = 200.0
+    r["Bone_BMD_g_cm2"] = 1.29
+    eps_ref = float(r["B_lower_back_strain_ue"])
+    r["Bone_BMD_g_cm2"] = 1.29 * 0.90
+    eps_low = float(r["B_lower_back_strain_ue"])
+    assert np.isclose(eps_low / eps_ref, 1.0 / (0.90 ** 3.0), rtol=1e-6)
+
+
+
 
 
 

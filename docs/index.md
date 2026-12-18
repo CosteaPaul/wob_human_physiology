@@ -1,5 +1,7 @@
 # 🐝 One Physiology Model, Continuously Mugged by Reality
 
+> **Knowledge is knowing how little you know:** Training is a risk–reward balance under unmeasured biological variance. "Good" or "bad" rules are either trivial or wrong.
+
 !!! warning "🚧 Very much under construction"
     Equations are still moving, studies are still being added, and half the pages you'd expect to see here don't exist yet. Poke around, break things, and tell us when something looks off.
 

@@ -248,6 +248,25 @@ def sample_fick_population_prior(
     vo2_abs = sv_max_ml * hr_max * (0.0134 * hb * sao2) * e_o2 / 1000.0
     vo2_rel = 1000.0 * vo2_abs / mass
 
+    # Anthropometric bone mineral density/content and tendon structural priors
+    # jointly constrained by sex, age, FFM, and chronic mechanical loading (fitness_z).
+    age_f = float(age_yr)
+    age_post30 = max(0.0, age_f - 30.0)
+    age_post50 = max(0.0, age_f - 50.0)
+    bmd_mean_m = 1.29 - 0.0024 * age_post30 + 0.025 * z_val
+    bmd_mean_f = 1.14 - 0.0010 * min(20.0, age_post30) - 0.0060 * age_post50 + 0.022 * z_val
+    bmd_sd = np.where(is_male, 0.12, 0.09) * (1.0 + 0.004 * age_post30)
+    bmd_g_cm2 = np.clip(rng.normal(np.where(is_male, bmd_mean_m, bmd_mean_f), bmd_sd, size=n), 0.65, 1.85)
+    bmd_sex_ref = np.where(is_male, 1.29, 1.14)
+    bmc_kg = np.clip(0.0485 * ffm_kg * (bmd_g_cm2 / bmd_sex_ref) * rng.normal(1.0, 0.06, size=n), 1.2, 5.5)
+    bone_csa_scale = np.clip((bmc_kg / 3.07) ** (2.0 / 3.0), 0.55, 1.65)
+    tendon_csa_mm2 = np.clip(65.4 * ((ffm_kg / 61.5) ** (2.0 / 3.0)) * rng.normal(1.0, 0.12, size=n), 35.0, 115.0)
+    tendon_stiff_n_mm = np.clip(
+        23.2 * (tendon_csa_mm2 / 65.4) * (1.0 + 0.06 * z_val) * rng.normal(1.0, 0.20, size=n),
+        10.0,
+        55.0,
+    )
+
     params: Dict[str, np.ndarray] = {
         "UseFickVO2max": np.ones(n, dtype=float),
         "H_SV_scale": sv_scale,
@@ -256,6 +275,11 @@ def sample_fick_population_prior(
         "Hb_conc": hb,
         "E_O2_max": e_o2,
         "M_legs_alpha_slow": alpha_slow,
+        "Bone_BMD_g_cm2": bmd_g_cm2,
+        "Bone_BMC_kg": bmc_kg,
+        "Bone_CSA_scale": bone_csa_scale,
+        "Tendon_CSA_mm2": tendon_csa_mm2,
+        "Tendon_stiffness_N_mm": tendon_stiff_n_mm,
     }
     for mod in _ALL_MUSCLE_MODULES:
         params[f"{mod}_mito_scale"] = mito_scale.copy()
@@ -266,6 +290,11 @@ def sample_fick_population_prior(
             "body_mass_kg": mass,
             "ffm_kg": ffm_kg,
             "ffm_frac": ffm_frac,
+            "bone_bmc_kg": bmc_kg,
+            "bone_bmd_g_cm2": bmd_g_cm2,
+            "bone_csa_scale": bone_csa_scale,
+            "tendon_csa_mm2": tendon_csa_mm2,
+            "tendon_stiffness_N_mm": tendon_stiff_n_mm,
             "sv_per_ffm_mL_kg": sv_per_ffm,
             "sv_max_mL": sv_max_ml,
             "vo2max_abs_L_min": vo2_abs,

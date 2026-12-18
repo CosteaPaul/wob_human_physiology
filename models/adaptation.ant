@@ -226,6 +226,59 @@ model AdaptationMuscleModule()
     var Strength_1RM := A_CSA_total * Neural_drive;
     var GlycoFlux    := active_mod * (raw_gly_over / (Km_gly_sat + raw_gly_over));
 
+    // Structural tendon and cortical bone remodeling & cyclic microdamage debt
+    var bone_bmd_rel         = 1.0;
+    var bone_csa_scale       = 1.0;
+    bone_eps_base_ue         = 2800.0;
+    Bone_eps_crit_tensile_ue = 2500.0;
+    Bone_eps_crit_comp_ue    = 4000.0;
+    Bone_m_tensile           = 5.8;
+    Bone_m_comp              = 4.9;
+    Bone_gamma_E_rho         = 3.0;
+    Bone_gamma_sig_rho       = 2.0;
+    Bone_gamma_epsdot        = 0.06;
+
+    Tendon_stiffness       = 1.0;
+    Tendon_stiffness_basal = 1.0;
+    Tendon_CSA             = 1.0;
+    Tendon_CSA_basal       = 1.0;
+    Bone_density_rel       = 1.0;
+    Bone_density_basal     = 1.0;
+    Bone_damage            = 0.0;
+
+    k_tendon_syn       = 0.022;
+    k_tendon_decay     = 0.022;
+    k_tendon_csa_syn   = 0.0038;
+    k_tendon_csa_decay = 0.012;
+    k_posture_creep    = 0.30;
+    k_bone_dmg         = 0.045;
+    V_bone_repair      = 0.028;
+    Km_bone_repair     = 0.08;
+    k_bone_syn         = 0.0008;
+    k_bone_decay       = 0.0015;
+
+    var force_aero := max(0.0, P_mech) / max(1.0, base_MaxPower);
+    var force_res  := max(0.0, resist_load);
+    var force_peak := max(force_aero, force_res);
+
+    var Tendon_strain_pct         := 5.0 * force_peak / max(0.35, Tendon_stiffness);
+    var tendon_strain_over        := smooth_pos(Tendon_strain_pct - 3.8, 0.25);
+    var S_tendon                  := ((tendon_strain_over^2) / (0.65^2 + tendon_strain_over^2)) * (min(1.0, sets_eff) + 0.35 * dur_eff);
+    Tendon_stiffness'              = k_tendon_syn * (S_tendon / (max(0.5, Tendon_stiffness)^1.5)) - k_tendon_decay * (Tendon_stiffness - Tendon_stiffness_basal);
+    Tendon_CSA'                    = k_tendon_csa_syn * (S_tendon / (max(0.5, Tendon_CSA)^1.8)) - k_tendon_csa_decay * (Tendon_CSA - Tendon_CSA_basal);
+    var Tendon_collagen_FSR_pct_h := 0.025 + 0.052 * min(1.5, dur_eff + sets_eff);
+
+    // Viscoelastic lumbar/stabilizer creep beyond 60 min (sess_dur_norm > 2.0) amplifies passive skeletal strain
+    var bone_E_rel        := (max(0.45, bone_bmd_rel * Bone_density_rel)^Bone_gamma_E_rho);
+    var posture_creep     := 1.0 + k_posture_creep * (smooth_pos(sess_dur_norm - 2.0, 0.25)^1.4);
+    var Bone_strain_ue    := bone_eps_base_ue * (force_aero * posture_creep + 0.55 * force_res) / max(0.15, bone_E_rel * bone_csa_scale);
+    var bone_strain_ratio := Bone_strain_ue / max(100.0, Bone_eps_crit_tensile_ue);
+    var bone_over_crit    := smooth_pos(bone_strain_ratio - 1.0, 0.04);
+    var J_bone_dmg_day    := k_bone_dmg * (active_mod * dur_norm_day + 0.25 * sets_eff) * bone_over_crit * (bone_strain_ratio^(Bone_m_tensile - 1.0));
+    var J_bone_repair_day := V_bone_repair * Bone_damage / (Km_bone_repair + Bone_damage);
+    Bone_damage'           = J_bone_dmg_day - J_bone_repair_day;
+    Bone_density_rel'      = k_bone_syn * active_mod * dur_eff * (bone_strain_ratio^2.1) / (1.0 + (bone_strain_ratio / 1.15)^4) - k_bone_decay * (Bone_density_rel - Bone_density_basal);
+
 end
 
 
@@ -517,6 +570,38 @@ model AthleteAdaptationModel()
     var P_peak_modality_W      := 1.0 / max(1e-4, c_func_max);
     var Maintained_Power_W     := theta_cp * P_peak_modality_W;
     var Maintained_Power_scale := Maintained_Power_W / max(1.0, theta_cp * P_ref_modality_W);
+
+    // Whole-body bone mineral density/content priors & per-segment structural damage readouts
+    Bone_BMD_g_cm2           = 1.29;
+    Bone_BMD_ref             = 1.29;
+    Bone_BMC_kg              = 3.07;
+    Bone_CSA_scale           = 1.0;
+    Bone_eps_crit_tensile_ue = 2500.0;
+    Bone_eps_crit_comp_ue    = 4000.0;
+    Bone_m_tensile           = 5.8;
+    Bone_m_comp              = 4.9;
+    Bone_gamma_E_rho         = 3.0;
+    Bone_gamma_sig_rho       = 2.0;
+    Bone_gamma_epsdot        = 0.06;
+
+    M_legs.bone_eps_base_ue       = 1700.0;  M_legs.k_posture_creep       = 0.05;
+    M_lower_back.bone_eps_base_ue = 3100.0;  M_lower_back.k_posture_creep = 0.30;
+    M_upper_back.bone_eps_base_ue = 2900.0;  M_upper_back.k_posture_creep = 0.25;
+    M_arms.bone_eps_base_ue       = 1800.0;  M_arms.k_posture_creep       = 0.05;
+
+    var body_bmd_rel := Bone_BMD_g_cm2 / max(0.1, Bone_BMD_ref);
+    M_legs.bone_bmd_rel       := body_bmd_rel;  M_legs.bone_csa_scale       := Bone_CSA_scale;
+    M_lower_back.bone_bmd_rel := body_bmd_rel;  M_lower_back.bone_csa_scale := Bone_CSA_scale;
+    M_upper_back.bone_bmd_rel := body_bmd_rel;  M_upper_back.bone_csa_scale := Bone_CSA_scale;
+    M_arms.bone_bmd_rel       := body_bmd_rel;  M_arms.bone_csa_scale       := Bone_CSA_scale;
+
+    legs_Bone_damage       is M_legs.Bone_damage;        legs_Bone_strain_ue       is M_legs.Bone_strain_ue;
+    lower_back_Bone_damage is M_lower_back.Bone_damage;  lower_back_Bone_strain_ue is M_lower_back.Bone_strain_ue;
+    upper_back_Bone_damage is M_upper_back.Bone_damage;  upper_back_Bone_strain_ue is M_upper_back.Bone_strain_ue;
+    arms_Bone_damage       is M_arms.Bone_damage;        arms_Bone_strain_ue       is M_arms.Bone_strain_ue;
+
+    var Max_Bone_Damage    := max(max(legs_Bone_damage, lower_back_Bone_damage), max(upper_back_Bone_damage, arms_Bone_damage));
+    var Max_Bone_Strain_ue := max(max(legs_Bone_strain_ue, lower_back_Bone_strain_ue), max(upper_back_Bone_strain_ue, arms_Bone_strain_ue));
 end
 
 

@@ -1,0 +1,39 @@
+// ============================================================================
+// Acute Tendon Mechanics & Mechanotransduction Module (Time Unit = 1 Minute)
+// ============================================================================
+// Maps tendon stiffness, cross-sectional area, and applied contractile force
+// to cyclic tendon strain, mechanotransduction remodeling drive above the
+// tensional homeostasis set-point, and high-strain collagen microdamage.
+// ============================================================================
+
+model TendonModule()
+    // Structural tendon material and morphological baseline parameters
+    Tendon_CSA_mm2       = 65.4;   // Tendon cross-sectional area (mm^2)
+    Tendon_CSA_ref       = 65.4;   // Reference young adult male Achilles CSA (mm^2)
+    Tendon_stiffness_N_mm = 23.2;  // Tendon-aponeurosis ramp stiffness (N/mm)
+    Tendon_stiffness_ref = 23.2;   // Reference ramp stiffness (N/mm)
+
+    // Strain mechanics and tensional homeostasis set-point
+    strain_max_ref_pct   = 5.0;    // Reference tendon strain (%) at 100% reference MVC
+    strain_thresh_pct    = 3.8;    // Mechanotransduction set-point strain (%) for stiffness adaptation
+    strain_dmg_pct       = 5.5;    // High-strain collagen fibril micro-rupture onset (%)
+
+    // Mechanical loading inputs (wired from segment muscle force or MuJoCo)
+    var force_norm       = 0.0;    // Peak applied contractile force (fraction of reference MVC)
+    var duty_cycle       = 0.40;   // Effective sustained loading fraction per cycle
+    var cadence_hz       = 0.333;  // Cyclic loading frequency (Hz)
+
+    var stiffness_rel    := max(0.25, Tendon_stiffness_N_mm / max(1.0, Tendon_stiffness_ref));
+    var csa_rel          := max(0.40, Tendon_CSA_mm2 / max(1.0, Tendon_CSA_ref));
+
+    // Peak cyclic tendon strain (%)
+    var strain_pct       := strain_max_ref_pct * max(0.0, force_norm) / stiffness_rel;
+
+    // Smooth supra-threshold mechanotransduction stimulus (requires both strain > set-point & sustained duty)
+    var s_over           := 0.5 * ((strain_pct - strain_thresh_pct) + sqrt((strain_pct - strain_thresh_pct)^2 + 0.35^2));
+    var S_tendon_remodel := max(0.0, duty_cycle) * (s_over^2) / (0.60^2 + s_over^2);
+
+    // Collagen microdamage flux above high-strain onset
+    var d_over           := 0.5 * ((strain_pct - strain_dmg_pct) + sqrt((strain_pct - strain_dmg_pct)^2 + 0.25^2));
+    var J_tendon_dmg     := 60.0 * max(0.0, cadence_hz) * 1.0e-5 * (d_over^4);
+end

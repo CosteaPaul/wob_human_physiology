@@ -1,6 +1,8 @@
 import "muscle.ant"
 import "bloodstream.ant"
 import "heart.ant"
+import "bone.ant"
+import "tendon.ant"
 
 model BrooksLactateShuttle()
     // 1. Instantiate Systemic Compartments & Whole-Body Lumped Reference Muscle
@@ -167,4 +169,53 @@ model BrooksLactateShuttle()
     J_out_arms:       M_arms.lactate       -> ; (k_mct4 / M_arms.f_interstitial)       * (M_arms.lactate       - B.lactate);
     J_in_blood:       -> B.lactate; (k_mct4 / f_blood_to_musc) * (0.48 * (M_legs.lactate - B.lactate) + 0.22 * (M_lower_back.lactate - B.lactate) + 0.18 * (M_upper_back.lactate - B.lactate) + 0.12 * (M_arms.lactate - B.lactate));
     J_import:         B.lactate -> H.lactate; H_lac_mult * k_mct1 * B.lactate / (1.0 + B.lactate / Km_sys_lac);
+
+    // 6. Per-Segment Bone & Tendon Mechanical Load-Bearing Modules
+    //    Coupled to segment muscle power demand and stabilizer freshness (F_fatigue),
+    //    with shared athlete-level bone mineral density and tendon stiffness priors.
+    B_legs:       BoneModule();
+    B_lower_back: BoneModule();
+    B_upper_back: BoneModule();
+    B_arms:       BoneModule();
+
+    T_legs:       TendonModule();
+    T_lower_back: TendonModule();
+    T_upper_back: TendonModule();
+    T_arms:       TendonModule();
+
+    var Bone_BMD_g_cm2         = 1.29;
+    var Bone_BMC_kg            = 3.07;
+    var Bone_CSA_scale         = 1.0;
+    var Tendon_CSA_mm2         = 65.4;
+    var Tendon_stiffness_N_mm  = 23.2;
+    var Stroke_cadence_hz      = 0.333;
+
+    B_legs.BMD_g_cm2       := Bone_BMD_g_cm2;  B_legs.Bone_CSA_scale       := Bone_CSA_scale;  B_legs.cadence_hz       := Stroke_cadence_hz;
+    B_lower_back.BMD_g_cm2 := Bone_BMD_g_cm2;  B_lower_back.Bone_CSA_scale := Bone_CSA_scale;  B_lower_back.cadence_hz := Stroke_cadence_hz;
+    B_upper_back.BMD_g_cm2 := Bone_BMD_g_cm2;  B_upper_back.Bone_CSA_scale := Bone_CSA_scale;  B_upper_back.cadence_hz := Stroke_cadence_hz;
+    B_arms.BMD_g_cm2       := Bone_BMD_g_cm2;  B_arms.Bone_CSA_scale       := Bone_CSA_scale;  B_arms.cadence_hz       := Stroke_cadence_hz;
+
+    T_legs.Tendon_CSA_mm2       := Tendon_CSA_mm2;  T_legs.Tendon_stiffness_N_mm       := Tendon_stiffness_N_mm;  T_legs.cadence_hz       := Stroke_cadence_hz;
+    T_lower_back.Tendon_CSA_mm2 := Tendon_CSA_mm2;  T_lower_back.Tendon_stiffness_N_mm := Tendon_stiffness_N_mm;  T_lower_back.cadence_hz := Stroke_cadence_hz;
+    T_upper_back.Tendon_CSA_mm2 := Tendon_CSA_mm2;  T_upper_back.Tendon_stiffness_N_mm := Tendon_stiffness_N_mm;  T_upper_back.cadence_hz := Stroke_cadence_hz;
+    T_arms.Tendon_CSA_mm2       := Tendon_CSA_mm2;  T_arms.Tendon_stiffness_N_mm       := Tendon_stiffness_N_mm;  T_arms.cadence_hz       := Stroke_cadence_hz;
+
+    // Lumbar spine & ribcage experience higher passive shear amplification under cyclic trunk loading
+    B_lower_back.eps_base_peak_ue = 3100.0;
+    B_upper_back.eps_base_peak_ue = 2900.0;
+
+    B_legs.force_norm       := min(1.5, M_legs.Power       / max(1.0, M_legs.MaxPower));
+    B_lower_back.force_norm := min(1.5, M_lower_back.Power / max(1.0, M_lower_back.MaxPower));
+    B_upper_back.force_norm := min(1.5, M_upper_back.Power / max(1.0, M_upper_back.MaxPower));
+    B_arms.force_norm       := min(1.5, M_arms.Power       / max(1.0, M_arms.MaxPower));
+
+    B_legs.fatigue_posture       := F_legs;
+    B_lower_back.fatigue_posture := F_lower_back;
+    B_upper_back.fatigue_posture := F_upper_back;
+    B_arms.fatigue_posture       := F_arms;
+
+    T_legs.force_norm       := min(1.5, M_legs.Power       / max(1.0, M_legs.MaxPower));
+    T_lower_back.force_norm := min(1.5, M_lower_back.Power / max(1.0, M_lower_back.MaxPower));
+    T_upper_back.force_norm := min(1.5, M_upper_back.Power / max(1.0, M_upper_back.MaxPower));
+    T_arms.force_norm       := min(1.5, M_arms.Power       / max(1.0, M_arms.MaxPower));
 end

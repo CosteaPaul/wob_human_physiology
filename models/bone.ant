@@ -1,0 +1,53 @@
+// ============================================================================
+// Acute Bone Mechanics & Cyclic Cortical Fatigue Module (Time Unit = 1 Minute)
+// ============================================================================
+// Maps apparent bone mineral density and cross-sectional geometry to elastic
+// modulus (E ~ rho^3), peak cyclic microstrain, and supra-threshold cortical
+// microdamage accumulation under repetitive mechanical loading.
+// ============================================================================
+
+model BoneModule()
+    // Structural bone mineral density and geometric scaling
+    BMD_g_cm2      = 1.29;   // Areal bone mineral density (g/cm^2)
+    BMD_ref        = 1.29;   // Reference young adult male whole-body BMD (g/cm^2)
+    Bone_CSA_scale = 1.0;    // Relative cortical bone cross-sectional geometry
+
+    // Universal porous-bone material scaling exponents
+    gamma_E_rho    = 3.0;    // Elastic modulus density exponent (E ~ rho^3)
+    gamma_sig_rho  = 2.0;    // Ultimate compressive strength density exponent (sigma ~ rho^2)
+    gamma_epsdot   = 0.06;   // Viscoelastic strain-rate exponent
+
+    // Cortical bone cyclic fatigue damage thresholds and power-law exponents
+    eps_crit_tensile_ue = 2500.0;  // Critical tensile microdamage strain threshold (microstrain)
+    eps_crit_comp_ue    = 4000.0;  // Critical compressive microdamage strain threshold (microstrain)
+    m_tensile           = 5.8;     // Supra-threshold tensile cyclic damage exponent
+    m_comp              = 4.9;     // Supra-threshold compressive cyclic damage exponent
+    m_sub               = 2.1;     // Sub-threshold linear viscoelastic dissipation exponent
+
+    // Mechanical loading inputs (wired from segment muscle power/freshness or MuJoCo)
+    var force_norm       = 0.0;     // Normalized peak cyclic force (fraction of reference MVC)
+    var cadence_hz       = 0.333;   // Cyclic loading frequency (Hz; e.g. 20 spm = 0.333 Hz)
+    var fatigue_posture  = 1.0;     // Stabilizer muscle freshness (1.0 = fresh; <1 shifts load to bone)
+    var eps_base_peak_ue = 2800.0;  // Reference peak microstrain at unit normalized force & BMD_ref
+    k_posture_shift      = 0.65;    // Passive skeletal load amplification under stabilizer fatigue
+    k_dmg_scale          = 1.0e-5;  // Per-cycle fractional microdamage scale at eps_crit_tensile_ue
+
+    // Apparent density -> elastic modulus & strength
+    var rho_rel     := max(0.45, BMD_g_cm2 / max(0.1, BMD_ref));
+    var rate_rel    := max(0.05, cadence_hz / 0.333);
+    var E_rel       := (rho_rel^gamma_E_rho) * (rate_rel^gamma_epsdot);
+    var sig_ult_rel := (rho_rel^gamma_sig_rho) * (rate_rel^gamma_epsdot);
+
+    // Peak cyclic bone microstrain (microstrain)
+    var posture_amp := 1.0 + k_posture_shift * max(0.0, 1.0 - fatigue_posture);
+    var strain_ue   := eps_base_peak_ue * max(0.0, force_norm) * posture_amp / max(0.15, E_rel * Bone_CSA_scale);
+
+    // Smooth supra-threshold excess above critical tensile fatigue strain
+    var strain_ratio := strain_ue / max(100.0, eps_crit_tensile_ue);
+    var over_crit    := 0.5 * ((strain_ratio - 1.0) + sqrt((strain_ratio - 1.0)^2 + 0.04^2));
+    var cycles_min   := 60.0 * max(0.0, cadence_hz);
+
+    // Acute cyclic microdamage rate (per minute) and sub-threshold osteogenic remodeling drive
+    var J_bone_dmg     := cycles_min * k_dmg_scale * (over_crit * (strain_ratio^(m_tensile - 1.0)));
+    var S_bone_remodel := cycles_min * (strain_ratio^m_sub) / (1.0 + (strain_ratio / 1.25)^4);
+end
