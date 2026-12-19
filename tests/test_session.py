@@ -4,10 +4,17 @@ import pytest
 from wob_physio.acute import AcuteStep
 from wob_physio.diagnostics import diagnostic_battery
 from wob_physio.model import load_adaptation_model
-from wob_physio.session import integrate_session, load_session_model
+from wob_physio.session import (
+    BED_REST_STEPS,
+    HABITUAL_DAILY_STEPS,
+    integrate_session,
+    load_session_model,
+    measure_acute_vo2max,
+    simulate_acute_turnover,
+)
 from wob_physio.training import (
     MODALITY_SHARES, TrainingPhase, TrainingProgram, apply_adaptation_to_metabolic_model,
-    simulate_training_program, simulate_training_program_mc,
+    simulate_acute_training_program, simulate_training_program, simulate_training_program_mc,
 )
 
 
@@ -148,3 +155,170 @@ def test_continuous_session_reuse_does_not_carry_state_between_draws():
 def test_invalid_intervals(spec):
     with pytest.raises(ValueError, match="Intervals"):
         TrainingPhase(**spec)
+
+
+def test_zero_excitation_bed_rest_emerges_directly_from_acute_muscle_model():
+    """Running main.ant with zero excitation (4 hours or 42 days) drives smooth disuse decay
+    in V_mito and A_CSA with no adaptation.ant involvement."""
+    res_4h = simulate_acute_turnover(steps=[AcuteStep(0.0, 240.0)])
+    assert res_4h["duration_min"] == pytest.approx(240.0)
+    assert res_4h["final_state"]["M_legs_V_mito_total"] < 1.0
+    assert res_4h["final_state"]["M_legs_CSA_scale"] < 1.0
+
+    res_42d = simulate_acute_turnover(days=42.0, day_protocols=[(1.0, BED_REST_STEPS)])
+    fin = res_42d["final_state"]
+    assert 0.65 < fin["M_legs_V_mito_total"] < 0.78
+    assert 0.78 < fin["M_legs_CSA_scale"] < 0.88
+    assert 0.80 < fin["M_legs_Vv_mito"] < 0.90
+
+
+def test_acute_driven_endurance_training_and_detraining_without_adaptation_ant():
+    """Habitual daily life, endurance cycling biogenesis (Fast > Slow), and detraining back to
+    ambulatory baseline all emerge directly from main.ant's live cellular turnover ODEs."""
+    cyc_shares = MODALITY_SHARES["cycling"]
+    amb = simulate_acute_turnover(
+        days=42.0,
+        day_protocols=[(1.0, HABITUAL_DAILY_STEPS)],
+        chunk_days=7.0,
+    )["final_state"]
+
+    workout_day = (*HABITUAL_DAILY_STEPS, (170.0, 30.0, cyc_shares, 0.35))
+    trained = simulate_acute_turnover(
+        days=42.0,
+        day_protocols=[(5.0 / 7.0, workout_day), (2.0 / 7.0, HABITUAL_DAILY_STEPS)],
+        chunk_days=7.0,
+    )["final_state"]
+
+    slow_gain = trained["M_legs_Slow_V_mito_scale"] / amb["M_legs_Slow_V_mito_scale"]
+    fast_gain = trained["M_legs_Fast_V_mito_scale"] / amb["M_legs_Fast_V_mito_scale"]
+    vv_gain = trained["M_legs_Vv_mito"] / amb["M_legs_Vv_mito"]
+    csa_ratio = trained["M_legs_CSA_scale"] / amb["M_legs_CSA_scale"]
+
+    assert 1.25 < vv_gain < 1.55
+    assert fast_gain > slow_gain > 1.20
+    assert 0.95 < csa_ratio < 1.05
+
+    # Detraining back to habitual daily life decays V_mito toward ambulatory (not bed rest)
+    detrained = simulate_acute_turnover(
+        days=42.0,
+        day_protocols=[(1.0, HABITUAL_DAILY_STEPS)],
+        chunk_days=7.0,
+        initial_state={
+            k: v for k, v in trained.items()
+            if k.endswith(("_V_mito_scale", "_A_CSA", "_Q_mito", "_Q_mito_remodel"))
+        },
+    )["final_state"]
+    assert amb["M_legs_V_mito_total"] < detrained["M_legs_V_mito_total"] < trained["M_legs_V_mito_total"] - 0.25
+
+
+def test_acute_vo2max_modality_hyperoxia_cooling_and_capillarity():
+    """Emergent VO2max measured directly in main.ant captures modality hierarchy,
+    hemoglobin-saturated hyperoxia/hypoxia, Q10 muscle/core cooling, and capillary diffusion."""
+    from wob_physio.model import load_global_model
+
+    r = load_global_model()
+    row = measure_acute_vo2max(model=r, shares=MODALITY_SHARES["rowing"], body_mass_kg=75.0)
+    cyc = measure_acute_vo2max(model=r, shares=MODALITY_SHARES["cycling"], body_mass_kg=75.0)
+    arm = measure_acute_vo2max(model=r, shares=MODALITY_SHARES["arm_crank"], body_mass_kg=75.0)
+    assert row["vo2_max_l_min"] > cyc["vo2_max_l_min"] > arm["vo2_max_l_min"]
+    assert row["bottleneck"] == "central_delivery"
+    assert arm["bottleneck"] == "peripheral_mitochondrial"
+    assert row["vo2_max_rel_ml_kg_min"] == pytest.approx(1000.0 * row["vo2_max_l_min"] / 75.0)
+
+    # Hemoglobin-saturated hyperoxia (+6..13% in whole-body work) and hypoxia decline
+    hyp = measure_acute_vo2max(model=r, shares=MODALITY_SHARES["rowing"], fio2_mod=1.25)
+    lox = measure_acute_vo2max(model=r, shares=MODALITY_SHARES["rowing"], fio2_mod=0.74)
+    assert 1.06 < hyp["vo2_max_l_min"] / row["vo2_max_l_min"] < 1.13
+    assert lox["vo2_max_l_min"] / row["vo2_max_l_min"] < 0.80
+
+    # Q10 local leg cooling (30 C, core 37 C) and whole-body hypothermia (core 35 C, muscle 30 C)
+    norm_fick = measure_acute_vo2max(model=r, shares=MODALITY_SHARES["rowing"], use_fick=True)
+    cool_wb = measure_acute_vo2max(
+        model=r, shares=MODALITY_SHARES["rowing"], use_fick=True, t_core_c=35.0, t_muscle_c=30.0
+    )
+    cool_legs = measure_acute_vo2max(
+        model=r, shares=MODALITY_SHARES["cycling"], local_dt_c={"legs": -7.0}
+    )
+    assert cool_wb["vo2_max_l_min"] < 0.85 * norm_fick["vo2_max_l_min"]
+    assert cool_wb["hr_peak_bpm"] < norm_fick["hr_peak_bpm"] - 10.0
+    assert cool_legs["vo2_max_l_min"] < 0.85 * cyc["vo2_max_l_min"]
+
+    # Capillary density improves peripheral O2 transfer in cycling
+    cap_up = measure_acute_vo2max(
+        model=r, shares=MODALITY_SHARES["cycling"], state={"M_legs_Cap_density": 1.30}
+    )
+    assert cap_up["vo2_max_l_min"] > cyc["vo2_max_l_min"]
+
+
+def test_acute_training_program_end_to_end():
+    """Unified acute-first TrainingProgram pathway runs bed rest, endurance + detraining,
+    and heavy resistance hypertrophy directly in main.ant (zero adaptation.ant)."""
+    from wob_physio.model import load_global_model
+
+    r = load_global_model()
+
+    # 1. Bed rest unloading (6 wk = 42 d)
+    br = simulate_acute_training_program(
+        TrainingProgram("Bed rest", [TrainingPhase(name="bed_rest", weeks=6.0, modality="bed_rest")]),
+        model=r,
+        measure_vo2max=False,
+    )["final_state"]
+    assert 0.65 < br["M_legs_V_mito_total"] < 0.78
+    assert 0.78 < br["M_legs_CSA_scale"] < 0.88
+
+    # 2. Habitual baseline (6 wk)
+    amb = simulate_acute_training_program(
+        TrainingProgram("Habitual", [TrainingPhase(name="amb", weeks=6.0, modality="rest")]),
+        model=r,
+        measure_vo2max=False,
+    )["final_state"]
+    assert 0.90 < amb["M_legs_V_mito_total"] < 1.15
+    assert 0.90 < amb["M_legs_CSA_scale"] < 1.10
+
+    # 3. Endurance cycling (6 wk) -> habitual detraining (6 wk) with emergent VO2max
+    end_res = simulate_acute_training_program(
+        TrainingProgram(
+            "Endurance+Detrain",
+            [
+                TrainingPhase(
+                    name="train",
+                    weeks=6.0,
+                    modality="cycling",
+                    aerobic_sessions_per_week=5.0,
+                    aerobic_duration_min=30.0,
+                    aerobic_intensity=0.78,
+                ),
+                TrainingPhase(name="detrain", weeks=6.0, modality="rest"),
+            ],
+        ),
+        model=r,
+        measure_vo2max=True,
+    )
+    init_s = end_res["initial_state"]
+    tr_s = end_res["phase_snapshots"][0]
+    det_s = end_res["phase_snapshots"][1]
+    assert tr_s["M_legs_V_mito_total"] / amb["M_legs_V_mito_total"] > 1.30
+    assert 0.96 < tr_s["M_legs_CSA_scale"] / amb["M_legs_CSA_scale"] < 1.04
+    assert tr_s["VO2_max_l_min"] > init_s["VO2_max_l_min"] * 1.08
+    assert det_s["M_legs_V_mito_total"] < tr_s["M_legs_V_mito_total"] - 0.25
+    assert det_s["VO2_max_l_min"] < tr_s["VO2_max_l_min"] - 0.15
+
+    # 4. Heavy leg resistance (6 wk) drives myofibrillar hypertrophy relative to habitual life
+    rt = simulate_acute_training_program(
+        TrainingProgram(
+            "Resistance",
+            [
+                TrainingPhase(
+                    name="rt",
+                    weeks=6.0,
+                    modality="rest",
+                    resistance_load={"legs": 0.85},
+                    resistance_sets_norm={"legs": 1.0},
+                )
+            ],
+        ),
+        model=r,
+        measure_vo2max=False,
+    )["final_state"]
+    assert rt["M_legs_CSA_scale"] / amb["M_legs_CSA_scale"] > 1.03
+    assert (rt["M_legs_Vv_mito"] / amb["M_legs_Vv_mito"]) < (rt["M_legs_V_mito_total"] / amb["M_legs_V_mito_total"])

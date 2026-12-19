@@ -92,8 +92,23 @@ model BrooksLactateShuttle()
     H_O2_demand is H.O2_demand_norm;
     H_lac_in    is H.blood_lac_in;
     H_lac_mult  is H.heart_lac_mult;
-    H_SV_scale  is H.SV_scale;
-    H_HR_max    is H.HR_max;
+    H_SV_scale   is H.SV_scale;
+    H_HR_max     is H.HR_max;
+    H_HR_max_eff is H.HR_max_eff;
+
+    // Thermal boundary conditions: core temp (SA node) & whole-body / per-segment muscle temp (Q10)
+    var T_core_C            = 37.0;
+    var T_muscle_C          = 37.0;
+    var M_legs_dT_C         = 0.0;
+    var M_lower_back_dT_C   = 0.0;
+    var M_upper_back_dT_C   = 0.0;
+    var M_arms_dT_C         = 0.0;
+    H.T_core_C              := T_core_C;
+    M.T_muscle_C            := T_muscle_C;
+    M_legs.T_muscle_C       := T_muscle_C + M_legs_dT_C;
+    M_lower_back.T_muscle_C := T_muscle_C + M_lower_back_dT_C;
+    M_upper_back.T_muscle_C := T_muscle_C + M_upper_back_dT_C;
+    M_arms.T_muscle_C       := T_muscle_C + M_arms_dT_C;
 
     VO2_max_cap      = 3.2;   // Whole-body convective O2 delivery ceiling (L/min)
     VO2_somatic_rest = 0.30;  // Non-muscle organ resting O2 consumption (L/min)
@@ -128,16 +143,34 @@ model BrooksLactateShuttle()
     var supported_power_W := supported_legs + supported_lower_back + supported_upper_back + supported_arms;
     var oxygen_scale := (1 - UseEnergyBudget) * c_atp_to_vo2 + UseEnergyBudget * muscle_water_L * 0.022414 / ATP_per_O2;
 
-    // Optional Fick convective O2 delivery law: VO2_max_fick = SV_max * HR_max * CaO2 * E_O2_max (L/min)
+    M_legs_Cap_density       is M_legs.Cap_density;
+    M_lower_back_Cap_density is M_lower_back.Cap_density;
+    M_upper_back_Cap_density is M_upper_back.Cap_density;
+    M_arms_Cap_density       is M_arms.Cap_density;
+
+    // Optional Fick convective O2 delivery law with Bohr capillary transit-time O2 extraction:
+    // E_O2_bohr = 1 - (1 - E_O2_max)^(Cap_wb * f_p50_temp / Q_max_rel); lower Q_max lengthens
+    // capillary transit time (raising extraction), angiogenesis increases diffusive conductance,
+    // and blood/muscle cooling left-shifts oxyhemoglobin P50 (+0.024 log10/degC), reducing the
+    // capillary-to-mitochondrial O2 offloading gradient.
     var UseFickVO2max = 0.0;
     SV_max_base       = 110.0; // Reference maximal stroke volume (mL/beat) at H.SV_scale = 1.0
     Hb_conc           = 14.5;  // Arterial hemoglobin concentration (g/dL)
     SaO2_base         = 0.97;  // Arterial O2 saturation fraction
-    E_O2_max          = 0.80;  // Maximal systemic a-v O2 extraction fraction
-    var VO2_max_fick := (SV_max_base * H_SV_scale) * H_HR_max * (0.0134 * Hb_conc * SaO2_base) * E_O2_max / 1000.0;
+    E_O2_max          = 0.80;  // Reference maximal systemic a-v O2 extraction at Cap_wb = Q_max_rel = 1
+    k_p50_temp        = 0.024; // Oxyhemoglobin log10(P50) thermal sensitivity (per degC)
+    var Cap_wb       := water_legs * M_legs_Cap_density + water_lower_back * M_lower_back_Cap_density + water_upper_back * M_upper_back_Cap_density + water_arms * M_arms_Cap_density;
+    var T_cap_C      := T_muscle_C + water_legs * M_legs_dT_C + water_lower_back * M_lower_back_dT_C + water_upper_back * M_upper_back_dT_C + water_arms * M_arms_dT_C;
+    var f_p50_temp   := 10.0^(k_p50_temp * (T_cap_C - 37.0));
+    var Q_max_rel    := H_SV_scale * (H_HR_max_eff / max(1.0, H_HR_max));
+    var E_O2_bohr    := 1.0 - ((1.0 - E_O2_max)^((Cap_wb * f_p50_temp) / max(0.25, Q_max_rel)));
+    var VO2_max_fick := (SV_max_base * H_SV_scale) * H_HR_max_eff * (0.0134 * Hb_conc * SaO2_base) * E_O2_bohr / 1000.0;
 
-    var base_O2_sat := min(0.98, O2_sat_normox * FiO2_mod);
-    var eff_VO2_cap := piecewise(VO2_max_fick, UseFickVO2max > 0.5, VO2_max_cap) * FiO2_mod;
+    // Hemoglobin saturation caps arterial CaO2 gain in hyperoxia (~+10.5% at FiO2_mod=1.25 from
+    // full SaO2 + dissolved plasma O2), while hypoxia tracks the steeper oxyhemoglobin slope.
+    var base_O2_sat      := min(0.98, O2_sat_normox * FiO2_mod);
+    var CaO2_fio2_factor := min(FiO2_mod, 1.0 + 0.42 * max(0.0, FiO2_mod - 1.0));
+    var eff_VO2_cap      := piecewise(VO2_max_fick, UseFickVO2max > 0.5, VO2_max_cap) * CaO2_fio2_factor;
     var VO2_rest    := VO2_somatic_rest + oxygen_scale * (water_legs * bas_legs + water_lower_back * bas_lower_back + water_upper_back * bas_upper_back + water_arms * bas_arms);
     var act_O2_dem  := oxygen_scale * base_O2_sat * (water_legs * dem_legs + water_lower_back * dem_lower_back + water_upper_back * dem_upper_back + water_arms * dem_arms);
     var raw_O2_dem  := VO2_rest + act_O2_dem;

@@ -8,13 +8,18 @@ model HeartModule()
     SV_scale = 1.0;
     tau_HR   = 0.28;
 
+    // Core hypothermia slows sinoatrial pacemaker maximal firing rate (~8 bpm/deg C below 37 C)
+    var T_core_C   = 37.0;
+    k_hr_temp_bpm  = 8.0;
+    var HR_max_eff := max(60.0, HR_max - k_hr_temp_bpm * max(0.0, 37.0 - T_core_C));
+
     var O2_demand_norm = 0.0;
     var blood_lac_in   = 1.0;
     var sv_in_vo2cap   = 0.0;
 
     var O2_demand_sv := O2_demand_norm / piecewise(1.0, sv_in_vo2cap > 0.5, max(0.35, SV_scale));
     var symp_drive   := min(1.0, max(0.0, 0.95 * (O2_demand_sv / (O2_demand_sv + 0.18)) + 0.025 * max(0.0, blood_lac_in - 1.2)));
-    var HR_target    := HR_rest + (HR_max - HR_rest) * symp_drive;
+    var HR_target    := HR_rest + (HR_max_eff - HR_rest) * symp_drive;
 
     HR  = 82.0;
     HR' = (HR_target - HR) / tau_HR;
@@ -26,5 +31,5 @@ model HeartModule()
     J_clearance: lactate -> ; k_clear * heart_lac_mult * lactate;
     lactate = 1.0;
 
-    var cardiac_O2_supply := max(0.15, (HR - 40.0) / (HR_max - 40.0));
+    var cardiac_O2_supply := max(0.15, (HR - 40.0) / max(20.0, HR_max_eff - 40.0));
 end

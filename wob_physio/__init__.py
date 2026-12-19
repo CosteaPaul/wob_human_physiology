@@ -18,6 +18,14 @@ from wob_physio.acute import (
     simulate_acute_mc,
 )
 from wob_physio.model import SEGMENTS, get_models_dir, load_adaptation_model, load_global_model
+from wob_physio.session import (
+    BED_REST_STEPS,
+    HABITUAL_DAILY_STEPS,
+    integrate_session,
+    load_session_model,
+    measure_acute_vo2max,
+    simulate_acute_turnover,
+)
 from wob_physio.planner import (
     OBJECTIVE_PROFILES,
     PLANNER_MODALITIES,
@@ -55,6 +63,7 @@ from wob_physio.training import (
     pit_ks_test,
     resolve_initial_state,
     sample_adaptation_parameter_overrides,
+    simulate_acute_training_program,
     simulate_training_program,
     simulate_training_program_mc,
 )
@@ -65,11 +74,13 @@ __all__ = [
     "AcuteObservation",
     "AcuteStep",
     "AthleteProfileInput",
+    "BED_REST_STEPS",
     "COHORT_BASELINES",
     "ComputedPlan",
     "DEFAULT_MEASUREMENT_CV",
     "DERIVED_BIOLOGICAL_PRIORS",
     "GroupPrior",
+    "HABITUAL_DAILY_STEPS",
     "MODALITY_SHARES",
     "MixturePrior",
     "OBJECTIVE_PROFILES",
@@ -94,9 +105,12 @@ __all__ = [
     "get_models_dir",
     "infer_fitness_z_from_vo2max",
     "quantile_to_fitness_z",
+    "integrate_session",
     "load_adaptation_model",
     "load_global_model",
     "load_model_priors",
+    "load_session_model",
+    "measure_acute_vo2max",
     "pit_ks_test",
     "pool_observations",
     "replan_next_week_from_feedback",
@@ -111,6 +125,8 @@ __all__ = [
     "sample_biophysical_prior",
     "sample_fick_population_prior",
     "simulate_acute_mc",
+    "simulate_acute_training_program",
+    "simulate_acute_turnover",
     "simulate_training_program",
     "simulate_training_program_mc",
 ]

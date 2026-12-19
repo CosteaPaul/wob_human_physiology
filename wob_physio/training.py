@@ -12,12 +12,19 @@ from dataclasses import dataclass, field, replace
 import json
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Sequence, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from wob_physio.model import SEGMENTS, load_adaptation_model, load_global_model, MUSCLE_POOLS
 from wob_physio.acute import AcuteStep
-from wob_physio.session import integrate_session, load_session_model
+from wob_physio.session import (
+    BED_REST_STEPS,
+    HABITUAL_DAILY_STEPS,
+    integrate_session,
+    load_session_model,
+    measure_acute_vo2max,
+    simulate_acute_turnover,
+)
 
 if TYPE_CHECKING:
     from utils.athlete_twin import AthleteProfile
@@ -28,6 +35,7 @@ MODALITY_SHARES: Dict[str, Dict[str, float]] = {
     "cycling": {"legs": 0.90, "lower_back": 0.06, "upper_back": 0.02, "arms": 0.02},
     "arm_crank": {"legs": 0.05, "lower_back": 0.10, "upper_back": 0.35, "arms": 0.50},
     "rest": {"legs": 0.0, "lower_back": 0.0, "upper_back": 0.0, "arms": 0.0},
+    "bed_rest": {"legs": 0.0, "lower_back": 0.0, "upper_back": 0.0, "arms": 0.0},
 }
 
 # Standard baseline cohort categories for initializing literature studies and athletes
@@ -448,7 +456,7 @@ def _session_inputs(slow, fast, phase: TrainingPhase, power_w: float) -> Dict[st
     }
     for seg in SEGMENTS:
         prefix = f"M_{seg}_"
-        alpha = fast[prefix + "slow_area_fraction"]
+        alpha = slow[prefix + "slow_area_fraction"]
         weights = (("Slow", alpha), ("Fast", 1.0 - alpha))
         for pool, weight in weights:
             cell = prefix + pool + "_"
@@ -1004,6 +1012,9 @@ def apply_adaptation_to_metabolic_model(
         key = f"M_{seg}_alpha_slow"
         if key in state:
             r_fast[key] = float(state[key])
+        cap_key = f"M_{seg}_Cap_density"
+        if cap_key in state:
+            r_fast[cap_key] = float(state[cap_key])
 
     return r_fast
 
@@ -1028,3 +1039,253 @@ def apply_adaptation_to_athlete_profile(
         strength_upper_back=float(profile.strength_upper_back) * float(state["M_upper_back_A_CSA_total"]),
         strength_arms=float(profile.strength_arms) * float(state["M_arms_A_CSA_total"]),
     )
+
+
+def _modality_ref_max_power_w(model, shares: Mapping[str, float]) -> float:
+    """Compute whole-body power at which the limiting active segment hits EffectiveMaxPower."""
+    limits = [
+        float(model[f"M_{seg}_EffectiveMaxPower"]) / float(sh)
+        for seg, sh in shares.items()
+        if float(sh) > 0.05
+    ]
+    if not limits:
+        return sum(float(model[f"M_{seg}_EffectiveMaxPower"]) for seg in SEGMENTS)
+    return float(min(limits))
+
+
+def _build_resistance_bout_steps(
+    model,
+    resistance_load: Mapping[str, float],
+    resistance_sets_norm: Mapping[str, float],
+) -> List[Tuple[float, float, Dict[str, float], float]]:
+    """Translate heavy resistance loads/sets into slow, high-tension acute contractions in main.ant."""
+    steps: List[Tuple[float, float, Dict[str, float], float]] = []
+    zero_shares = {seg: 0.0 for seg in SEGMENTS}
+    for seg in SEGMENTS:
+        load = float(resistance_load.get(seg, 0.0))
+        sets_norm = float(resistance_sets_norm.get(seg, 0.0))
+        if load <= 0.0 or sets_norm <= 0.0:
+            continue
+        seg_max = float(model[f"M_{seg}_EffectiveMaxPower"])
+        seg_shares = {s: (1.0 if s == seg else 0.0) for s in SEGMENTS}
+        n_sets = max(1, int(round(6.0 * sets_norm)))
+        pw = max(0.0, min(1.0, load)) * seg_max
+        for i in range(n_sets):
+            if i > 0:
+                steps.append((0.0, 2.5, zero_shares, 0.0))
+            steps.append((pw, 20.0 / 60.0, seg_shares, 0.05))
+    return steps
+
+
+def _build_acute_day_protocols(
+    model,
+    phase: TrainingPhase,
+) -> List[Tuple[float, Tuple[Any, ...]]]:
+    """Build weighted daily step protocols (summing to 1.0) for one acute TrainingPhase."""
+    if phase.modality == "bed_rest":
+        return [(1.0, BED_REST_STEPS)]
+
+    shares = phase.modality_shares()
+    share_sum = sum(shares.values())
+    a_int = float(phase.aerobic_intensity)
+    a_dur = float(phase.aerobic_duration_min or 0.0)
+    if phase.work_sec is not None and phase.reps is not None:
+        a_dur = phase.work_sec * phase.reps / 60.0
+    a_swk = float(phase.aerobic_sessions_per_week or 0.0)
+    has_power = phase.power_watts is not None and phase.power_watts > 0.0
+    has_aero = (has_power or a_int > 0.0) and a_dur > 0.0 and a_swk > 0.0 and share_sum > 0.01
+
+    aero_steps: List[Tuple[float, float, Dict[str, float], float]] = []
+    f_aero = 0.0
+    if has_aero:
+        power_w = (
+            float(phase.power_watts)
+            if has_power
+            else a_int * _modality_ref_max_power_w(model, shares)
+        )
+        # Dynamic aerobic ergometry operates near optimal concentric shortening velocity (~0.35 Vmax),
+        # yielding low cross-bridge tension (Hill force-velocity) and high Fenn-effect ATP turnover.
+        aero_steps = [
+            (s.power_w, s.duration_min, shares, 0.35 if s.power_w > 0.0 else 0.0)
+            for s in phase.session_steps(power_w)
+        ]
+        f_aero = min(1.0, max(0.0, a_swk / 7.0))
+
+    res_steps = _build_resistance_bout_steps(
+        model, phase.resistance_load, phase.resistance_sets_norm
+    )
+    f_res = (3.0 / 7.0) if res_steps else 0.0
+
+    if not aero_steps and not res_steps:
+        return [(1.0, HABITUAL_DAILY_STEPS)]
+
+    zero_shares = {seg: 0.0 for seg in SEGMENTS}
+    raw: List[Tuple[float, Tuple[Any, ...]]] = []
+    if aero_steps and res_steps:
+        f_both = f_aero * f_res
+        f_a_only = f_aero * (1.0 - f_res)
+        f_r_only = f_res * (1.0 - f_aero)
+        f_rest = (1.0 - f_aero) * (1.0 - f_res)
+        if f_both > 1e-9:
+            raw.append((f_both, (*HABITUAL_DAILY_STEPS, *aero_steps, (0.0, 180.0, zero_shares), *res_steps)))
+        if f_a_only > 1e-9:
+            raw.append((f_a_only, (*HABITUAL_DAILY_STEPS, *aero_steps)))
+        if f_r_only > 1e-9:
+            raw.append((f_r_only, (*HABITUAL_DAILY_STEPS, *res_steps)))
+        if f_rest > 1e-9:
+            raw.append((f_rest, HABITUAL_DAILY_STEPS))
+    elif aero_steps:
+        raw.append((f_aero, (*HABITUAL_DAILY_STEPS, *aero_steps)))
+        if 1.0 - f_aero > 1e-9:
+            raw.append((1.0 - f_aero, HABITUAL_DAILY_STEPS))
+    else:
+        raw.append((f_res, (*HABITUAL_DAILY_STEPS, *res_steps)))
+        if 1.0 - f_res > 1e-9:
+            raw.append((1.0 - f_res, HABITUAL_DAILY_STEPS))
+    return raw
+
+
+def simulate_acute_training_program(
+    program: TrainingProgram,
+    model=None,
+    *,
+    initial_state: Optional[Mapping[str, float]] = None,
+    chunk_days: float = 7.0,
+    measure_vo2max: bool = True,
+    use_fick: bool = True,
+    vo2max_shares: Optional[Mapping[str, float]] = None,
+    fio2_mod: float = 1.0,
+    t_core_c: float = 37.0,
+    t_muscle_c: float = 37.0,
+    body_mass_kg: Optional[float] = None,
+) -> Dict[str, Any]:
+    """Run a multi-phase ``TrainingProgram`` directly in ``models/main.ant`` (zero ``adaptation.ant``).
+
+    Drives live cellular mitochondrial turnover (``V_mito``), myofibrillar CSA turnover
+    (``A_CSA`` via mechanotransduction ``S_cell_mtor``), and intrinsic quality (``Q_mito``)
+    through ``simulate_acute_turnover`` across endurance, interval, heavy resistance,
+    habitual detraining (``modality="rest"``), and continuous unloading (``modality="bed_rest"``)
+    phases, and optionally evaluates emergent maximal oxygen uptake via ``measure_acute_vo2max``
+    at baseline and after each phase.
+    """
+    if chunk_days <= 0.0:
+        raise ValueError("`chunk_days` must be positive")
+
+    r = load_global_model() if model is None else model
+
+    eval_shares: Mapping[str, float] = vo2max_shares or MODALITY_SHARES["rowing"]
+    if vo2max_shares is None:
+        for ph in program.phases:
+            sh = ph.modality_shares()
+            if sum(sh.values()) > 0.01:
+                eval_shares = sh
+                break
+
+    # Initialize baseline snapshot from main.ant
+    init_res = simulate_acute_turnover(
+        model=r,
+        days=0.0,
+        day_protocols=[(1.0, BED_REST_STEPS)],
+        initial_state=initial_state,
+    )
+    cur_state: Dict[str, float] = dict(init_res["final_state"])
+    if initial_state:
+        for k, v in initial_state.items():
+            if k not in cur_state:
+                cur_state[k] = float(v)
+
+    def _attach_vo2(snap: Dict[str, float]) -> Dict[str, Any]:
+        out: Dict[str, Any] = dict(snap)
+        if measure_vo2max:
+            vm = measure_acute_vo2max(
+                model=r,
+                shares=eval_shares,
+                state=snap,
+                fio2_mod=fio2_mod,
+                t_core_c=t_core_c,
+                t_muscle_c=t_muscle_c,
+                use_fick=use_fick,
+                body_mass_kg=body_mass_kg,
+            )
+            out["VO2_max_l_min"] = float(vm["vo2_max_l_min"])
+            if vm["vo2_max_rel_ml_kg_min"] is not None:
+                out["VO2_max_rel_ml_kg_min"] = float(vm["vo2_max_rel_ml_kg_min"])
+            out["demand_to_supply_ratio"] = float(vm["demand_to_supply_ratio"])
+            out["bottleneck"] = str(vm["bottleneck"])
+            out["hr_peak_bpm"] = float(vm["hr_peak_bpm"])
+        return out
+
+    init_snap = _attach_vo2(cur_state)
+    phase_snapshots: List[Dict[str, Any]] = []
+    t_days = 0.0
+
+    for phase in program.phases:
+        days = float(phase.duration_days)
+        for seg in SEGMENTS:
+            cur_state[f"M_{seg}_antioxidant_supp"] = float(phase.antioxidant_supp)
+
+        if days > 0.0:
+            needs_overload = (
+                phase.progressive_overload
+                and phase.modality != "bed_rest"
+                and phase.power_watts is None
+                and (
+                    (phase.aerobic_intensity > 0.0 and phase.aerobic_sessions_per_week > 0.0)
+                    or bool(phase.resistance_load)
+                )
+            )
+            if needs_overload:
+                rem = days
+                while rem > 1e-9:
+                    dt = min(float(chunk_days), rem)
+                    # Synchronize r to cur_state so EffectiveMaxPower reflects adapted CSA
+                    simulate_acute_turnover(
+                        model=r, days=0.0, day_protocols=[(1.0, BED_REST_STEPS)], initial_state=cur_state
+                    )
+                    day_protos = _build_acute_day_protocols(r, phase)
+                    step_res = simulate_acute_turnover(
+                        model=r,
+                        days=dt,
+                        day_protocols=day_protos,
+                        chunk_days=dt,
+                        initial_state=cur_state,
+                    )
+                    cur_state.update(step_res["final_state"])
+                    rem -= dt
+            else:
+                simulate_acute_turnover(
+                    model=r, days=0.0, day_protocols=[(1.0, BED_REST_STEPS)], initial_state=cur_state
+                )
+                day_protos = _build_acute_day_protocols(r, phase)
+                step_res = simulate_acute_turnover(
+                    model=r,
+                    days=days,
+                    day_protocols=day_protos,
+                    chunk_days=chunk_days,
+                    initial_state=cur_state,
+                )
+                cur_state.update(step_res["final_state"])
+            t_days += days
+
+        psnap = _attach_vo2(cur_state)
+        psnap["phase_name"] = phase.name
+        psnap["time_days"] = t_days
+        psnap["time_weeks"] = t_days / 7.0
+        phase_snapshots.append(psnap)
+
+    final_snap = phase_snapshots[-1] if phase_snapshots else init_snap
+    fold_changes: Dict[str, float] = {}
+    for k, v_fin in final_snap.items():
+        v_init = init_snap.get(k)
+        if isinstance(v_fin, (int, float)) and isinstance(v_init, (int, float)) and v_init > 1e-9:
+            fold_changes[k] = float(v_fin) / float(v_init)
+
+    return {
+        "program_name": program.name,
+        "initial_state": init_snap,
+        "final_state": final_snap,
+        "fold_changes": fold_changes,
+        "phase_snapshots": phase_snapshots,
+        "duration_days": t_days,
+        "duration_weeks": t_days / 7.0,
+    }
