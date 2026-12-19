@@ -5,7 +5,12 @@ from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
 from wob_physio.acute import AcuteStep
-from wob_physio.model import SEGMENTS, load_global_model, MUSCLE_POOLS
+from wob_physio.model import (
+    SEGMENTS,
+    MUSCLE_POOLS,
+    load_cached_roadrunner,
+    load_global_model,
+)
 
 
 _ZERO_SHARES: Dict[str, float] = {seg: 0.0 for seg in SEGMENTS}
@@ -251,14 +256,16 @@ def _apply_vo2_state(model, state: Mapping[str, float]) -> None:
         model.H_SV_scale = float(state["SV_scale"])
     elif "H_SV_scale" in state:
         model.H_SV_scale = float(state["H_SV_scale"])
-    if "HR_rest" in state:
-        model.H_HR_rest = float(state["HR_rest"])
-    elif "H_HR_rest" in state:
-        model.H_HR_rest = float(state["H_HR_rest"])
     if "H_HR_max" in state:
         model.H_HR_max = float(state["H_HR_max"])
     if "Hb_conc" in state:
         model.Hb_conc = float(state["Hb_conc"])
+    if "BV_scale" in state:
+        model.BV_scale = float(state["BV_scale"])
+    if "posture_upright" in state:
+        model.posture_upright = float(state["posture_upright"])
+    if "T_skin_C" in state:
+        model.T_skin_C = float(state["T_skin_C"])
     if "athlete_mito_scale" in state:
         model.athlete_mito_scale = float(state["athlete_mito_scale"])
     for seg in SEGMENTS:
@@ -327,9 +334,9 @@ def measure_acute_vo2max(
 
     # Snapshot all configured parameters so each sweep step runs from an identical rested state
     keep_keys = [
-        "VO2_max_cap", "H_SV_scale", "H_HR_rest", "H_HR_max", "FiO2_mod",
+        "VO2_max_cap", "H_SV_scale", "H_HR_max", "FiO2_mod",
         "UseFickVO2max", "Hb_conc", "SaO2_base", "E_O2_max",
-        "T_core_C", "T_muscle_C", "athlete_mito_scale",
+        "BV_scale", "posture_upright", "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",
         *(f"M_{s}_dT_C" for s in SEGMENTS),
         *(f"M_{s}_alpha_slow" for s in SEGMENTS),
         *(f"M_{s}_Cap_density" for s in SEGMENTS),
@@ -394,7 +401,6 @@ def measure_acute_vo2max(
 
 def load_session_model(extra_outputs: Sequence[str] = (), *, energy_budget: bool = False):
     """Add CVODE quadratures only to the session runner, not to acute MC or MuJoCo."""
-    model = load_global_model(energy_budget=energy_budget)
     signals = (
         "total_VO2_flux", "HR",
         *(f"M_{seg}_{pool}_{signal}"
@@ -402,10 +408,17 @@ def load_session_model(extra_outputs: Sequence[str] = (), *, energy_budget: bool
           for signal in ("S_cell_biogen", "S_cell_q_remodel", "J_ROS_excess",
                          "f_force", "v_gly")),
     )
+
+    def _build():
+        m = load_global_model(energy_budget=energy_budget)
+        for signal in signals:
+            m.addParameter("I_" + signal, 0.0, False)
+            m.addRateRule("I_" + signal, signal, signal == signals[-1])
+        return m
+
+    tag = "session_eb" if energy_budget else "session"
+    model = load_cached_roadrunner(tag, _build, extra_salt=",".join(signals))
     model._signals = signals
-    for signal in signals:
-        model.addParameter("I_" + signal, 0.0, False)
-        model.addRateRule("I_" + signal, signal, signal == signals[-1])
     model.timeCourseSelections = ["time", *("I_" + key for key in signals), *signals, *extra_outputs]
     return model
 

@@ -271,7 +271,6 @@ def sample_fick_population_prior(
         "UseFickVO2max": np.ones(n, dtype=float),
         "H_SV_scale": sv_scale,
         "H_HR_max": hr_max,
-        "H_HR_rest": hr_rest,
         "Hb_conc": hb,
         "E_O2_max": e_o2,
         "M_legs_alpha_slow": alpha_slow,
@@ -577,6 +576,8 @@ def simulate_acute_mc(
     for i in range(n):
         model.resetToOrigin()
         for key, arr in samples.items():
+            if key == "H_HR_rest":
+                continue
             model[key] = float(arr[i])
         time = 0.0
         for j, step in enumerate(steps):

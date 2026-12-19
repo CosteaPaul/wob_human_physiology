@@ -8,6 +8,7 @@
    - Anything that exists *only* in `adaptation.ant` is a temporary approximation around a missing acute mechanism. Keep `adaptation.ant` as thin and parameter-light as possible; migrate adaptation dynamics and readouts down into the acute tissue models so high-level longitudinal data directly constrain the core biophysical parameters. In the long-run ideal, `adaptation.ant` shrinks away altogether.
 3. **Deliberate Prior Governance:** `models/priors.yaml` holds frozen, model-side population group intervals (`interval_95: [lo, hi]`). Never auto-tune or widen `models/priors.yaml` just to make a failing external literature check pass—surface discrepancies and review deliberately.
 4. **Zero Biomechanics / Zero Literature Coupling:** Keep this repository pure physiology (`tellurium`, `numpy`, `scipy`, `pandas`, `pyyaml`, `altair`, `marimo`). 3D MuJoCo twins belong in `wob_sports`; literature paper folders belong in `wob_literature`, orchestrated by `wob_testing_orchestration`. Do not put paper/author-year citations in `models/*.ant`—model comments should stay minimal and strictly explain why a physiological mechanism is legitimate, while empirical literature lives in the validation suite.
+5. **Plain-English Equations & Explanations:** When presenting equations or physiological mechanisms to the user, spell out quantities in plain English (or define every symbol inline) instead of relying on unexplained shorthand abbreviations.
 
 ## 2. Validation Commands
 

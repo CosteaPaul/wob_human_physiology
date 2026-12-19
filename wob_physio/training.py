@@ -215,6 +215,10 @@ def resolve_initial_state(
         v0 = float(state["VO2_max_scale"])
         r0 = 1.0 + 0.48 * max(0.0, v0 - 1.0)
         state["VO2_max_basal"] = v0 / r0
+    if "SV_scale" not in state:
+        state["SV_scale"] = float(np.clip(float(state["VO2_max_scale"]) ** 0.88, 0.55, 2.15))
+    if "SV_scale_basal" not in state:
+        state["SV_scale_basal"] = float(np.clip(float(state["VO2_max_basal"]) ** 0.88, 0.55, 2.15))
     return state
 
 
@@ -424,6 +428,7 @@ def _prepare_session(slow, fast, phase: TrainingPhase) -> None:
     pools = MUSCLE_POOLS
     state = {key: float(slow[key]) for key in ("VO2_max_cap", "SV_scale", "HR_rest")}
     for seg in SEGMENTS:
+        state[f"M_{seg}_Cap_density"] = float(slow[f"M_{seg}_Cap_ratio"])
         for pool in pools:
             for attr in ("V_mito", "A_CSA"):
                 key = f"M_{seg}_{pool}_{attr}"
@@ -443,7 +448,7 @@ def _session_inputs(slow, fast, phase: TrainingPhase, power_w: float) -> Dict[st
     frequency = phase.aerobic_sessions_per_week / 7.0
     # Slow synthesis rates use a 30-minute reference session per day.
     dose = frequency / 30.0
-    reserve = fast["H_HR_max"] - slow["HR_rest"]
+    reserve = fast["H_HR_max"] - fast["H_HR_rest"]
     if reserve <= 0:
         raise ValueError("Maximum heart rate must exceed resting heart rate")
     recovery = impulses["recovery_o2_l"]
@@ -995,8 +1000,8 @@ def apply_adaptation_to_metabolic_model(
     r_fast.VO2_max_cap = float(state["VO2_max_cap"])
     if "SV_scale" in state:
         r_fast.H_SV_scale = float(state["SV_scale"])
-    if "HR_rest" in state:
-        r_fast.H_HR_rest = float(state["HR_rest"])
+    if "BV_scale" in state:
+        r_fast.BV_scale = float(state["BV_scale"])
 
     # Update each of the 4 segment muscles
     weights = {"legs": 0.48, "lower_back": 0.22, "upper_back": 0.18, "arms": 0.12}

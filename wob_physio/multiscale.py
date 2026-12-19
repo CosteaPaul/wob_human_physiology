@@ -8,12 +8,21 @@ and mitochondrial AMP-buffering exponent ``gamma_mito_dim_slow``) from steady-st
 fast-timescale simulations.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+import json
+import os
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 import numpy as np
 
-from wob_physio.model import SEGMENTS, get_models_dir, load_global_model
+from wob_physio.model import (
+    SEGMENTS,
+    _cache_disabled,
+    get_cache_dir,
+    get_models_dir,
+    load_global_model,
+    models_content_hash,
+)
 
 
 @dataclass
@@ -197,18 +206,40 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
 
 
 def get_cached_multiscale_fit(models_dir: Optional[str] = None) -> MultiscaleFit:
-    """Return cached MultiscaleFit keyed by fast-model file timestamps and sizes."""
+    """Return cached MultiscaleFit keyed by SHA-256 content hash of fast-model sources."""
     mdir = Path(models_dir).resolve() if models_dir is not None else get_models_dir().resolve()
-    stat_sig = tuple(
-        val
-        for fname in ("main.ant", "muscle.ant", "heart.ant", "bloodstream.ant")
-        for val in ((mdir / fname).stat().st_mtime_ns, (mdir / fname).stat().st_size)
-    )
-    key = (str(mdir), *stat_sig)
+    fast_files = ("main.ant", "muscle.ant", "heart.ant", "bloodstream.ant")
+    digest = models_content_hash(mdir, files=fast_files, extra_salt="multiscale_v1")[:16]
+    key = (str(mdir), digest)
     fit = _MULTISCALE_CACHE.get(key)
-    if fit is None:
-        fit = fit_surrogate_from_muscle_cell(r_fast=load_global_model(str(mdir)))
-        _MULTISCALE_CACHE[key] = fit
+    if fit is not None:
+        return fit
+
+    cache_disabled = _cache_disabled()
+    cache_dir = get_cache_dir()
+    cache_file = cache_dir / f"multiscale_{digest}.json"
+    if not cache_disabled and cache_file.is_file():
+        try:
+            payload = json.loads(cache_file.read_text(encoding="utf-8"))
+            fit = MultiscaleFit(**payload)
+            _MULTISCALE_CACHE[key] = fit
+            return fit
+        except Exception:
+            try:
+                cache_file.unlink()
+            except OSError:
+                pass
+
+    fit = fit_surrogate_from_muscle_cell(r_fast=load_global_model(str(mdir)))
+    _MULTISCALE_CACHE[key] = fit
+    if not cache_disabled:
+        try:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            tmp_file = cache_file.with_name(f".{cache_file.name}.{os.getpid()}.tmp")
+            tmp_file.write_text(json.dumps(asdict(fit), indent=2, sort_keys=True), encoding="utf-8")
+            os.replace(tmp_file, cache_file)
+        except Exception:
+            pass
     return fit
 
 

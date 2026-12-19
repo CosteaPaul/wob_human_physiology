@@ -407,6 +407,8 @@ def build_initial_state_from_priors(
     else:
         r0 = min(1.30, 1.0 + 0.48 * max(0.0, vo2_scale - 1.0))
         state["VO2_max_basal"] = vo2_scale / r0
+    state["SV_scale"] = float(np.clip(vo2_scale ** 0.88, 0.55, 2.15))
+    state["SV_scale_basal"] = float(np.clip(state["VO2_max_basal"] ** 0.88, 0.55, 2.15))
 
     state["HR_rest"] = float(np.clip(hr_val, 38.0, 100.0))
     state["HR_rest_basal"] = float(np.clip(hr_val, 38.0, 100.0))

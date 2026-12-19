@@ -3,30 +3,78 @@ model HeartModule()
     species lactate in heart;
     lactate identity "http://identifiers.org/chebi/CHEBI:422"
 
-    HR_rest  = 60.0;
-    HR_max   = 194.0;
-    SV_scale = 1.0;
-    tau_HR   = 0.28;
+    // Structural & pacemaker properties
+    SV_base_mL = 110.0; // Reference maximal stroke volume (mL/beat) at SV_scale = 1.0
+    SV_scale   = 1.0;   // Ventricular chamber volume / compliance multiplier
+    HR_max     = 194.0; // Normothermic sinoatrial maximal firing rate (bpm)
+    tau_HR     = 0.28;  // Chronotropic autonomic time constant (min)
 
-    // Core hypothermia slows sinoatrial pacemaker maximal firing rate (~8 bpm/deg C below 37 C)
-    var T_core_C   = 37.0;
-    k_hr_temp_bpm  = 8.0;
-    var HR_max_eff := max(60.0, HR_max - k_hr_temp_bpm * max(0.0, 37.0 - T_core_C));
+    // Environmental, posture, and circulating-volume boundary conditions
+    var BV_scale        = 1.0;  // Circulating blood/plasma volume multiplier
+    var posture_upright = 0.65; // Sine of torso tilt angle (-0.10 HDT, 0 supine, 0.65 seated, 1.0 standing)
+    var leg_pump_drive  = 0.0;  // Active leg muscle venous pump recruitment fraction (0..1)
+    var T_core_C        = 37.0; // Core body temperature (deg C)
+    var T_skin_C        = 33.0; // Mean skin temperature (deg C; 33 C thermoneutral)
 
-    var O2_demand_norm = 0.0;
+    // Metabolic oxygen demand, arterial O2 content, and capillary diffusive conductance inputs
+    var VO2_rest_in    = 0.37125; // Whole-body resting O2 consumption (L/min)
+    var VO2_demand_in  = 0.37125; // Whole-body O2 demand (L/min)
+    var CaO2_in        = 188.5;   // Arterial blood O2 content (mL O2 / L blood)
+    var Cap_eff_in     = 1.0;     // Capillary diffusive conductance * Hb P50 thermal factor
+    var O2_demand_norm = 0.0;     // Normalized aerobic demand readout (0..1+)
     var blood_lac_in   = 1.0;
     var sv_in_vo2cap   = 0.0;
 
-    var O2_demand_sv := O2_demand_norm / piecewise(1.0, sv_in_vo2cap > 0.5, max(0.35, SV_scale));
-    var symp_drive   := min(1.0, max(0.0, 0.95 * (O2_demand_sv / (O2_demand_sv + 0.18)) + 0.025 * max(0.0, blood_lac_in - 1.2)));
-    var HR_target    := HR_rest + (HR_max_eff - HR_rest) * symp_drive;
+    // Core hypothermia slows sinoatrial pacemaker maximal firing rate (~8 bpm/deg C below 37 C)
+    k_hr_temp_bpm  = 8.0;
+    var HR_max_eff := max(60.0, HR_max - k_hr_temp_bpm * max(0.0, 37.0 - T_core_C));
 
-    HR  = 82.0;
+    // 1. Conserved Fick Cardiac Output Demand (L/min) with Bohr capillary O2 extraction
+    E_O2_rest           = 0.375; // Whole-body resting systemic O2 extraction fraction
+    E_O2_active         = 0.86;  // Reference marginal active muscle O2 extraction at Cap_eff_in = 1
+    var CaO2_L_per_L   := max(0.05, CaO2_in / 1000.0);
+    var Q_rest_L_min   := VO2_rest_in / (CaO2_L_per_L * E_O2_rest);
+    var VO2_exercise   := max(0.0, VO2_demand_in - VO2_rest_in);
+    var E_O2_active_eff := 1.0 - ((1.0 - E_O2_active)^max(0.25, Cap_eff_in));
+    var Q_target_L_min := Q_rest_L_min + VO2_exercise / (CaO2_L_per_L * E_O2_active_eff);
+
+    // 2. Emergent Frank-Starling Stroke Volume (mL/beat):
+    //    Combines circulating blood volume preload, orthostatic gravitational venous pooling
+    //    cleared by the leg skeletal muscle venous pump, cutaneous thermal venous pooling,
+    //    sympathetic inotropy, and high-HR diastolic filling-time taper.
+    k_bv_sens        = 0.90;  // Frank-Starling preload sensitivity to circulating blood volume
+    c_ortho          = 0.25;  // Gravitational venous pooling preload drop from supine to upright standing
+    k_pump           = 14.0;  // Leg skeletal muscle venous pump pooling clearance gain
+    c_core_skin      = 0.11;  // Cutaneous venous pooling per deg C core hyperthermia above 37 C
+    c_skin_temp      = 0.038; // Cutaneous venous pooling per deg C skin temperature above 33 C
+    f_ef_rest        = 0.88;  // Resting vs exercise ejection-fraction / inotropy factor
+
+    var f_bv          := max(0.40, (1.0 + k_bv_sens * (BV_scale - 1.0)) / (1.0 + 0.15 * max(0.0, BV_scale - 1.0)));
+    var f_ortho_rest  := max(0.50, 1.0 - c_ortho * posture_upright);
+    var f_ortho       := max(0.50, 1.0 - c_ortho * posture_upright / (1.0 + k_pump * max(0.0, leg_pump_drive)));
+    var f_thermal     := 1.0 / (1.0 + c_core_skin * max(0.0, T_core_C - 37.0) + c_skin_temp * max(0.0, T_skin_C - 33.0));
+    var ex_drive      := VO2_exercise / (0.45 + VO2_exercise);
+    var f_inotrop     := f_ef_rest + (1.05 - f_ef_rest) * ex_drive;
+    var SV_scale_eff  := max(0.35, SV_scale)^(0.45 + 0.55 * ex_drive);
+    var f_fill        := 1.0 / (1.0 + 0.05 * (max(0.0, HR - 145.0) / 50.0)^2);
+
+    var SV_rest_mL    := SV_base_mL * (max(0.35, SV_scale)^0.45) * f_ef_rest * f_bv * f_ortho_rest * f_thermal;
+    var SV_mL         := SV_base_mL * SV_scale_eff * f_inotrop * f_bv * f_ortho * f_thermal * f_fill;
+
+    // 3. Emergent Resting & Live Heart Rate (Q / SV bounded by pacemaker HR_max_eff)
+    var HR_rest   := min(HR_max_eff, Q_rest_L_min * 1000.0 / max(20.0, SV_rest_mL));
+    var HR_target := min(HR_max_eff, Q_target_L_min * 1000.0 / max(20.0, SV_mL));
+
+    HR  = 65.0;
     HR' = (HR_target - HR) / tau_HR;
+    var Q_L_min := HR * SV_mL / 1000.0;
 
-    // Myocardial lactate extraction and oxidation scale with coronary perfusion / cardiac work
+    // 4. Myocardial Lactate Oxidation & Cardiac Work Readout
+    //    Coronary perfusion and myocardial lactate oxidation scale with cardiac output work.
     k_clear            = 0.35;
     c_myo_work_lac     = 1.40;
+    var Q_ex_excess    := max(0.0, Q_L_min - Q_rest_L_min);
+    var symp_drive     := Q_ex_excess / (Q_ex_excess + 0.64 * max(1.0, Q_rest_L_min));
     var heart_lac_mult := 1.0 + c_myo_work_lac * symp_drive;
     J_clearance: lactate -> ; k_clear * heart_lac_mult * lactate;
     lactate = 1.0;

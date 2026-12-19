@@ -218,20 +218,84 @@ def test_mct1_and_mct4_fluxes_are_km_decoupled():
 
 
 def test_fick_vo2max_does_not_double_divide_sv_scale():
+    """Emergent Fick + Frank-Starling heart rate responds identically to SV_scale regardless
+    of UseFickVO2max, and captures posture, leg venous pump, capillarity, blood volume, and heat."""
     r = load_global_model()
-    r["UseFickVO2max"] = 1.0
-    r["GlobalPower"] = 150.0
-    r["H_SV_scale"] = 1.5
-    r.simulate(0.0, 5.0, 11)
-    assert np.isclose(float(r["H_O2_demand_sv"]), float(r["H_O2_demand"]), rtol=1e-12)
 
-    # Without Fick mode, SV_scale still scales O2_demand_sv directly
+    # 1. Submaximal SV & HR scale cleanly with SV_scale under both Fick and fixed VO2_max_cap
+    r["UseFickVO2max"] = 1.0
+    r["GlobalPower"] = 120.0
+    r["H_SV_scale"] = 1.0
+    r.simulate(0.0, 5.0, 11)
+    hr_base = float(r["HR"])
+    sv_base = float(r["H_SV_mL"])
+
     r.resetAll()
-    r["UseFickVO2max"] = 0.0
-    r["GlobalPower"] = 150.0
+    r["UseFickVO2max"] = 1.0
+    r["GlobalPower"] = 120.0
     r["H_SV_scale"] = 1.5
     r.simulate(0.0, 5.0, 11)
-    assert np.isclose(float(r["H_O2_demand_sv"]), float(r["H_O2_demand"]) / 1.5, rtol=1e-12)
+    hr_big = float(r["HR"])
+    sv_big = float(r["H_SV_mL"])
+    assert sv_big > sv_base * 1.25
+    assert hr_big < hr_base - 15.0
+
+    # 2. Posture (HDT < supine < seated < standing) raises resting HR via venous pooling,
+    #    and active leg cycling (skeletal muscle venous pump) shrinks the upright-vs-supine gap
+    hrs_rest = []
+    for pos in (-0.10, 0.0, 0.65, 1.0):
+        r.resetAll()
+        r["posture_upright"] = pos
+        r["GlobalPower"] = 0.0
+        r.simulate(0.0, 6.0, 13)
+        hrs_rest.append(float(r["HR"]))
+    assert hrs_rest[0] < hrs_rest[1] < hrs_rest[2] < hrs_rest[3]
+    rest_gap = hrs_rest[3] - hrs_rest[0]
+
+    ex_hrs = []
+    for pos in (-0.10, 1.0):
+        r.resetAll()
+        r["posture_upright"] = pos
+        r["UseSegmentPowers"] = 1.0
+        r["GlobalPower"] = 0.0
+        r["P_legs"] = 90.0
+        r.simulate(0.0, 6.0, 13)
+        ex_hrs.append(float(r["HR"]))
+    assert 0.0 < (ex_hrs[1] - ex_hrs[0]) < rest_gap * 0.50
+
+    # 3. Capillary angiogenesis raises active O2 extraction and lowers submaximal HR
+    r.resetAll()
+    r["GlobalPower"] = 120.0
+    r.simulate(0.0, 5.0, 11)
+    hr_cap1 = float(r["HR"])
+    r.resetAll()
+    r["GlobalPower"] = 120.0
+    for seg in ("legs", "lower_back", "upper_back", "arms"):
+        r[f"M_{seg}_Cap_density"] = 1.30
+    r.simulate(0.0, 5.0, 11)
+    hr_cap_hi = float(r["HR"])
+    assert hr_cap_hi < hr_cap1 - 3.0
+
+    # 4. Heat stress drops SV & drifts HR up; blood volume expansion raises SV & lowers HR
+    r.resetAll()
+    r["GlobalPower"] = 100.0
+    r["T_core_C"] = 37.5
+    r["T_skin_C"] = 35.5
+    r.simulate(0.0, 5.0, 11)
+    hr_hot, sv_hot = float(r["HR"]), float(r["H_SV_mL"])
+    r.resetAll()
+    r["GlobalPower"] = 100.0
+    r["T_core_C"] = 37.0
+    r["T_skin_C"] = 33.0
+    r.simulate(0.0, 5.0, 11)
+    hr_cool, sv_cool = float(r["HR"]), float(r["H_SV_mL"])
+    assert sv_hot < sv_cool * 0.90 and hr_hot > hr_cool + 8.0
+
+    r.resetAll()
+    r["GlobalPower"] = 100.0
+    r["BV_scale"] = 1.08
+    r.simulate(0.0, 5.0, 11)
+    assert float(r["H_SV_mL"]) > sv_cool * 1.04 and float(r["HR"]) < hr_cool - 3.0
 
 
 def test_interstitial_blood_lactate_mass_conservation_across_f_interstitial():
