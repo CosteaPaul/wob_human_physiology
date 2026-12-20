@@ -31,6 +31,11 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
     "H_SV_mL",
     "H_SV_rest_mL",
     "H_HR_rest",
+    "Nocturnal_Repair_Heat",
+    "SMR_rel",
+    "HR_sleep",
+    "Sleep_eff",
+    "Sleep_duration_h",
 )
 
 # Default CV on structural turnover / remodeling rates in main.ant submodels

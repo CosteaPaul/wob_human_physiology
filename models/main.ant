@@ -102,6 +102,7 @@ model BrooksLactateShuttle()
     H_SV_rest_mL  is H.SV_rest_mL;
     H_Q_L_min     is H.Q_L_min;
     H_Q_rest_L_min is H.Q_rest_L_min;
+    H_HR_rest     is H.HR_rest;
     H_S_sv_stretch is H.S_sv_stretch;
     H_f_bv        is H.f_bv;
     H_HR_max      is H.HR_max;
@@ -283,4 +284,25 @@ model BrooksLactateShuttle()
     T_lower_back.force_norm := min(1.5, M_lower_back.Power / max(1.0, M_lower_back.MaxPower));
     T_upper_back.force_norm := min(1.5, M_upper_back.Power / max(1.0, M_upper_back.MaxPower));
     T_arms.force_norm       := min(1.5, M_arms.Power       / max(1.0, M_arms.MaxPower));
+
+    // 7. Emergent Nocturnal Repair Heat & Sleep Quality Readout (pure output, zero feedback)
+    //    Slow dissipation of exercise/repair metabolic heat (~1.43-day time constant, matching
+    //    adaptation.ant's k_heat_tau = 0.70/day) elevates sleeping HR, reduces sleep continuity,
+    //    and delays sleep onset without any hardcoded sleep_debt feedback parameter.
+    sleep_opportunity_h = 8.0;
+    f_noct_repair       = 0.17;
+    tau_noct_heat_min   = 2057.0;  // 1440 / 0.70 min (~1.43 days)
+    k_hr_sleep_heat     = 1.45;
+    Sleep_eff_base      = 0.88;
+    k_se_heat           = 0.40;
+    k_sol_heat          = 0.45;
+
+    var excess_vo2_rel     := max(0.0, total_VO2_flux - VO2_rest) / max(0.25, VO2_rest);
+    var Nocturnal_Repair_Heat = 0.0;
+    Nocturnal_Repair_Heat'  = (f_noct_repair * excess_vo2_rel - Nocturnal_Repair_Heat) / tau_noct_heat_min;
+
+    var SMR_rel            := 1.0 + Nocturnal_Repair_Heat;
+    var HR_sleep           := 0.90 * H_HR_rest * (1.0 + k_hr_sleep_heat * Nocturnal_Repair_Heat);
+    var Sleep_eff          := max(0.60, Sleep_eff_base - k_se_heat * Nocturnal_Repair_Heat);
+    var Sleep_duration_h   := sleep_opportunity_h * Sleep_eff * max(0.70, 1.0 - k_sol_heat * Nocturnal_Repair_Heat);
 end
