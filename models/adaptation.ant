@@ -154,17 +154,10 @@ model AdaptationMuscleModule()
     k_cap_syn   = 0.015;
     k_cap_decay = 0.0080;
 
-    // Intrinsic respiratory quality Q_mito separates fast reversible oxidative impairment from
-    // slower hormetic cristae/supercomplex remodeling up to the inner-membrane packing ceiling.
+    // Static intrinsic mitochondrial efficiency factor (dynamic Q_mito/Q_mito_remodel ODEs removed).
     Q_mito          = 1.0;
     Q_mito_basal    = 1.0;
-    Q_mito_remodel  = 0.0;
-    Q_mito_ceil     = 1.45;
     Km_ros_hormetic = 0.25;
-    k_q_dmg         = 2.10;
-    k_q_rec         = 0.34;
-    k_q_remodel_syn = 0.012;
-    k_q_remodel_dec = 0.05;
 
     var w_mass            := base_MaxPower / max(1.0, ref_Total_Power);
     var Cap_density       := Cap_ratio / max(0.25, A_CSA_total);
@@ -199,10 +192,6 @@ model AdaptationMuscleModule()
     // Local intramuscular ETC ROS leak above Critical Power vs mitochondrial scavenging
     var ros_excess     := damage_dose;
     var ros_hormetic   := remodel_dose * sys_eff;
-    var q_remodel_head := smooth_pos(Q_mito_ceil - (Q_mito_basal + Q_mito_remodel), 0.02);
-    Q_mito_remodel'     = k_q_remodel_syn * ros_hormetic * q_remodel_head - k_q_remodel_dec * Q_mito_remodel;
-    var Q_mito_target  := Q_mito_basal + Q_mito_remodel;
-    Q_mito'             = -k_q_dmg * ros_excess * smooth_pos(Q_mito - 0.35 * Q_mito_basal, 0.02) + k_q_rec * (Q_mito_target - Q_mito);
 
     // Neuromuscular recruitment adapts faster than myofibrillar CSA and gates full mechanical tension transmission to fibers
     Neural_drive       = 1.0;

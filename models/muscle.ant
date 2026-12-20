@@ -184,20 +184,9 @@ model MuscleCell()
     var J_csa_deg_min  := (k_csa_deg_day * A_CSA) / 1440.0;
     A_CSA'              = J_csa_syn_min - J_csa_deg_min;
 
-    // Intrinsic respiratory quality turnover: ROS impairment, hormetic remodeling & recovery (min^-1)
+    // Static intrinsic mitochondrial efficiency factor; dynamic remodeling ODEs removed.
     Q_mito              = 1.0;
     Q_mito_basal        = 1.0;
-    Q_mito_remodel      = 0.0;
-    // Scaled by the same ~22x exercise duty-cycle factor as k_mito_syn_act_day (1.50 / 0.068)
-    // so live minute-timescale workout signaling matches adaptation.ant's per-day units.
-    k_q_dmg_day         = 46.2;
-    k_q_rec_day         = 0.34;
-    k_q_remodel_syn_day = 0.264;
-    k_q_remodel_dec_day = 0.050;
-    var q_head_cell     := 0.5 * ((Q_mito_ceil_cell - (Q_mito_basal + Q_mito_remodel)) + sqrt((Q_mito_ceil_cell - (Q_mito_basal + Q_mito_remodel))^2 + 0.02^2));
-    Q_mito_remodel'      = (k_q_remodel_syn_day * S_cell_q_remodel * q_head_cell - k_q_remodel_dec_day * Q_mito_remodel) / 1440.0;
-    var q_dmg_margin    := 0.5 * ((Q_mito - 0.35 * Q_mito_basal) + sqrt((Q_mito - 0.35 * Q_mito_basal)^2 + 0.02^2));
-    Q_mito'              = (-k_q_dmg_day * J_ROS_excess * q_dmg_margin + k_q_rec_day * (Q_mito_basal + Q_mito_remodel - Q_mito)) / 1440.0;
 end
 
 

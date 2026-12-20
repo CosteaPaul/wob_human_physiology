@@ -40,7 +40,7 @@ _STRUCTURAL_STATE_KEYS: Tuple[str, ...] = (
         f"M_{seg}_{pool}_{field}"
         for seg in SEGMENTS
         for pool in MUSCLE_POOLS
-        for field in ("V_mito_scale", "A_CSA", "Q_mito", "Q_mito_remodel")
+        for field in ("V_mito_scale", "A_CSA", "Q_mito")
     ),
     "B_PV_scale",
     "B_RBCV_scale",
@@ -243,7 +243,7 @@ def simulate_acute_turnover(
             for k, v in extra_params.items():
                 r[k] = v
             for k in _STRUCTURAL_STATE_KEYS:
-                lo = 0.0 if k.endswith("_Q_mito_remodel") else 0.25
+                lo = 0.25
                 r[k] = max(lo, snap[k] + dt * net_rate[k])
             rem -= dt
         final_snap = _snapshot_structural(r)

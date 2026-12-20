@@ -209,7 +209,7 @@ def test_acute_driven_endurance_training_and_detraining_without_adaptation_ant()
         chunk_days=7.0,
         initial_state={
             k: v for k, v in trained.items()
-            if k.endswith(("_V_mito_scale", "_A_CSA", "_Q_mito", "_Q_mito_remodel"))
+            if k.endswith(("_V_mito_scale", "_A_CSA", "_Q_mito"))
         },
     )["final_state"]
     assert amb["M_legs_V_mito_total"] < detrained["M_legs_V_mito_total"] < trained["M_legs_V_mito_total"] - 0.25

@@ -20,7 +20,7 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
         f"M_{seg}_{pool}_{attr}"
         for seg in SEGMENTS
         for pool in MUSCLE_POOLS
-        for attr in ("V_mito_scale", "A_CSA", "Q_mito", "Q_mito_remodel")
+        for attr in ("V_mito_scale", "A_CSA", "Q_mito")
     ),
     *(f"M_{seg}_{attr}" for seg in SEGMENTS for attr in ("V_mito_total", "CSA_scale", "Vv_mito", "Cap_density")),
     "B_PV_scale",
@@ -44,7 +44,6 @@ TURNOVER_PARAM_CV: Dict[str, float] = {
     "k_mito_syn_act_day": 0.25,
     "k_mito_deg_day": 0.15,
     "k_csa_syn_act_day": 0.25,
-    "k_q_remodel_syn_day": 0.25,
     "k_pv_syn_day": 0.20,
     "k_rbc_crit_day": 0.20,
     "k_sv_syn_act_day": 0.25,
@@ -117,7 +116,7 @@ def _turnover_targets(model) -> Dict[str, Tuple[str, ...]]:
     """Map turnover parameter groups to live SBML parameter IDs in main.ant."""
     ids = set(model.getGlobalParameterIds())
     out: Dict[str, Tuple[str, ...]] = {}
-    for key in ("k_mito_syn_act_day", "k_mito_deg_day", "k_csa_syn_act_day", "k_q_remodel_syn_day"):
+    for key in ("k_mito_syn_act_day", "k_mito_deg_day", "k_csa_syn_act_day"):
         targets = tuple(
             f"M_{seg}_{pool}_{key}"
             for seg in SEGMENTS

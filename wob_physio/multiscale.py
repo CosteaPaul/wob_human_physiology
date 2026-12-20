@@ -40,7 +40,6 @@ class MultiscaleFit:
     k_antiox_quench: float
     Km_ros_scav: float
     Km_ros_hormetic: float
-    Q_mito_ceil: float
     segment_alpha_slow: Dict[str, float]
     segment_base_MaxPower: Dict[str, float]
     aero_to_max_power: float
@@ -117,7 +116,6 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
     k_antiox_quench = float(r[first + "k_antiox_cell"])
     km_cell_scav = float(r[first + "Km_cell_scav"])
     km_ros_hormetic = float(r[first + "Km_ros_hormetic_cell"])
-    q_mito_ceil = float(r[first + "Q_mito_ceil_cell"])
     km_sys_lac = float(r["Km_sys_lac"])
 
     seg_alpha = {seg: float(r[f"M_{seg}_alpha_slow"]) for seg in SEGMENTS}
@@ -187,7 +185,6 @@ def fit_surrogate_from_muscle_cell(models_dir: Optional[str] = None, r_fast=None
         k_antiox_quench=k_antiox_quench,
         Km_ros_scav=km_cell_scav,
         Km_ros_hormetic=km_ros_hormetic,
-        Q_mito_ceil=q_mito_ceil,
         segment_alpha_slow=seg_alpha,
         segment_base_MaxPower=seg_power,
         aero_to_max_power=aero_to_max_power,
@@ -271,7 +268,6 @@ def apply_multiscale_fit(r_adapt, fit: MultiscaleFit) -> None:
         kv[f"M_{seg}_int_exp_ampk"] = fit.int_exp_slow
         kv[f"M_{seg}_gamma_mito_dim"] = fit.gamma_mito_dim_slow
         kv[f"M_{seg}_Km_ros_hormetic"] = fit.Km_ros_hormetic
-        kv[f"M_{seg}_Q_mito_ceil"] = fit.Q_mito_ceil
         kv[f"M_{seg}_Km_ros_scav"] = fit.Km_ros_scav
     r_adapt.setValues(list(kv.keys()), [float(v) for v in kv.values()])
 
