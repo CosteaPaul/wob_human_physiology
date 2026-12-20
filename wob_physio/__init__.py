@@ -17,6 +17,16 @@ from wob_physio.acute import (
     sample_fick_population_prior,
     simulate_acute_mc,
 )
+from wob_physio.events import (
+    DEFAULT_EVENT_READOUTS,
+    STRUCTURAL_PARAM_CV,
+    TURNOVER_PARAM_CV,
+    EventSchedule,
+    PowerEvent,
+    compile_event_model,
+    simulate_event_schedule,
+    simulate_event_schedule_mc,
+)
 from wob_physio.model import SEGMENTS, get_models_dir, load_adaptation_model, load_global_model
 from wob_physio.session import (
     BED_REST_STEPS,
@@ -79,6 +89,8 @@ __all__ = [
     "ComputedPlan",
     "DEFAULT_MEASUREMENT_CV",
     "DERIVED_BIOLOGICAL_PRIORS",
+    "DEFAULT_EVENT_READOUTS",
+    "EventSchedule",
     "GroupPrior",
     "HABITUAL_DAILY_STEPS",
     "MODALITY_SHARES",
@@ -89,13 +101,17 @@ __all__ = [
     "PRIORS_ARTIFACT_PATH",
     "PlanConstraints",
     "PooledPrior",
+    "PowerEvent",
     "SEGMENTS",
     "SESSION_MENU",
+    "STRUCTURAL_PARAM_CV",
+    "TURNOVER_PARAM_CV",
     "TrainingPhase",
     "TrainingProgram",
     "apply_adaptation_to_athlete_profile",
     "apply_adaptation_to_metabolic_model",
     "build_leaf_priors",
+    "compile_event_model",
     "compute_vo2max_plan",
     "estimate_fitness_z_from_training",
     "fitness_z_to_fick_latents",
@@ -127,6 +143,8 @@ __all__ = [
     "simulate_acute_mc",
     "simulate_acute_training_program",
     "simulate_acute_turnover",
+    "simulate_event_schedule",
+    "simulate_event_schedule_mc",
     "simulate_training_program",
     "simulate_training_program_mc",
 ]
