@@ -266,21 +266,17 @@ class TrainingPhase:
     antioxidant_supp: float = 0.0
     energy_intake_delta_kcal: float = 0.0
     power_watts: Optional[float] = None
-    direct_session: bool = False
     work_sec: Optional[float] = None
     rest_sec: Optional[float] = None
     reps: Optional[int] = None
 
     def __post_init__(self) -> None:
-        if not isinstance(self.direct_session, bool):
-            raise ValueError("direct_session must be a boolean")
         if self.work_sec is None and self.rest_sec is None and self.reps is None:
             return
         if (self.work_sec is None or not np.isfinite(self.work_sec) or self.work_sec <= 0
                 or self.rest_sec is None or not np.isfinite(self.rest_sec) or self.rest_sec < 0
                 or type(self.reps) is not int or self.reps < 1):
             raise ValueError("Intervals require positive work_sec, nonnegative rest_sec and integer reps >= 1")
-        self.direct_session = True
 
     def session_steps(self, power_w: float) -> List[AcuteStep]:
         if self.work_sec is None:
@@ -343,7 +339,6 @@ class TrainingProgram:
                     p.get("energy_intake_delta_kcal", spec.get("energy_intake_delta_kcal", 0.0))
                 ),
                 power_watts=(float(p["power_watts"]) if p.get("power_watts") is not None else None),
-                direct_session=p.get("direct_session", False),
                 work_sec=p.get("work_sec"),
                 rest_sec=p.get("rest_sec"),
                 reps=p.get("reps"),
@@ -452,11 +447,17 @@ def _session_inputs(slow, fast, phase: TrainingPhase, power_w: float) -> Dict[st
     if reserve <= 0:
         raise ValueError("Maximum heart rate must exceed resting heart rate")
     recovery = impulses["recovery_o2_l"]
+    hr_int = impulses["HR"] / reserve
+    str_int = max(0.0, impulses["H_S_sv_stretch"])
+    # Per-session cardiac mechanotransduction saturates over prolonged bouts (~30 min moderate
+    # session half-saturation) so 2-hour easy rides do not multiply gene expression 4-fold
+    # while short intense bursts retain meaningful signaling dose.
+    k_sess_cardiac = 15.0
     inputs = {
-        "direct_session": 1.0,
         "work_o2_l_day": frequency * (impulses["total_VO2_flux"] - recovery),
         "recovery_o2_l_day": frequency * recovery,
-        "hr_reserve_dose": dose * impulses["HR"] / reserve,
+        "hr_reserve_dose": frequency * (hr_int / (k_sess_cardiac + max(0.0, hr_int))),
+        "sv_stretch_dose": frequency * (str_int / (k_sess_cardiac + str_int)),
         "glycolytic_dose": 0.0,
     }
     for seg in SEGMENTS:
@@ -529,36 +530,9 @@ def simulate_training_program(
     blocks: List[np.ndarray] = [init_row]
     phase_snapshots: List[Dict[str, Any]] = []
 
-    # When phase_snapshots are not requested, coalesce consecutive fixed-wattage phases with identical stimulus
-    if not include_snapshots and len(program.phases) > 1:
-        exec_phases: List[Tuple[TrainingPhase, float]] = []
-        for ph in program.phases:
-            d = ph.duration_days
-            if d <= 0:
-                continue
-            if exec_phases:
-                prev_ph, prev_d = exec_phases[-1]
-                if (
-                    not ph.progressive_overload
-                    and not prev_ph.progressive_overload
-                    and not ph.direct_session and not prev_ph.direct_session
-                    and ph.modality == prev_ph.modality
-                    and ph.custom_modality_shares == prev_ph.custom_modality_shares
-                    and ph.aerobic_intensity == prev_ph.aerobic_intensity
-                    and ph.power_watts == prev_ph.power_watts
-                    and (ph.aerobic_duration_min or 0.0) == (prev_ph.aerobic_duration_min or 0.0)
-                    and (ph.aerobic_sessions_per_week or 0.0) == (prev_ph.aerobic_sessions_per_week or 0.0)
-                    and ph.resistance_load == prev_ph.resistance_load
-                    and ph.resistance_sets_norm == prev_ph.resistance_sets_norm
-                    and ph.sleep_opportunity_h == prev_ph.sleep_opportunity_h
-                    and ph.antioxidant_supp == prev_ph.antioxidant_supp
-                    and ph.energy_intake_delta_kcal == prev_ph.energy_intake_delta_kcal
-                ):
-                    exec_phases[-1] = (prev_ph, prev_d + d)
-                    continue
-            exec_phases.append((ph, d))
-    else:
-        exec_phases = [(ph, ph.duration_days) for ph in program.phases]
+    # When phase_snapshots are not requested, consecutive active phases still update
+    # acute session integrals every `session_update_days`, so skip algebraic coalescing.
+    exec_phases = [(ph, ph.duration_days) for ph in program.phases if ph.duration_days > 0]
 
     current_eval_shares = first_eval_shares
     prev_rload: Optional[Dict[str, float]] = None
@@ -617,45 +591,30 @@ def simulate_training_program(
                 t_cur += days
         else:
             sess_per_day = a_swk / 7.0
-            dur_norm = sess_per_day * (a_dur / 30.0)
-            int_ceil = 1.0 / ((1.0 + 0.14 * max(0.0, dur_norm - 0.50)) ** 0.45)
-            int_eff = a_int if phase.direct_session else min(a_int, int_ceil)
             r_adapt.session_min = a_dur
             r_adapt.sessions_per_day = sess_per_day
 
-            if not phase.direct_session and (has_power or not phase.progressive_overload):
-                p_tot_w = float(phase.power_watts) if has_power else int_eff * float(r_adapt["P_ref_modality_W"])
+            rem = days
+            cadence = float(session_update_days)
+            if cadence <= 0.0:
+                raise ValueError("session_update_days must be positive")
+            while rem > 1e-9:
+                step_d = min(cadence, rem)
+                reference = "P_struct_modality_W" if phase.progressive_overload else "P_ref_modality_W"
+                p_tot_w = float(phase.power_watts) if has_power else a_int * float(r_adapt[reference])
+                if fast is None:
+                    fast = load_session_model()
+                    r_adapt._session_model = fast
+                session_inputs = _session_inputs(r_adapt, fast, phase, p_tot_w)
+                r_adapt.setValues(list(session_inputs), list(session_inputs.values()))
                 for seg in SEGMENTS:
                     r_adapt[f"P_{seg}"] = float(shares.get(seg, 0.0)) * p_tot_w
-                if days > 0:
-                    n_pts = max(2, int(round(days * steps_per_day)) + 1)
-                    sim = np.asarray(r_adapt.simulate(t_cur, t_cur + days, n_pts), dtype=float)
-                    blocks.append(sim[1:, :])
-                    last_vals = sim[-1, 1:]
-                    t_cur += days
-            else:
-                rem = days
-                cadence = float(session_update_days) if phase.direct_session else 1.0
-                if cadence <= 0.0:
-                    raise ValueError("session_update_days must be positive")
-                while rem > 1e-9:
-                    step_d = min(cadence, rem)
-                    reference = "P_struct_modality_W" if phase.progressive_overload else "P_ref_modality_W"
-                    p_tot_w = float(phase.power_watts) if has_power else int_eff * float(r_adapt[reference])
-                    if phase.direct_session:
-                        if fast is None:
-                            fast = load_session_model()
-                            r_adapt._session_model = fast
-                        session_inputs = _session_inputs(r_adapt, fast, phase, p_tot_w)
-                        r_adapt.setValues(list(session_inputs), list(session_inputs.values()))
-                    for seg in SEGMENTS:
-                        r_adapt[f"P_{seg}"] = float(shares.get(seg, 0.0)) * p_tot_w
-                    n_pts = max(2, int(round(step_d * steps_per_day)) + 1)
-                    sim = np.asarray(r_adapt.simulate(t_cur, t_cur + step_d, n_pts), dtype=float)
-                    blocks.append(sim[1:, :])
-                    last_vals = sim[-1, 1:]
-                    t_cur += step_d
-                    rem -= step_d
+                n_pts = max(2, int(round(step_d * steps_per_day)) + 1)
+                sim = np.asarray(r_adapt.simulate(t_cur, t_cur + step_d, n_pts), dtype=float)
+                blocks.append(sim[1:, :])
+                last_vals = sim[-1, 1:]
+                t_cur += step_d
+                rem -= step_d
 
         if include_snapshots:
             snap = {k: float(last_vals[idx]) for idx, k in enumerate(keys_tuple)}
@@ -1154,8 +1113,9 @@ def simulate_acute_training_program(
     program: TrainingProgram,
     model=None,
     *,
+    cohort: Optional[str] = None,
     initial_state: Optional[Mapping[str, float]] = None,
-    chunk_days: float = 7.0,
+    chunk_days: float = 3.5,
     measure_vo2max: bool = True,
     use_fick: bool = True,
     vo2max_shares: Optional[Mapping[str, float]] = None,
@@ -1167,16 +1127,44 @@ def simulate_acute_training_program(
     """Run a multi-phase ``TrainingProgram`` directly in ``models/main.ant`` (zero ``adaptation.ant``).
 
     Drives live cellular mitochondrial turnover (``V_mito``), myofibrillar CSA turnover
-    (``A_CSA`` via mechanotransduction ``S_cell_mtor``), and intrinsic quality (``Q_mito``)
-    through ``simulate_acute_turnover`` across endurance, interval, heavy resistance,
-    habitual detraining (``modality="rest"``), and continuous unloading (``modality="bed_rest"``)
-    phases, and optionally evaluates emergent maximal oxygen uptake via ``measure_acute_vo2max``
-    at baseline and after each phase.
+    (``A_CSA`` via mechanotransduction ``S_cell_mtor``), intrinsic quality (``Q_mito``),
+    circulating plasma/erythrocyte blood volume (``B_PV_scale``, ``B_RBCV_scale``), and
+    eccentric ventricular remodeling (``H_SV_scale``) through ``simulate_acute_turnover``
+    across endurance, interval, heavy resistance, habitual detraining (``modality="rest"``),
+    and continuous unloading (``modality="bed_rest"``) phases, and optionally evaluates
+    emergent maximal oxygen uptake via ``measure_acute_vo2max`` at baseline and after each phase.
     """
     if chunk_days <= 0.0:
         raise ValueError("`chunk_days` must be positive")
 
     r = load_global_model() if model is None else model
+
+    merged_init: Dict[str, float] = {}
+    if cohort is not None:
+        if cohort not in COHORT_BASELINES:
+            raise ValueError(f"Unknown cohort {cohort!r}; expected one of {list(COHORT_BASELINES)}")
+        preset = COHORT_BASELINES[cohort]
+        v_sc = float(preset["VO2_max_scale"])
+        pv0 = float(np.clip(1.0 + 0.50 * (v_sc - 1.0), 0.85, 1.35))
+        rbc0 = float(np.clip(1.0 + 0.42 * (v_sc - 1.0), 0.85, 1.30))
+        bv0 = 0.58 * pv0 + 0.42 * rbc0
+        f_bv0 = max(0.40, (1.0 + 0.90 * (bv0 - 1.0)) / (1.0 + 0.15 * max(0.0, bv0 - 1.0)))
+        merged_init["B_PV_scale"] = pv0
+        merged_init["B_RBCV_scale"] = rbc0
+        merged_init["H_SV_scale"] = float(np.clip((v_sc ** 0.92) / f_bv0, 0.55, 2.0))
+        csa0 = float(preset["A_CSA"])
+        vm0 = float(preset["V_mito"]) * csa0
+        cap0 = float(preset["Cap_ratio"])
+        q0 = float(preset.get("Q_mito", 1.0))
+        for seg in SEGMENTS:
+            merged_init[f"M_{seg}_Cap_density"] = cap0
+            for pool in MUSCLE_POOLS:
+                merged_init[f"M_{seg}_{pool}_V_mito_scale"] = vm0
+                merged_init[f"M_{seg}_{pool}_A_CSA"] = csa0
+                merged_init[f"M_{seg}_{pool}_Q_mito"] = q0
+    if initial_state:
+        for k, v in initial_state.items():
+            merged_init[k] = float(v)
 
     eval_shares: Mapping[str, float] = vo2max_shares or MODALITY_SHARES["rowing"]
     if vo2max_shares is None:
@@ -1191,13 +1179,12 @@ def simulate_acute_training_program(
         model=r,
         days=0.0,
         day_protocols=[(1.0, BED_REST_STEPS)],
-        initial_state=initial_state,
+        initial_state=merged_init or None,
     )
     cur_state: Dict[str, float] = dict(init_res["final_state"])
-    if initial_state:
-        for k, v in initial_state.items():
-            if k not in cur_state:
-                cur_state[k] = float(v)
+    for k, v in merged_init.items():
+        if k not in cur_state:
+            cur_state[k] = float(v)
 
     def _attach_vo2(snap: Dict[str, float]) -> Dict[str, Any]:
         out: Dict[str, Any] = dict(snap)
@@ -1218,6 +1205,9 @@ def simulate_acute_training_program(
             out["demand_to_supply_ratio"] = float(vm["demand_to_supply_ratio"])
             out["bottleneck"] = str(vm["bottleneck"])
             out["hr_peak_bpm"] = float(vm["hr_peak_bpm"])
+            out["SV_max_ml"] = float(vm["sv_max_ml"])
+            out["Q_max_l_min"] = float(vm["q_max_l_min"])
+            out["HR_rest_bpm"] = float(vm["hr_rest_bpm"])
         return out
 
     init_snap = _attach_vo2(cur_state)

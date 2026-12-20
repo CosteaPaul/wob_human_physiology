@@ -88,7 +88,12 @@ model BrooksLactateShuttle()
     bas_upper_back is M_upper_back.VO2_basal;
     bas_arms       is M_arms.VO2_basal;
 
-    B_lactate   is B.lactate;
+    B_lactate       is B.lactate;
+    B_PV_scale      is B.PV_scale;
+    B_RBCV_scale    is B.RBCV_scale;
+    B_BV_dyn        is B.BV_dyn;
+    B_Hb_ratio      is B.Hb_ratio;
+    B_S_pv_exercise is B.S_pv_exercise;
     H_O2_demand is H.O2_demand_norm;
     H_lac_in    is H.blood_lac_in;
     H_lac_mult  is H.heart_lac_mult;
@@ -97,6 +102,7 @@ model BrooksLactateShuttle()
     H_SV_rest_mL  is H.SV_rest_mL;
     H_Q_L_min     is H.Q_L_min;
     H_Q_rest_L_min is H.Q_rest_L_min;
+    H_S_sv_stretch is H.S_sv_stretch;
     H_f_bv        is H.f_bv;
     H_HR_max      is H.HR_max;
     H_HR_max_eff  is H.HR_max_eff;
@@ -115,7 +121,14 @@ model BrooksLactateShuttle()
     H.T_core_C              := T_core_C;
     H.T_skin_C              := T_skin_C;
     H.posture_upright       := posture_upright;
-    H.BV_scale              := BV_scale;
+    var BV_total            := BV_scale * B_BV_dyn;
+    H.BV_scale              := BV_total;
+    B.Q_ex_in               := max(0.0, H_Q_L_min - H_Q_rest_L_min);
+    B.Q_cap_in              := H.Q_cap_L_min;
+    B.posture_upright_in    := posture_upright;
+    B.T_core_in             := T_core_C;
+    B.T_skin_in             := T_skin_C;
+    B.FiO2_mod_in           := FiO2_mod;
     M.T_muscle_C            := T_muscle_C;
     M_legs.T_muscle_C       := T_muscle_C + M_legs_dT_C;
     M_lower_back.T_muscle_C := T_muscle_C + M_lower_back_dT_C;
@@ -174,9 +187,10 @@ model BrooksLactateShuttle()
     var Cap_wb       := water_legs * M_legs_Cap_density + water_lower_back * M_lower_back_Cap_density + water_upper_back * M_upper_back_Cap_density + water_arms * M_arms_Cap_density;
     var T_cap_C      := T_muscle_C + water_legs * M_legs_dT_C + water_lower_back * M_lower_back_dT_C + water_upper_back * M_upper_back_dT_C + water_arms * M_arms_dT_C;
     var f_p50_temp   := 10.0^(k_p50_temp * (T_cap_C - 37.0));
+    var Hb_eff       := Hb_conc * B_Hb_ratio;
     var Q_max_rel    := H_SV_scale * H_f_bv * (H_HR_max_eff / max(1.0, H_HR_max));
     var E_O2_bohr    := 1.0 - ((1.0 - E_O2_max)^((Cap_wb * f_p50_temp) / max(0.25, Q_max_rel)));
-    var VO2_max_fick := (SV_max_base * H_SV_scale * H_f_bv) * H_HR_max_eff * (0.0134 * Hb_conc * SaO2_base) * E_O2_bohr / 1000.0;
+    var VO2_max_fick := (SV_max_base * H_SV_scale * H_f_bv) * H_HR_max_eff * (0.0134 * Hb_eff * SaO2_base) * E_O2_bohr / 1000.0;
 
     // Hemoglobin saturation caps arterial CaO2 gain in hyperoxia (~+10.5% at FiO2_mod=1.25 from
     // full SaO2 + dissolved plasma O2), while hypoxia tracks the steeper oxyhemoglobin slope.
@@ -198,7 +212,7 @@ model BrooksLactateShuttle()
     H_O2_demand       := max(0.0, max(raw_O2_dem, total_VO2_flux) - VO2_rest) / max(0.5, eff_VO2_cap - VO2_rest);
     H.VO2_rest_in     := VO2_rest;
     H.VO2_demand_in   := max(raw_O2_dem, total_VO2_flux);
-    H.CaO2_in         := 13.4 * Hb_conc * SaO2_base * CaO2_fio2_factor;
+    H.CaO2_in         := 13.4 * Hb_eff * SaO2_base * CaO2_fio2_factor;
     H.Cap_eff_in      := Cap_wb * f_p50_temp;
     H.SV_base_mL      := SV_max_base;
     H.leg_pump_drive  := M_legs_u_mech;

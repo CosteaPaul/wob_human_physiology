@@ -69,11 +69,23 @@ model HeartModule()
     HR' = (HR_target - HR) / tau_HR;
     var Q_L_min := HR * SV_mL / 1000.0;
 
-    // 4. Myocardial Lactate Oxidation & Cardiac Work Readout
+    // 4. Slow Acute-Driven Eccentric Ventricular Chamber Remodeling (SV_scale')
+    //    Driven by normalized cardiac output wall strain (Laplace end-diastolic volume
+    //    overload relative to chamber capacity), with pericardial diminishing returns
+    //    (1 / SV_scale^3) and ~90-day half-life remodeling turnover.
+    k_sv_deg_day     = 0.0080; // 1/day: basal myocardial chamber remodeling turnover
+    f_sv_bedrest     = 0.80;   // Zero-load bed-rest ventricular chamber asymptote
+    k_sv_syn_act_day = 0.145;  // Activity-driven diastolic volume-overload synthesis gain
+    var Q_ex_excess  := max(0.0, Q_L_min - Q_rest_L_min);
+    var Q_cap_L_min  := max(8.0, SV_base_mL * max(0.50, SV_scale) * HR_max_eff / 1000.0);
+    var Q_ex_rel     := Q_ex_excess / (0.60 * Q_cap_L_min);
+    var S_sv_stretch := (Q_ex_rel^1.6) * f_bv * f_ortho;
+    SV_scale'         = (k_sv_deg_day * f_sv_bedrest + k_sv_syn_act_day * (S_sv_stretch / (max(0.50, SV_scale)^3.0)) - k_sv_deg_day * SV_scale) / 1440.0;
+
+    // 5. Myocardial Lactate Oxidation & Cardiac Work Readout
     //    Coronary perfusion and myocardial lactate oxidation scale with cardiac output work.
     k_clear            = 0.35;
     c_myo_work_lac     = 1.40;
-    var Q_ex_excess    := max(0.0, Q_L_min - Q_rest_L_min);
     var symp_drive     := Q_ex_excess / (Q_ex_excess + 0.64 * max(1.0, Q_rest_L_min));
     var heart_lac_mult := 1.0 + c_myo_work_lac * symp_drive;
     J_clearance: lactate -> ; k_clear * heart_lac_mult * lactate;

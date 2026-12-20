@@ -35,16 +35,28 @@ HABITUAL_DAILY_STEPS: Tuple[Tuple[float, float, Mapping[str, float], float], ...
 # Zero-excitation bed rest / unloading schedule (24 h/day at 0 W).
 BED_REST_STEPS: Tuple[Tuple[float, float, Mapping[str, float]], ...] = ()
 
-_STRUCTURAL_STATE_KEYS: Tuple[str, ...] = tuple(
-    f"M_{seg}_{pool}_{field}"
-    for seg in SEGMENTS
-    for pool in MUSCLE_POOLS
-    for field in ("V_mito_scale", "A_CSA", "Q_mito", "Q_mito_remodel")
+_STRUCTURAL_STATE_KEYS: Tuple[str, ...] = (
+    *(
+        f"M_{seg}_{pool}_{field}"
+        for seg in SEGMENTS
+        for pool in MUSCLE_POOLS
+        for field in ("V_mito_scale", "A_CSA", "Q_mito", "Q_mito_remodel")
+    ),
+    "B_PV_scale",
+    "B_RBCV_scale",
+    "H_SV_scale",
 )
-_READOUT_EXTRA_KEYS: Tuple[str, ...] = tuple(
-    f"M_{seg}_{field}"
-    for seg in SEGMENTS
-    for field in ("V_mito_total", "CSA_scale", "Vv_mito")
+_READOUT_EXTRA_KEYS: Tuple[str, ...] = (
+    *(
+        f"M_{seg}_{field}"
+        for seg in SEGMENTS
+        for field in ("V_mito_total", "CSA_scale", "Vv_mito")
+    ),
+    "B_BV_dyn",
+    "B_Hb_ratio",
+    "H_SV_mL",
+    "H_SV_rest_mL",
+    "H_HR_rest",
 )
 
 
@@ -115,7 +127,7 @@ def simulate_acute_turnover(
     shares: Mapping[str, float] = _WHOLE_BODY_SHARES,
     days: Optional[float] = None,
     day_protocols: Optional[Sequence[Tuple[float, Sequence[Any]]]] = None,
-    chunk_days: Optional[float] = 7.0,
+    chunk_days: Optional[float] = 3.5,
     initial_state: Optional[Mapping[str, float]] = None,
 ) -> Dict[str, Any]:
     """Drive live muscle structural turnover (V_mito, A_CSA, Q_mito) directly in ``main.ant``.
@@ -262,6 +274,14 @@ def _apply_vo2_state(model, state: Mapping[str, float]) -> None:
         model.Hb_conc = float(state["Hb_conc"])
     if "BV_scale" in state:
         model.BV_scale = float(state["BV_scale"])
+    if "B_PV_scale" in state:
+        model.B_PV_scale = float(state["B_PV_scale"])
+    elif "PV_scale" in state:
+        model.B_PV_scale = float(state["PV_scale"])
+    if "B_RBCV_scale" in state:
+        model.B_RBCV_scale = float(state["B_RBCV_scale"])
+    elif "RBCV_scale" in state:
+        model.B_RBCV_scale = float(state["RBCV_scale"])
     if "posture_upright" in state:
         model.posture_upright = float(state["posture_upright"])
     if "T_skin_C" in state:
@@ -336,7 +356,7 @@ def measure_acute_vo2max(
     keep_keys = [
         "VO2_max_cap", "H_SV_scale", "H_HR_max", "FiO2_mod",
         "UseFickVO2max", "Hb_conc", "SaO2_base", "E_O2_max",
-        "BV_scale", "posture_upright", "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",
+        "BV_scale", "B_PV_scale", "B_RBCV_scale", "posture_upright", "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",
         *(f"M_{s}_dT_C" for s in SEGMENTS),
         *(f"M_{s}_alpha_slow" for s in SEGMENTS),
         *(f"M_{s}_Cap_density" for s in SEGMENTS),
@@ -353,7 +373,8 @@ def measure_acute_vo2max(
 
     cols = [
         "time", "total_VO2_flux", "act_O2_dem", "eff_VO2_cap", "VO2_rest",
-        "sys_O2_sat", "base_O2_sat", "HR", "B_lactate",
+        "sys_O2_sat", "base_O2_sat", "HR", "B_lactate", "H_SV_mL", "H_Q_L_min",
+        "H_HR_rest", "B_PV_scale", "B_RBCV_scale", "B_BV_dyn", "B_Hb_ratio",
     ]
     best: Optional[Dict[str, Any]] = None
     for pw in grid:
@@ -389,6 +410,13 @@ def measure_acute_vo2max(
                 "peak_power_w": float(pw),
                 "hr_peak_bpm": float(sim[idx, 7]),
                 "blood_lactate_mM": float(sim[idx, 8]),
+                "sv_max_ml": float(sim[idx, 9]),
+                "q_max_l_min": float(sim[idx, 10]),
+                "hr_rest_bpm": float(sim[idx, 11]),
+                "pv_scale": float(sim[idx, 12]),
+                "rbcv_scale": float(sim[idx, 13]),
+                "bv_dyn": float(sim[idx, 14]),
+                "hb_ratio": float(sim[idx, 15]),
             }
 
     # Restore model state cleanly
@@ -402,7 +430,7 @@ def measure_acute_vo2max(
 def load_session_model(extra_outputs: Sequence[str] = (), *, energy_budget: bool = False):
     """Add CVODE quadratures only to the session runner, not to acute MC or MuJoCo."""
     signals = (
-        "total_VO2_flux", "HR",
+        "total_VO2_flux", "HR", "H_S_sv_stretch", "B_S_pv_exercise",
         *(f"M_{seg}_{pool}_{signal}"
           for seg in SEGMENTS for pool in MUSCLE_POOLS
           for signal in ("S_cell_biogen", "S_cell_q_remodel", "J_ROS_excess",

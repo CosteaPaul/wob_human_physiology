@@ -59,7 +59,7 @@ model AdaptationPool()
     // yielding emergent diminishing returns without a hardcoded ceiling.
     // Direct biogenesis already includes mitochondrial buffering and antioxidant effects.
     var biogen_dose = 0.0;
-    var S_AMPK := (u_aerobic * aero_drive / (max(0.5, V_mito_norm)^gamma_mito_dim) + biogen_dose) * sys_eff;
+    var S_AMPK := biogen_dose * sys_eff;
     var S_mTOR := ((u_resist * sets_eff * neural_gate * sys_eff) / (max(0.5, A_CSA)^gamma_csa_dim)) / (1.0 + k_interf * S_AMPK);
 
     V_mito' = k_mito_syn * V_mito_basal * S_AMPK - k_mito_decay * (V_mito - V_mito_basal) - k_ot_mito_cat * overtrain * smooth_pos(V_mito - f_cat_floor * V_mito_basal, 0.02);
@@ -187,19 +187,18 @@ model AdaptationMuscleModule()
 
     var dur_eff    := active_mod * freq_norm * sat_unit(sess_dur_norm, Km_dur_periph);
     var int_factor := aero_RelInt^int_exp_ampk;
-    var direct = 0.0;
     var remodel_dose = 0.0;
     var damage_dose = 0.0;
     var force_dose = 0.0;
-    var aero_drive := (1.0 - direct) * dur_eff * int_factor * ros_signal_eff;
+    var aero_drive := biogen_drive;
     var sets_eff   := max(0.0, resist_sets) / ((1.0 + (max(0.0, resist_sets) / S_sets_max)^4)^0.25);
 
-    var muscle_aero_drive := ((1.0 - direct) * aero_activation * dur_eff * int_factor + biogen_drive) * sys_eff;
+    var muscle_aero_drive := biogen_drive * sys_eff;
     Cap_ratio' = k_cap_syn * (muscle_aero_drive / (max(0.5, Cap_ratio)^1.35)) - k_cap_decay * (Cap_ratio - 1.0);
 
     // Local intramuscular ETC ROS leak above Critical Power vs mitochondrial scavenging
-    var ros_excess     := (1.0 - direct) * net_ros + damage_dose;
-    var ros_hormetic   := ((1.0 - direct) * active_mod * sat_unit(ros_local_flux, Km_ros_hormetic) * ros_signal_eff + remodel_dose) * sys_eff;
+    var ros_excess     := damage_dose;
+    var ros_hormetic   := remodel_dose * sys_eff;
     var q_remodel_head := smooth_pos(Q_mito_ceil - (Q_mito_basal + Q_mito_remodel), 0.02);
     Q_mito_remodel'     = k_q_remodel_syn * ros_hormetic * q_remodel_head - k_q_remodel_dec * Q_mito_remodel;
     var Q_mito_target  := Q_mito_basal + Q_mito_remodel;
@@ -217,7 +216,7 @@ model AdaptationMuscleModule()
     gamma_neural_gate  = 4.00;
     k_ot_neural_cat    = 0.012;
 
-    var S_neural_aero := k_aero_neural * ((1.0 - direct) * neural_activation * dur_eff * int_factor + force_dose);
+    var S_neural_aero := k_aero_neural * force_dose;
     var S_neural      := (S_neural_res / (1.0 + k_interf_neural * aero_drive) + S_neural_aero / (1.0 + 2.0 * S_neural_res)) * sys_eff;
     Neural_drive' = k_neural_syn * (S_neural / (max(0.75, Neural_drive)^gamma_neural_dim)) - k_neural_decay * (Neural_drive - Neural_drive_basal) - k_ot_neural_cat * overtrain * smooth_pos(Neural_drive - 0.80 * Neural_drive_basal, 0.02);
 
@@ -410,18 +409,16 @@ model AthleteAdaptationModel()
 
     var Body_AeroCap   := legs_w_mass * legs_StructAeroCap + lower_back_w_mass * lower_back_StructAeroCap + upper_back_w_mass * upper_back_StructAeroCap + arms_w_mass * arms_StructAeroCap;
     var SusMS_ceiling  := SusMS_ceil_untrained + k_SusMS_train * max(0.0, 0.5 * (VO2_max_scale + Body_AeroCap) - 1.0);
-    var direct_session = 0.0;
-    M_legs.direct := direct_session; M_lower_back.direct := direct_session;
-    M_upper_back.direct := direct_session; M_arms.direct := direct_session;
     var work_o2_l_day = 0.0;
     var recovery_o2_l_day = 0.0;
     var hr_reserve_dose = 0.0;
+    var sv_stretch_dose = 0.0;
     kcal_per_l_o2 = 4.86;  // Mixed fuel caloric equivalent; not substrate-resolved
-    var aero_work_kcal := (1.0 - direct_session) * raw_freq_day * (max(0.0, session_min) / 1440.0) * P_total * kcal_per_W_day + work_o2_l_day * kcal_per_l_o2;
+    var aero_work_kcal := work_o2_l_day * kcal_per_l_o2;
     var E_aero_work    := aero_work_kcal / max(500.0, BMR_kcal_day);
     var active_RelInt  := (max(0.0, P_legs) * legs_RelInt + max(0.0, P_lower_back) * lower_back_RelInt + max(0.0, P_upper_back) * upper_back_RelInt + max(0.0, P_arms) * arms_RelInt) / max(1.0, P_total);
     var body_o2_share  := min(1.0, u_heart / max(0.05, active_RelInt));
-    var E_aero_repair  := (1.0 - direct_session) * c_aero_repair_bmr * body_o2_share * dur_norm_global * (active_RelInt^2.6) / max(0.70, Body_AeroCap^1.10) + recovery_o2_l_day * kcal_per_l_o2 / max(500.0, BMR_kcal_day);
+    var E_aero_repair  := recovery_o2_l_day * kcal_per_l_o2 / max(500.0, BMR_kcal_day);
     var E_resist_cost  := c_resist_work_bmr * (legs_w_mass * ((resist_load_legs * resist_sets_legs)^2.0) + lower_back_w_mass * ((resist_load_lower_back * resist_sets_lower_back)^2.0) + upper_back_w_mass * ((resist_load_upper_back * resist_sets_upper_back)^2.0) + arms_w_mass * ((resist_load_arms * resist_sets_arms)^2.0));
 
     var E_exercise             := E_aero_work + E_aero_repair + E_resist_cost;
@@ -451,7 +448,7 @@ model AthleteAdaptationModel()
     var Active_GlycoFlux := legs_w_mass * legs_GlycoFlux + lower_back_w_mass * lower_back_GlycoFlux + upper_back_w_mass * upper_back_GlycoFlux + arms_w_mass * arms_GlycoFlux;
     // Fractional glycolytic capacity is a substrate demand proxy, not grams of glycogen.
     var glycolytic_dose = 0.0;
-    var glyc_burn := c_cho_fast * ((1.0 - direct_session) * dur_norm_global * Active_GlycoFlux + glycolytic_dose);
+    var glyc_burn := c_cho_fast * glycolytic_dose;
     Glycogen'             = k_glyc_refill * (1.0 - Glycogen) - glyc_burn * Glycogen;
 
     var body_ros_excess    := legs_w_mass * legs_ros_excess + lower_back_w_mass * lower_back_ros_excess + upper_back_w_mass * upper_back_ros_excess + arms_w_mass * arms_ros_excess;
@@ -494,13 +491,12 @@ model AthleteAdaptationModel()
     k_vo2_decay     = 0.0032;
     k_ot_vo2_cat    = 0.062;
 
+    k_sv_stretch_adapt = 0.55;
     var active_u_cell        := (max(0.0, P_legs) * legs_u_cell + max(0.0, P_lower_back) * lower_back_u_cell + max(0.0, P_upper_back) * upper_back_u_cell + max(0.0, P_arms) * arms_u_cell) / max(1.0, P_total);
     var u_heart_clamped      := min(1.10, u_heart);
     var dur_eff_central      := freq_norm_global * sat_unit(sess_dur_global, Km_dur_central);
-    var submax_central_drive := (1.0 - direct_session) * dur_eff_central * (u_heart_clamped^int_exp_central) + hr_reserve_dose;
-    var u_severe_pool        := smooth_pos((min(1.15, active_u_cell) - theta_cp) / max(0.05, 1.0 - theta_cp), eps_smooth);
-    var dur_eff_stretch      := freq_norm_global * (sess_dur_global^2) / (Km_dur_stretch^2 + sess_dur_global^2);
-    var central_raw_drive    := (submax_central_drive + (1.0 - direct_session) * body_o2_share * (k_vo2_stretch / k_vo2_syn) * dur_eff_stretch * (u_severe_pool^2)) * Systemic_Adaptation_Eff;
+    var submax_central_drive := hr_reserve_dose + k_sv_stretch_adapt * sv_stretch_dose;
+    var central_raw_drive    := submax_central_drive * Systemic_Adaptation_Eff;
     VO2_max_scale' = k_vo2_syn * (central_raw_drive / (max(0.5, VO2_max_scale)^gamma_vo2_dim)) - k_vo2_decay * (VO2_max_scale - VO2_max_basal) - k_ot_vo2_cat * Catabolic_Penalty * smooth_pos(VO2_max_scale - 0.80 * VO2_max_basal, eps_smooth);
 
     SV_scale       = 1.0;

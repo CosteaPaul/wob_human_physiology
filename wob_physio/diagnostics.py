@@ -113,16 +113,13 @@ def diagnostic_battery(cohort: str = "recreationally_active", modality: str = "c
 
     keys = ["legs_Q_mito", "legs_ros_excess", "M_legs_ros_hormetic",
             "Overtraining_load", "VO2_max_scale", "P_legs"]
-    days = []
-    for direct in (False, True):
-        phase = TrainingPhase(modality=modality, weeks=1, aerobic_sessions_per_week=4,
-                              aerobic_intensity=0.65, progressive_overload=False,
-                              direct_session=direct,
-                              power_watts=reference * 0.65 if reference_watts is not None else None)
-        run = simulate_training_program(TrainingProgram("fixed", [phase]), r_adapt=slow,
-                                        cohort=cohort, tracked_keys=keys, steps_per_day=1)
-        days.append(pd.DataFrame(run["trajectory"]).assign(day=run["time_days"], direct=direct))
-    return pd.DataFrame(summaries), pd.concat(days, ignore_index=True)
+    phase = TrainingPhase(modality=modality, weeks=1, aerobic_sessions_per_week=4,
+                          aerobic_intensity=0.65, progressive_overload=False,
+                          power_watts=reference * 0.65 if reference_watts is not None else None)
+    run = simulate_training_program(TrainingProgram("fixed", [phase]), r_adapt=slow,
+                                    cohort=cohort, tracked_keys=keys, steps_per_day=1)
+    days = pd.DataFrame(run["trajectory"]).assign(day=run["time_days"])
+    return pd.DataFrame(summaries), days
 
 
 if __name__ == "__main__":

@@ -8,4 +8,45 @@ model BloodstreamModule()
     // Obligate basal glycolytic lactate release from mitochondria-free erythrocytes and non-muscle tissues
     k_basal_lac = 0.32;
     J_basal_lac: -> lactate; k_basal_lac;
+
+    // Conserved two-compartment circulating blood volume:
+    //   - Plasma volume (PV_scale, fast ~5-day turnover) expands via exercise cardiovascular
+    //     filtration, catecholamine/lactate osmotic strain, and thermal aldosterone drive,
+    //     and contracts under supine/head-down-tilt atrial stretch (Henry-Gauer reflex).
+    //   - Red blood cell volume / hemoglobin mass (RBCV_scale, slow ~35-day turnover) is
+    //     regulated by the renal critmeter sensing hemodilution (1 - Hb_ratio) and hypoxia.
+    f_pv0      = 0.58;   // Baseline plasma volume fraction (1 - f_pv0 = 0.42 hematocrit)
+    PV_scale   = 1.0;    // Plasma volume relative to normovolemic upright baseline
+    RBCV_scale = 1.0;    // Total red blood cell mass relative to normovolemic baseline
+
+    var Q_ex_in            = 0.0;  // Excess cardiac output above resting baseline (L/min)
+    var Q_cap_in           = 20.0; // Structural maximal cardiac output capacity (L/min)
+    var posture_upright_in = 0.65; // Sine of torso tilt angle (-0.10 HDT, 0 supine, 0.65 seated, 1 standing)
+    var T_core_in          = 37.0; // Core body temperature (deg C)
+    var T_skin_in          = 33.0; // Mean skin temperature (deg C)
+    var FiO2_mod_in        = 1.0;  // Inspired oxygen fraction relative to sea-level normoxia
+
+    var BV_dyn   := f_pv0 * PV_scale + (1.0 - f_pv0) * RBCV_scale;
+    var Hb_ratio := RBCV_scale / max(0.50, BV_dyn);
+
+    // Acute plasma-volume expansion signal (relative cardiovascular filtration +
+    // lactate catecholamine/osmotic strain + thermal aldosterone drive)
+    var q_drive       := (max(0.0, Q_ex_in) / max(5.0, 0.55 * Q_cap_in))^1.8;
+    var lac_excess    := max(0.0, lactate - 1.0);
+    var lac_drive     := 1.50 * (lac_excess / (2.5 + lac_excess));
+    var therm_drive   := 1.10 * (max(0.0, T_core_in - 37.0) + 0.35 * max(0.0, T_skin_in - 33.0));
+    var S_pv_exercise := q_drive + lac_drive + therm_drive;
+
+    // Henry-Gauer orthostatic plasma-volume equilibrium (~-14% supine, ~-16% head-down tilt);
+    // slight habitual offset (0.985 upright) so habitual daily walking holds PV_scale = 1.00.
+    var f_ortho_pv := 0.985 - 0.14 * max(0.0, 0.65 - posture_upright_in) / 0.65;
+
+    k_pv_syn_day   = 0.26;  // 1/day: plasma volume synthesis gain during acute cardiovascular/osmotic/thermal strain
+    k_pv_deg_day   = 0.140; // 1/day: plasma volume decay rate (half-life ~5.0 days)
+    k_rbc_crit_day = 0.140; // 1/day: renal critmeter erythropoietic gain
+    k_rbc_deg_day  = 0.018; // 1/day: erythrocyte mass decay rate (~120-day lifespan)
+
+    var S_epo   := (1.0 - Hb_ratio) + 0.80 * max(0.0, 1.0 - FiO2_mod_in);
+    PV_scale'    = (k_pv_syn_day * (S_pv_exercise / (max(0.50, PV_scale)^3.5)) - k_pv_deg_day * (PV_scale - f_ortho_pv)) / 1440.0;
+    RBCV_scale'  = (k_rbc_crit_day * S_epo - k_rbc_deg_day * (RBCV_scale - 1.0)) / 1440.0;
 end

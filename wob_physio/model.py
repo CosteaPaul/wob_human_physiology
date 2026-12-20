@@ -113,7 +113,19 @@ def _install_safe_setattr(r) -> None:
                     pass
             orig_setattr(self, name, value)
 
+        orig_getattr = getattr(cls, "__getattr__", None)
+
+        def _safe_getattr(self, name):
+            if not name.startswith("_") and name not in ("this", "model"):
+                model = object.__getattribute__(self, "model") if hasattr(cls, "model") else None
+                if model is not None and hasattr(model, name):
+                    return getattr(model, name)
+            if orig_getattr is not None:
+                return orig_getattr(self, name)
+            raise AttributeError(f"'{type(self).__name__}' object has no attribute '{name}'")
+
         cls.__setattr__ = _safe_setattr
+        cls.__getattr__ = _safe_getattr
         cls._safe_setattr_installed = True
 
 
