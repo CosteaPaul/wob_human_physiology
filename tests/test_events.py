@@ -6,6 +6,7 @@ import pytest
 from wob_physio.events import (
     EventSchedule,
     PowerEvent,
+    RepeatingEvent,
     compile_event_model,
     simulate_event_schedule,
     simulate_event_schedule_mc,
@@ -132,3 +133,29 @@ def test_structural_prior_draws_populated_and_widens_spread():
         assert len(vals) == 12
     assert mc_full["mc_fold_ci"]["H_SV_scale"]["std"] > 0.0
     assert mc_full["mc_fold_ci"]["H_SV_scale"]["std"] >= mc_base["mc_fold_ci"]["H_SV_scale"]["std"]
+
+
+def test_repeating_event_matches_unrolled_events():
+    unrolled = EventSchedule(
+        duration_min=7.0 * 1440.0,
+        events=(
+            PowerEvent(60.0, {"legs": 120.0}),
+            PowerEvent(120.0, {"legs": 0.0}),
+            PowerEvent(2580.0, {"legs": 120.0}),
+            PowerEvent(2640.0, {"legs": 0.0}),
+            PowerEvent(5100.0, {"legs": 120.0}),
+            PowerEvent(5160.0, {"legs": 0.0}),
+        ),
+    )
+    compact = EventSchedule(
+        duration_min=7.0 * 1440.0,
+        events=(),
+        repeating_events=(
+            RepeatingEvent(60.0, 2520.0, 3, {"legs": 120.0}),
+            RepeatingEvent(120.0, 2520.0, 3, {"legs": 0.0}),
+        ),
+    )
+    res_u = simulate_event_schedule(unrolled)
+    res_c = simulate_event_schedule(compact)
+    for k in ("M_legs_Slow_V_mito_scale", "M_legs_Fast_V_mito_scale", "B_PV_scale", "B_RBCV_scale", "H_SV_scale"):
+        assert res_c["final_state"][k] == pytest.approx(res_u["final_state"][k], rel=1e-3)

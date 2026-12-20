@@ -155,12 +155,41 @@ class PowerEvent:
 
 
 @dataclass(frozen=True)
+class RepeatingEvent:
+    """Periodic power transition baked into 1 SBML timer event instead of N copies.
+
+    At each trigger ``time >= next_t`` (while ``remaining > 0``), assigns ``powers``
+    and advances ``next_t = next_t + period_min`` (and decrements ``remaining``).
+    Keeps LLVM compile time O(1) even for 6–12 month daily schedules.
+    """
+
+    first_time_min: float
+    period_min: float
+    count: int
+    powers: Dict[str, float] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not np.isfinite(self.first_time_min) or self.first_time_min < 0.0:
+            raise ValueError(f"RepeatingEvent.first_time_min must be finite and >= 0, got {self.first_time_min}")
+        if not np.isfinite(self.period_min) or self.period_min <= 0.0:
+            raise ValueError(f"RepeatingEvent.period_min must be positive, got {self.period_min}")
+        if type(self.count) is not int or self.count < 1:
+            raise ValueError(f"RepeatingEvent.count must be an integer >= 1, got {self.count}")
+        for seg, val in self.powers.items():
+            if seg not in SEGMENTS:
+                raise ValueError(f"Unknown segment {seg!r}; expected one of {SEGMENTS}")
+            if not np.isfinite(val) or val < 0.0:
+                raise ValueError(f"Power for segment {seg!r} must be finite and >= 0, got {val}")
+
+
+@dataclass(frozen=True)
 class EventSchedule:
-    """Time-ordered sequence of ``PowerEvent`` transitions over ``[0, duration_min]``."""
+    """Time-ordered sequence of ``PowerEvent`` and ``RepeatingEvent`` transitions over ``[0, duration_min]``."""
 
     duration_min: float
     events: Tuple[PowerEvent, ...]
     name: str = "Event Schedule"
+    repeating_events: Tuple[RepeatingEvent, ...] = ()
 
     def __post_init__(self) -> None:
         if not np.isfinite(self.duration_min) or self.duration_min <= 0.0:
@@ -173,14 +202,19 @@ class EventSchedule:
         return self.duration_min / 1440.0
 
     def to_transitions(self) -> List[Tuple[float, Dict[str, float]]]:
-        """Return merged, sorted ``(time_min, full_segment_powers)`` transitions."""
+        """Return merged, sorted ``(time_min, full_segment_powers)`` transitions (expanding repeating timers)."""
         by_time: Dict[float, Dict[str, float]] = {}
         for ev in self.events:
             t_key = round(float(ev.time_min), 6)
             if t_key >= self.duration_min:
                 continue
-            full = {seg: float(ev.powers.get(seg, 0.0)) for seg in SEGMENTS}
-            by_time[t_key] = full
+            by_time[t_key] = {seg: float(ev.powers.get(seg, 0.0)) for seg in SEGMENTS}
+        for rev in self.repeating_events:
+            for k in range(rev.count):
+                t_key = round(float(rev.first_time_min) + k * float(rev.period_min), 6)
+                if t_key >= self.duration_min:
+                    break
+                by_time[t_key] = {seg: float(rev.powers.get(seg, 0.0)) for seg in SEGMENTS}
         return sorted(by_time.items(), key=lambda item: item[0])
 
     @classmethod
@@ -204,6 +238,7 @@ class EventSchedule:
         from wob_physio.session import _WHOLE_BODY_SHARES
 
         events: List[PowerEvent] = []
+        repeating: List[RepeatingEvent] = []
         t_cur = float(lead_in_min)
         zero = {seg: 0.0 for seg in SEGMENTS}
         hab_powers = {seg: _HABITUAL_DAY_POWER_W * float(_WHOLE_BODY_SHARES[seg]) for seg in SEGMENTS}
@@ -242,9 +277,9 @@ class EventSchedule:
 
                 n_sessions = max(1, int(round(a_swk * float(ph.weeks))))
                 period_min = phase_min / n_sessions
-                for s_idx in range(n_sessions):
-                    t_s = t_cur + s_idx * period_min
-                    if ph.work_sec is not None and ph.reps is not None:
+                if ph.work_sec is not None and ph.reps is not None:
+                    for s_idx in range(n_sessions):
+                        t_s = t_cur + s_idx * period_min
                         steps = ph.session_steps(pw)
                         t_step = t_s
                         for st in steps:
@@ -259,27 +294,60 @@ class EventSchedule:
                         t_end_s = min(t_step, t_cur + phase_min)
                         events.append(PowerEvent(t_end_s, dict(zero)))
                         busy_windows.append((t_s - 30.0, t_end_s + 60.0))
+                else:
+                    # Compact repeating timer: 2 SBML events total regardless of n_sessions!
+                    if a_dur < period_min:
+                        repeating.append(RepeatingEvent(t_cur, period_min, n_sessions, dict(work_powers)))
+                        repeating.append(RepeatingEvent(t_cur + a_dur, period_min, n_sessions, dict(zero)))
                     else:
-                        t_end_s = min(t_s + a_dur, t_cur + phase_min)
-                        events.append(PowerEvent(t_s, dict(work_powers)))
-                        events.append(PowerEvent(t_end_s, dict(zero)))
-                        busy_windows.append((t_s - 30.0, t_end_s + 60.0))
+                        events.append(PowerEvent(t_cur, dict(work_powers)))
+                        events.append(PowerEvent(t_cur + phase_min, dict(zero)))
+                    for s_idx in range(n_sessions):
+                        t_s = t_cur + s_idx * period_min
+                        busy_windows.append((t_s - 30.0, min(t_s + a_dur, t_cur + phase_min) + 60.0))
 
             if habitual_daily and not is_bed_rest:
                 n_days = int(phase_min // 1440.0)
-                for d_idx in range(n_days):
-                    h_start = t_cur + d_idx * 1440.0 + _HABITUAL_DAY_OFFSET_MIN
-                    h_end = h_start + _HABITUAL_DAY_MIN
-                    if h_end >= t_cur + phase_min:
-                        continue
-                    if any(not (h_end <= b0 or h_start >= b1) for b0, b1 in busy_windows):
-                        continue
-                    events.append(PowerEvent(h_start, dict(hab_powers)))
-                    events.append(PowerEvent(h_end, dict(zero)))
+                if not is_active and n_days >= 1:
+                    # Uniform daily walking across rest phase -> 2 repeating timer events total!
+                    repeating.append(RepeatingEvent(t_cur + _HABITUAL_DAY_OFFSET_MIN, 1440.0, n_days, dict(hab_powers)))
+                    repeating.append(RepeatingEvent(t_cur + _HABITUAL_DAY_OFFSET_MIN + _HABITUAL_DAY_MIN, 1440.0, n_days, dict(zero)))
+                else:
+                    # Collect contiguous non-overlapping habitual days as runs of repeating timers
+                    free_days: List[int] = []
+                    for d_idx in range(n_days):
+                        h_start = t_cur + d_idx * 1440.0 + _HABITUAL_DAY_OFFSET_MIN
+                        h_end = h_start + _HABITUAL_DAY_MIN
+                        if h_end >= t_cur + phase_min:
+                            continue
+                        if any(not (h_end <= b0 or h_start >= b1) for b0, b1 in busy_windows):
+                            continue
+                        free_days.append(d_idx)
+                    if free_days:
+                        run_start = run_prev = free_days[0]
+                        for d_idx in free_days[1:] + [None]:
+                            if d_idx is not None and d_idx == run_prev + 1:
+                                run_prev = d_idx
+                                continue
+                            run_len = run_prev - run_start + 1
+                            hs = t_cur + run_start * 1440.0 + _HABITUAL_DAY_OFFSET_MIN
+                            if run_len >= 2:
+                                repeating.append(RepeatingEvent(hs, 1440.0, run_len, dict(hab_powers)))
+                                repeating.append(RepeatingEvent(hs + _HABITUAL_DAY_MIN, 1440.0, run_len, dict(zero)))
+                            else:
+                                events.append(PowerEvent(hs, dict(hab_powers)))
+                                events.append(PowerEvent(hs + _HABITUAL_DAY_MIN, dict(zero)))
+                            if d_idx is not None:
+                                run_start = run_prev = d_idx
 
             t_cur += phase_min
 
-        return cls(duration_min=t_cur, events=tuple(events), name=str(getattr(program, "name", "Training Program")))
+        return cls(
+            duration_min=t_cur,
+            events=tuple(events),
+            repeating_events=tuple(repeating),
+            name=str(getattr(program, "name", "Training Program")),
+        )
 
 
 def compile_event_model(
@@ -290,19 +358,51 @@ def compile_event_model(
     max_steps: int = 200_000,
     use_fick: bool = True,
 ):
-    """Build a RoadRunner ``main.ant`` instance with ``schedule`` compiled into SBML Events."""
+    """Build a RoadRunner ``main.ant`` instance with ``schedule`` compiled into SBML Events.
+
+    ``RepeatingEvent`` entries compile into compact self-rescheduling SBML timer events
+    (keeping LLVM compile time O(1) per phase), while one-off ``PowerEvent`` entries compile
+    directly as single triggers.
+    """
     r = load_global_model()
     r["UseSegmentPowers"] = 1.0
     r["UseFickVO2max"] = 1.0 if use_fick else 0.0
-    transitions = schedule.to_transitions()
-    last_idx = len(transitions) - 1
-    for i, (t_ev, powers) in enumerate(transitions):
-        eid = f"ev_{i}"
-        r.addEvent(eid, True, f"time >= {t_ev:.6f}", False)
-        seg_items = [(seg, float(powers.get(seg, 0.0))) for seg in SEGMENTS]
-        for j, (seg, val) in enumerate(seg_items):
-            regen = (i == last_idx) and (j == len(seg_items) - 1)
-            r.addEventAssignment(eid, f"P_{seg}", f"{val:.6f}", regen)
+
+    # Deduplicate one-off events by timestamp
+    by_time: Dict[float, Dict[str, float]] = {}
+    for ev in schedule.events:
+        t_key = round(float(ev.time_min), 6)
+        if t_key < schedule.duration_min:
+            by_time[t_key] = {seg: float(ev.powers.get(seg, 0.0)) for seg in SEGMENTS}
+    one_offs = sorted(by_time.items(), key=lambda item: item[0])
+    repeats = [rev for rev in schedule.repeating_events if rev.first_time_min < schedule.duration_min]
+
+    total_ops = len(one_offs) + len(repeats)
+    if total_ops > 0:
+        op_idx = 0
+        for i, rev in enumerate(repeats):
+            op_idx += 1
+            is_last_op = op_idx == total_ops
+            t_param = f"__ev_t_{i}"
+            c_param = f"__ev_rem_{i}"
+            eid = f"rev_{i}"
+            r.addParameter(t_param, float(rev.first_time_min), False)
+            r.addParameter(c_param, float(rev.count), False)
+            r.addEvent(eid, True, f"(time >= {t_param}) && ({c_param} > 0.5)", False)
+            for seg in SEGMENTS:
+                r.addEventAssignment(eid, f"P_{seg}", f"{float(rev.powers.get(seg, 0.0)):.6f}", False)
+            r.addEventAssignment(eid, t_param, f"{t_param} + {float(rev.period_min):.6f}", False)
+            r.addEventAssignment(eid, c_param, f"{c_param} - 1.0", is_last_op)
+
+        for i, (t_ev, powers) in enumerate(one_offs):
+            op_idx += 1
+            is_last_op = op_idx == total_ops
+            eid = f"ev_{i}"
+            r.addEvent(eid, True, f"time >= {t_ev:.6f}", False)
+            seg_items = [(seg, float(powers.get(seg, 0.0))) for seg in SEGMENTS]
+            for j, (seg, val) in enumerate(seg_items):
+                regen = is_last_op and (j == len(seg_items) - 1)
+                r.addEventAssignment(eid, f"P_{seg}", f"{val:.6f}", regen)
 
     r.setIntegrator("cvode")
     ig = r.getIntegrator()
