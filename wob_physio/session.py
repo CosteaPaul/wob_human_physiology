@@ -442,6 +442,79 @@ def measure_acute_vo2max(
     return best
 
 
+def measure_sustainable_power(
+    *,
+    model=None,
+    shares: Mapping[str, float] = _WHOLE_BODY_SHARES,
+    state: Optional[Mapping[str, float]] = None,
+    duration_min: float = 30.0,
+    target_lactate_mM: float = 4.0,
+    use_fick: bool = True,
+    n_iter: int = 9,
+) -> Dict[str, Any]:
+    """Emergent 30-min maintained aerobic power (4 mM blood lactate crossing) on ``main.ant``.
+
+    Bisects constant ergometer power ``P`` over ``duration_min`` to find the highest steady
+    workload whose blood lactate ``B_lactate`` remains ``<= target_lactate_mM``. Unlike
+    central-delivery-limited ``VO2max``, sustained power responds strongly to peripheral
+    mitochondrial density (``Vv_mito_pct``) via reduced cytosolic ``[ADP]``/``[Pi]`` and
+    glycolytic overflow.
+    """
+    r = load_global_model() if model is None else model
+    r.resetAll()
+    r["UseFickVO2max"] = 1.0 if use_fick else 0.0
+    if state:
+        _apply_vo2_state(r, state)
+
+    keep_keys = [
+        "VO2_max_cap", "H_SV_scale", "H_HR_max", "FiO2_mod",
+        "UseFickVO2max", "Hb_conc", "SaO2_base", "E_O2_max",
+        "BV_scale", "B_PV_scale", "B_RBCV_scale", "posture_upright",
+        "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",
+        *(f"M_{s}_dT_C" for s in SEGMENTS),
+        *(f"M_{s}_alpha_slow" for s in SEGMENTS),
+        *(f"M_{s}_Cap_per_fiber" for s in SEGMENTS),
+        *(f"M_{s}_{p}_{f}" for s in SEGMENTS for p in MUSCLE_POOLS
+          for f in ("V_mito_um2", "Fiber_CSA_um2", "Q_mito", "shortening_fraction")),
+    ]
+    snap = {k: float(r[k]) for k in keep_keys}
+    eff_max = sum(float(r[f"M_{s}_EffectiveMaxPower"]) for s in SEGMENTS)
+
+    lo = 0.10 * eff_max
+    hi = 0.95 * eff_max
+    cols = ["time", "B_lactate", "total_VO2_flux", "HR"]
+    last_ok = (lo, 1.0, 0.3, 60.0)
+
+    for _ in range(n_iter):
+        mid = 0.5 * (lo + hi)
+        r.reset()
+        for k, v in snap.items():
+            r[k] = v
+        _set_segment_powers(r, mid, shares)
+        r.timeCourseSelections = cols
+        sim = np.asarray(r.simulate(0.0, float(duration_min), 3), dtype=float)
+        lac = float(sim[-1, 1])
+        vo2 = float(sim[-1, 2])
+        hr = float(sim[-1, 3])
+        if lac <= target_lactate_mM:
+            lo = mid
+            last_ok = (mid, lac, vo2, hr)
+        else:
+            hi = mid
+
+    r.reset()
+    for k, v in snap.items():
+        r[k] = v
+    return {
+        "sustainable_power_w": float(last_ok[0]),
+        "blood_lactate_mM": float(last_ok[1]),
+        "vo2_l_min": float(last_ok[2]),
+        "hr_bpm": float(last_ok[3]),
+        "duration_min": float(duration_min),
+        "target_lactate_mM": float(target_lactate_mM),
+    }
+
+
 def load_session_model(extra_outputs: Sequence[str] = (), *, energy_budget: bool = False):
     """Add CVODE quadratures only to the session runner, not to acute MC or MuJoCo."""
     signals = (

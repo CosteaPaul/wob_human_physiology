@@ -37,6 +37,7 @@ from wob_physio.session import (
     integrate_session,
     load_session_model,
     measure_acute_vo2max,
+    measure_sustainable_power,
     simulate_acute_turnover,
 )
 from wob_physio.planner import (
@@ -131,6 +132,7 @@ __all__ = [
     "load_model_priors",
     "load_session_model",
     "measure_acute_vo2max",
+    "measure_sustainable_power",
     "pit_ks_test",
     "pool_observations",
     "replan_next_week_from_feedback",

@@ -637,6 +637,7 @@ def simulate_training_events(
     reference_power_w: Optional[float] = None,
     habitual_daily: bool = True,
     measure_vo2max: bool = False,
+    measure_sustained_power: bool = False,
     vo2_modality: str = "cycling",
     rtol: float = 1e-4,
     atol: float = 1e-7,
@@ -667,25 +668,40 @@ def simulate_training_events(
         use_fick=use_fick,
         readouts=readouts,
     )
-    if measure_vo2max:
-        from wob_physio.session import measure_acute_vo2max
+    if measure_vo2max or measure_sustained_power:
+        from wob_physio.session import measure_acute_vo2max, measure_sustainable_power
         from wob_physio.training import MODALITY_SHARES
 
         shares = MODALITY_SHARES.get(vo2_modality, MODALITY_SHARES["cycling"])
-        m_vo2 = load_global_model()
-        base_vo2 = float(
-            measure_acute_vo2max(model=m_vo2, shares=shares, state=res["initial_state"], use_fick=use_fick)["vo2_max_l_min"]
-        )
-        fin_vo2 = float(
-            measure_acute_vo2max(model=m_vo2, shares=shares, state=res["final_state"], use_fick=use_fick)["vo2_max_l_min"]
-        )
-        res["initial_state"]["VO2_max_cap"] = base_vo2
-        res["final_state"]["VO2_max_cap"] = fin_vo2
-        res["fold_changes"]["VO2_max_cap"] = fin_vo2 / base_vo2 if base_vo2 > 1e-12 else float("nan")
-        for snap in res["phase_snapshots"]:
-            snap["VO2_max_cap"] = float(
-                measure_acute_vo2max(model=m_vo2, shares=shares, state=snap, use_fick=use_fick)["vo2_max_l_min"]
+        m_eval = load_global_model()
+        if measure_vo2max:
+            base_vo2 = float(
+                measure_acute_vo2max(model=m_eval, shares=shares, state=res["initial_state"], use_fick=use_fick)["vo2_max_l_min"]
             )
+            fin_vo2 = float(
+                measure_acute_vo2max(model=m_eval, shares=shares, state=res["final_state"], use_fick=use_fick)["vo2_max_l_min"]
+            )
+            res["initial_state"]["VO2_max_cap"] = base_vo2
+            res["final_state"]["VO2_max_cap"] = fin_vo2
+            res["fold_changes"]["VO2_max_cap"] = fin_vo2 / base_vo2 if base_vo2 > 1e-12 else float("nan")
+            for snap in res["phase_snapshots"]:
+                snap["VO2_max_cap"] = float(
+                    measure_acute_vo2max(model=m_eval, shares=shares, state=snap, use_fick=use_fick)["vo2_max_l_min"]
+                )
+        if measure_sustained_power:
+            base_p = float(
+                measure_sustainable_power(model=m_eval, shares=shares, state=res["initial_state"], use_fick=use_fick)["sustainable_power_w"]
+            )
+            fin_p = float(
+                measure_sustainable_power(model=m_eval, shares=shares, state=res["final_state"], use_fick=use_fick)["sustainable_power_w"]
+            )
+            res["initial_state"]["Sustained_Power_W"] = base_p
+            res["final_state"]["Sustained_Power_W"] = fin_p
+            res["fold_changes"]["Sustained_Power_W"] = fin_p / base_p if base_p > 1e-12 else float("nan")
+            for snap in res["phase_snapshots"]:
+                snap["Sustained_Power_W"] = float(
+                    measure_sustainable_power(model=m_eval, shares=shares, state=snap, use_fick=use_fick)["sustainable_power_w"]
+                )
     return res
 
 
