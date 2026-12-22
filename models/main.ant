@@ -169,6 +169,10 @@ model BrooksLactateShuttle()
     var supported_power_W := supported_legs + supported_lower_back + supported_upper_back + supported_arms;
     var oxygen_scale := (1 - UseEnergyBudget) * c_atp_to_vo2 + UseEnergyBudget * muscle_water_L * 0.022414 / ATP_per_O2;
 
+    M_legs_Cap_ratio         is M_legs.Cap_ratio;
+    M_lower_back_Cap_ratio   is M_lower_back.Cap_ratio;
+    M_upper_back_Cap_ratio   is M_upper_back.Cap_ratio;
+    M_arms_Cap_ratio         is M_arms.Cap_ratio;
     M_legs_Cap_density       is M_legs.Cap_density;
     M_lower_back_Cap_density is M_lower_back.Cap_density;
     M_upper_back_Cap_density is M_upper_back.Cap_density;

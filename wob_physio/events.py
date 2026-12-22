@@ -22,7 +22,7 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
         for pool in MUSCLE_POOLS
         for attr in ("V_mito_scale", "A_CSA", "Q_mito")
     ),
-    *(f"M_{seg}_{attr}" for seg in SEGMENTS for attr in ("V_mito_total", "CSA_scale", "Vv_mito", "Cap_density")),
+    *(f"M_{seg}_{attr}" for seg in SEGMENTS for attr in ("V_mito_total", "CSA_scale", "Vv_mito", "Vv_mito_CS", "Cap_ratio", "Cap_density")),
     "B_PV_scale",
     "B_RBCV_scale",
     "B_BV_dyn",
@@ -63,15 +63,20 @@ STRUCTURAL_PARAM_CV: Dict[str, float] = {
     "k_pv_deg_day": 0.15,
     "k_rbc_deg_day": 0.15,
     "alpha_slow": 0.16,
-    "Cap_density": 0.12,
+    "Cap_ratio": 0.12,
     "k_etc_ros": 0.20,
     "k_cell_scav": 0.20,
 }
 
-# Habitual daily ambulatory block matching HABITUAL_DAILY_STEPS total work (2 * 15 min @ 60 W).
+# Habitual daily ambulatory + postural ADL blocks on non-bed-rest days:
+#   30 min @ 60 W whole-body walking + 1.5 min brief daily lifting/stairs (ADL load)
+#   so normal ambulatory life holds A_CSA ~ 1.0 without bed-rest atrophy.
 _HABITUAL_DAY_POWER_W = 60.0
 _HABITUAL_DAY_MIN = 30.0
+_HABITUAL_ADL_LOAD = 0.80
+_HABITUAL_ADL_MIN = 0.35
 _HABITUAL_DAY_OFFSET_MIN = 480.0  # 08:00 local offset within each 24 h day
+_SEG_MAX_POWER_W = {"legs": 216.0, "lower_back": 90.0, "upper_back": 81.0, "arms": 63.0}
 
 
 def _structural_targets(model) -> Dict[str, Tuple[str, ...]]:
@@ -101,7 +106,7 @@ def _structural_targets(model) -> Dict[str, Tuple[str, ...]]:
         )
         if targets:
             out[key] = targets
-    for key in ("alpha_slow", "Cap_density"):
+    for key in ("alpha_slow", "Cap_ratio"):
         targets = tuple(
             f"M_{seg}_{key}"
             for seg in SEGMENTS
@@ -136,16 +141,27 @@ def _turnover_targets(model) -> Dict[str, Tuple[str, ...]]:
     return out
 
 
+_VALID_SCALE_MODES = ("fixed", "aerobic", "strength")
+
+
 @dataclass(frozen=True)
 class PowerEvent:
-    """Instantaneous change in prescribed segment mechanical powers (W) at ``time_min``."""
+    """Instantaneous change in prescribed segment mechanical powers (W) at ``time_min``.
+
+    ``scale_mode`` controls whether non-zero powers are held fixed to baseline (``"fixed"``)
+    or scaled live inside the SBML event as aerobic capacity (``"aerobic"``) or muscle CSA
+    (``"strength"``) adapts (closed-loop progressive overload).
+    """
 
     time_min: float
     powers: Dict[str, float] = field(default_factory=dict)
+    scale_mode: str = "fixed"
 
     def __post_init__(self) -> None:
         if not np.isfinite(self.time_min) or self.time_min < 0.0:
             raise ValueError(f"PowerEvent.time_min must be finite and >= 0, got {self.time_min}")
+        if self.scale_mode not in _VALID_SCALE_MODES:
+            raise ValueError(f"Unknown scale_mode {self.scale_mode!r}; expected one of {_VALID_SCALE_MODES}")
         for seg, val in self.powers.items():
             if seg not in SEGMENTS:
                 raise ValueError(f"Unknown segment {seg!r}; expected one of {SEGMENTS}")
@@ -158,6 +174,7 @@ class RepeatingEvent:
     """Periodic power transition baked into 1 SBML timer event instead of N copies.
 
     At each trigger ``time >= next_t`` (while ``remaining > 0``), assigns ``powers``
+    (optionally scaled live by ``scale_mode`` for closed-loop progressive overload)
     and advances ``next_t = next_t + period_min`` (and decrements ``remaining``).
     Keeps LLVM compile time O(1) even for 6–12 month daily schedules.
     """
@@ -166,6 +183,7 @@ class RepeatingEvent:
     period_min: float
     count: int
     powers: Dict[str, float] = field(default_factory=dict)
+    scale_mode: str = "fixed"
 
     def __post_init__(self) -> None:
         if not np.isfinite(self.first_time_min) or self.first_time_min < 0.0:
@@ -174,6 +192,8 @@ class RepeatingEvent:
             raise ValueError(f"RepeatingEvent.period_min must be positive, got {self.period_min}")
         if type(self.count) is not int or self.count < 1:
             raise ValueError(f"RepeatingEvent.count must be an integer >= 1, got {self.count}")
+        if self.scale_mode not in _VALID_SCALE_MODES:
+            raise ValueError(f"Unknown scale_mode {self.scale_mode!r}; expected one of {_VALID_SCALE_MODES}")
         for seg, val in self.powers.items():
             if seg not in SEGMENTS:
                 raise ValueError(f"Unknown segment {seg!r}; expected one of {SEGMENTS}")
@@ -189,6 +209,7 @@ class EventSchedule:
     events: Tuple[PowerEvent, ...]
     name: str = "Event Schedule"
     repeating_events: Tuple[RepeatingEvent, ...] = ()
+    phase_end_min: Tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
         if not np.isfinite(self.duration_min) or self.duration_min <= 0.0:
@@ -238,9 +259,11 @@ class EventSchedule:
 
         events: List[PowerEvent] = []
         repeating: List[RepeatingEvent] = []
+        phase_ends: List[float] = []
         t_cur = float(lead_in_min)
         zero = {seg: 0.0 for seg in SEGMENTS}
         hab_powers = {seg: _HABITUAL_DAY_POWER_W * float(_WHOLE_BODY_SHARES[seg]) for seg in SEGMENTS}
+        adl_powers = {seg: _HABITUAL_ADL_LOAD * _SEG_MAX_POWER_W[seg] for seg in SEGMENTS}
 
         for ph in program.phases:
             phase_min = float(ph.duration_days) * 1440.0
@@ -255,12 +278,45 @@ class EventSchedule:
             has_power = ph.power_watts is not None and ph.power_watts > 0.0
             a_int = float(ph.aerobic_intensity or 0.0)
             is_active = (has_power or a_int > 0.0) and a_dur > 0.0 and a_swk > 0.0 and share_sum > 0.01
+            r_load = getattr(ph, "resistance_load", None) or {}
+            r_sets = getattr(ph, "resistance_sets_norm", None) or {}
+            has_resist = any(float(r_load.get(seg, 0.0)) > 0.0 and float(r_sets.get(seg, 0.0)) > 0.0 for seg in SEGMENTS)
             is_bed_rest = str(getattr(ph, "modality", "")).lower() == "bed_rest"
 
             busy_windows: List[Tuple[float, float]] = []
 
-            if not is_active:
+            if not is_active and not has_resist:
                 events.append(PowerEvent(t_cur, dict(zero)))
+            elif not is_active and has_resist:
+                # Heavy-resistance sets: 3 sessions/wk of N_sets x 30 s high-tension contractions with 2.5 min rest
+                seg_max_w = {"legs": 216.0, "lower_back": 90.0, "upper_back": 81.0, "arms": 63.0}
+                res_powers = {
+                    seg: float(r_load.get(seg, 0.0)) * seg_max_w[seg]
+                    if float(r_sets.get(seg, 0.0)) > 0.0
+                    else 0.0
+                    for seg in SEGMENTS
+                }
+                max_sets_norm = max((float(r_sets.get(seg, 0.0)) for seg in SEGMENTS), default=1.0)
+                n_sets = max(1, min(12, int(round(4.0 * max_sets_norm))))
+                n_sessions = max(1, int(round(3.0 * float(ph.weeks))))
+                period_min = phase_min / n_sessions
+                work_min = 0.5
+                rest_min = 2.5
+                res_mode = "strength" if bool(getattr(ph, "progressive_overload", True)) else "fixed"
+                t_offset = 0.0
+                for _ in range(n_sets):
+                    if t_offset >= period_min:
+                        break
+                    if n_sessions >= 2:
+                        repeating.append(RepeatingEvent(t_cur + t_offset, period_min, n_sessions, dict(res_powers), scale_mode=res_mode))
+                        repeating.append(RepeatingEvent(t_cur + t_offset + work_min, period_min, n_sessions, dict(zero)))
+                    else:
+                        events.append(PowerEvent(t_cur + t_offset, dict(res_powers), scale_mode=res_mode))
+                        events.append(PowerEvent(t_cur + t_offset + work_min, dict(zero)))
+                    t_offset += work_min + rest_min
+                for s_idx in range(n_sessions):
+                    t_s = t_cur + s_idx * period_min
+                    busy_windows.append((t_s - 30.0, min(t_s + t_offset, t_cur + phase_min) + 60.0))
             else:
                 if has_power:
                     pw = float(ph.power_watts)
@@ -274,32 +330,41 @@ class EventSchedule:
                 norm_shares = {seg: float(shares.get(seg, 0.0)) / share_sum for seg in SEGMENTS}
                 work_powers = {seg: pw * norm_shares[seg] for seg in SEGMENTS}
 
+                aero_mode = "aerobic" if (bool(getattr(ph, "progressive_overload", False)) and not has_power) else "fixed"
                 n_sessions = max(1, int(round(a_swk * float(ph.weeks))))
                 period_min = phase_min / n_sessions
                 if ph.work_sec is not None and ph.reps is not None:
+                    steps = ph.session_steps(pw)
+                    t_offset = 0.0
+                    for st in steps:
+                        if t_offset >= period_min:
+                            break
+                        if st.power_w > 0.0:
+                            sp = {seg: float(st.power_w) * norm_shares[seg] for seg in SEGMENTS}
+                            st_mode = aero_mode
+                        else:
+                            sp = dict(zero)
+                            st_mode = "fixed"
+                        if n_sessions >= 2:
+                            repeating.append(RepeatingEvent(t_cur + t_offset, period_min, n_sessions, sp, scale_mode=st_mode))
+                        else:
+                            events.append(PowerEvent(t_cur + t_offset, sp, scale_mode=st_mode))
+                        t_offset += float(st.duration_min)
+                    t_end_off = min(t_offset, period_min)
+                    if n_sessions >= 2:
+                        repeating.append(RepeatingEvent(t_cur + t_end_off, period_min, n_sessions, dict(zero)))
+                    else:
+                        events.append(PowerEvent(t_cur + t_end_off, dict(zero)))
                     for s_idx in range(n_sessions):
                         t_s = t_cur + s_idx * period_min
-                        steps = ph.session_steps(pw)
-                        t_step = t_s
-                        for st in steps:
-                            if t_step >= t_cur + phase_min:
-                                break
-                            if st.power_w > 0.0:
-                                sp = {seg: float(st.power_w) * norm_shares[seg] for seg in SEGMENTS}
-                                events.append(PowerEvent(t_step, sp))
-                            else:
-                                events.append(PowerEvent(t_step, dict(zero)))
-                            t_step += float(st.duration_min)
-                        t_end_s = min(t_step, t_cur + phase_min)
-                        events.append(PowerEvent(t_end_s, dict(zero)))
-                        busy_windows.append((t_s - 30.0, t_end_s + 60.0))
+                        busy_windows.append((t_s - 30.0, min(t_s + t_end_off, t_cur + phase_min) + 60.0))
                 else:
                     # Compact repeating timer: 2 SBML events total regardless of n_sessions!
                     if a_dur < period_min:
-                        repeating.append(RepeatingEvent(t_cur, period_min, n_sessions, dict(work_powers)))
+                        repeating.append(RepeatingEvent(t_cur, period_min, n_sessions, dict(work_powers), scale_mode=aero_mode))
                         repeating.append(RepeatingEvent(t_cur + a_dur, period_min, n_sessions, dict(zero)))
                     else:
-                        events.append(PowerEvent(t_cur, dict(work_powers)))
+                        events.append(PowerEvent(t_cur, dict(work_powers), scale_mode=aero_mode))
                         events.append(PowerEvent(t_cur + phase_min, dict(zero)))
                     for s_idx in range(n_sessions):
                         t_s = t_cur + s_idx * period_min
@@ -308,15 +373,16 @@ class EventSchedule:
             if habitual_daily and not is_bed_rest:
                 n_days = int(phase_min // 1440.0)
                 if not is_active and n_days >= 1:
-                    # Uniform daily walking across rest phase -> 2 repeating timer events total!
+                    # Uniform daily walking + brief ADL lifting across rest/resistance phases
                     repeating.append(RepeatingEvent(t_cur + _HABITUAL_DAY_OFFSET_MIN, 1440.0, n_days, dict(hab_powers)))
-                    repeating.append(RepeatingEvent(t_cur + _HABITUAL_DAY_OFFSET_MIN + _HABITUAL_DAY_MIN, 1440.0, n_days, dict(zero)))
+                    repeating.append(RepeatingEvent(t_cur + _HABITUAL_DAY_OFFSET_MIN + _HABITUAL_DAY_MIN, 1440.0, n_days, dict(adl_powers)))
+                    repeating.append(RepeatingEvent(t_cur + _HABITUAL_DAY_OFFSET_MIN + _HABITUAL_DAY_MIN + _HABITUAL_ADL_MIN, 1440.0, n_days, dict(zero)))
                 else:
                     # Collect contiguous non-overlapping habitual days as runs of repeating timers
                     free_days: List[int] = []
                     for d_idx in range(n_days):
                         h_start = t_cur + d_idx * 1440.0 + _HABITUAL_DAY_OFFSET_MIN
-                        h_end = h_start + _HABITUAL_DAY_MIN
+                        h_end = h_start + _HABITUAL_DAY_MIN + _HABITUAL_ADL_MIN
                         if h_end >= t_cur + phase_min:
                             continue
                         if any(not (h_end <= b0 or h_start >= b1) for b0, b1 in busy_windows):
@@ -332,19 +398,23 @@ class EventSchedule:
                             hs = t_cur + run_start * 1440.0 + _HABITUAL_DAY_OFFSET_MIN
                             if run_len >= 2:
                                 repeating.append(RepeatingEvent(hs, 1440.0, run_len, dict(hab_powers)))
-                                repeating.append(RepeatingEvent(hs + _HABITUAL_DAY_MIN, 1440.0, run_len, dict(zero)))
+                                repeating.append(RepeatingEvent(hs + _HABITUAL_DAY_MIN, 1440.0, run_len, dict(adl_powers)))
+                                repeating.append(RepeatingEvent(hs + _HABITUAL_DAY_MIN + _HABITUAL_ADL_MIN, 1440.0, run_len, dict(zero)))
                             else:
                                 events.append(PowerEvent(hs, dict(hab_powers)))
-                                events.append(PowerEvent(hs + _HABITUAL_DAY_MIN, dict(zero)))
+                                events.append(PowerEvent(hs + _HABITUAL_DAY_MIN, dict(adl_powers)))
+                                events.append(PowerEvent(hs + _HABITUAL_DAY_MIN + _HABITUAL_ADL_MIN, dict(zero)))
                             if d_idx is not None:
                                 run_start = run_prev = d_idx
 
             t_cur += phase_min
+            phase_ends.append(t_cur)
 
         return cls(
             duration_min=t_cur,
             events=tuple(events),
             repeating_events=tuple(repeating),
+            phase_end_min=tuple(phase_ends),
             name=str(getattr(program, "name", "Training Program")),
         )
 
@@ -368,13 +438,29 @@ def compile_event_model(
     r["UseFickVO2max"] = 1.0 if use_fick else 0.0
 
     # Deduplicate one-off events by timestamp
-    by_time: Dict[float, Dict[str, float]] = {}
+    by_time: Dict[float, Tuple[Dict[str, float], str]] = {}
     for ev in schedule.events:
         t_key = round(float(ev.time_min), 6)
         if t_key < schedule.duration_min:
-            by_time[t_key] = {seg: float(ev.powers.get(seg, 0.0)) for seg in SEGMENTS}
+            by_time[t_key] = ({seg: float(ev.powers.get(seg, 0.0)) for seg in SEGMENTS}, ev.scale_mode)
     one_offs = sorted(by_time.items(), key=lambda item: item[0])
     repeats = [rev for rev in schedule.repeating_events if rev.first_time_min < schedule.duration_min]
+
+    modes_used = {m for _, (_, m) in one_offs} | {rev.scale_mode for rev in repeats}
+    if "aerobic" in modes_used or "strength" in modes_used:
+        r.addParameter("__ev_vo2_0", float(r["eff_VO2_cap"]), False)
+        for seg in SEGMENTS:
+            r.addParameter(f"__ev_vmito_{seg}_0", float(r[f"M_{seg}_V_mito_total"]), False)
+            r.addParameter(f"__ev_csa_{seg}_0", float(r[f"M_{seg}_CSA_scale"]), False)
+
+    def _power_expr(seg: str, val: float, mode: str) -> str:
+        if val <= 0.0 or mode == "fixed":
+            return f"{val:.6f}"
+        if mode == "aerobic":
+            return f"{val:.6f} * pow((eff_VO2_cap / __ev_vo2_0) * (M_{seg}_V_mito_total / __ev_vmito_{seg}_0), 0.5)"
+        if mode == "strength":
+            return f"{val:.6f} * (M_{seg}_CSA_scale / __ev_csa_{seg}_0)"
+        return f"{val:.6f}"
 
     total_ops = len(one_offs) + len(repeats)
     if total_ops > 0:
@@ -389,11 +475,12 @@ def compile_event_model(
             r.addParameter(c_param, float(rev.count), False)
             r.addEvent(eid, True, f"(time >= {t_param}) && ({c_param} > 0.5)", False)
             for seg in SEGMENTS:
-                r.addEventAssignment(eid, f"P_{seg}", f"{float(rev.powers.get(seg, 0.0)):.6f}", False)
+                expr = _power_expr(seg, float(rev.powers.get(seg, 0.0)), rev.scale_mode)
+                r.addEventAssignment(eid, f"P_{seg}", expr, False)
             r.addEventAssignment(eid, t_param, f"{t_param} + {float(rev.period_min):.6f}", False)
             r.addEventAssignment(eid, c_param, f"{c_param} - 1.0", is_last_op)
 
-        for i, (t_ev, powers) in enumerate(one_offs):
+        for i, (t_ev, (powers, mode)) in enumerate(one_offs):
             op_idx += 1
             is_last_op = op_idx == total_ops
             eid = f"ev_{i}"
@@ -401,7 +488,7 @@ def compile_event_model(
             seg_items = [(seg, float(powers.get(seg, 0.0))) for seg in SEGMENTS]
             for j, (seg, val) in enumerate(seg_items):
                 regen = is_last_op and (j == len(seg_items) - 1)
-                r.addEventAssignment(eid, f"P_{seg}", f"{val:.6f}", regen)
+                r.addEventAssignment(eid, f"P_{seg}", _power_expr(seg, val, mode), regen)
 
     r.setIntegrator("cvode")
     ig = r.getIntegrator()
@@ -428,13 +515,54 @@ def _apply_initial(r, initial_state: Optional[Mapping[str, float]], use_fick: bo
     r["GlobalPower"] = 0.0
     for seg in SEGMENTS:
         r[f"P_{seg}"] = 0.0
-    if not initial_state:
-        return
-    for k, v in initial_state.items():
-        try:
-            r[k] = float(v)
-        except Exception:
-            continue
+    if initial_state:
+        for k, v in initial_state.items():
+            try:
+                r[k] = float(v)
+            except Exception:
+                continue
+    # Anchor closed-loop progressive-overload reference denominators at t = 0
+    if "__ev_vo2_0" in r.getGlobalParameterIds():
+        r["__ev_vo2_0"] = max(0.3, float(r["eff_VO2_cap"]))
+        for seg in SEGMENTS:
+            r[f"__ev_vmito_{seg}_0"] = max(0.1, float(r[f"M_{seg}_V_mito_total"]))
+            r[f"__ev_csa_{seg}_0"] = max(0.25, float(r[f"M_{seg}_CSA_scale"]))
+
+
+def resolve_event_initial_state(
+    *,
+    cohort: Optional[str] = None,
+    fitness_z: Optional[float] = None,
+    overrides: Optional[Mapping[str, float]] = None,
+) -> Dict[str, float]:
+    """Map a cohort label or continuous ``fitness_z`` onto ``main.ant`` initial states."""
+    from wob_physio.training import COHORT_BASELINES, fitness_z_to_adaptation_baseline
+
+    if fitness_z is not None:
+        cb = fitness_z_to_adaptation_baseline(float(fitness_z))
+    elif cohort is not None:
+        cb = COHORT_BASELINES.get(cohort, COHORT_BASELINES["untrained"])
+    else:
+        cb = {}
+
+    init: Dict[str, float] = {}
+    if "V_mito" in cb:
+        v_mito = float(cb["V_mito"])
+        for seg in SEGMENTS:
+            for pool in MUSCLE_POOLS:
+                init[f"M_{seg}_{pool}_V_mito_scale"] = v_mito
+    if "Cap_ratio" in cb:
+        cap = float(cb["Cap_ratio"])
+        for seg in SEGMENTS:
+            init[f"M_{seg}_Cap_ratio"] = cap
+    if "SV_scale" in cb:
+        init["H_SV_scale"] = float(cb["SV_scale"])
+    if "HR_rest" in cb:
+        init["H_HR_rest"] = float(cb["HR_rest"])
+    if overrides:
+        for k, v in overrides.items():
+            init[str(k)] = float(v)
+    return init
 
 
 def simulate_event_schedule(
@@ -448,7 +576,7 @@ def simulate_event_schedule(
     use_fick: bool = True,
     readouts: Optional[Sequence[str]] = None,
 ) -> Dict[str, Any]:
-    """Run ``schedule`` continuously on ``main.ant`` in a single CVODE call."""
+    """Run ``schedule`` continuously on ``main.ant`` in a single CVODE call (or per-phase)."""
     r = model if model is not None else compile_event_model(
         schedule, rtol=rtol, atol=atol, max_steps=max_steps, use_fick=use_fick
     )
@@ -456,8 +584,22 @@ def simulate_event_schedule(
     _apply_initial(r, initial_state, use_fick=use_fick)
     keys = tuple(readouts) if readouts is not None else DEFAULT_EVENT_READOUTS
     init_snap = _snapshot(r, keys)
-    r.simulate(0.0, float(schedule.duration_min), 2)
-    final_snap = _snapshot(r, keys)
+    phase_snaps: List[Dict[str, float]] = []
+    if schedule.phase_end_min and len(schedule.phase_end_min) > 1:
+        t_prev = 0.0
+        for t_end in schedule.phase_end_min:
+            t_target = min(float(t_end), float(schedule.duration_min))
+            if t_target > t_prev:
+                r.simulate(t_prev, t_target, 2)
+                t_prev = t_target
+            phase_snaps.append(_snapshot(r, keys))
+        if t_prev < float(schedule.duration_min):
+            r.simulate(t_prev, float(schedule.duration_min), 2)
+        final_snap = _snapshot(r, keys)
+    else:
+        r.simulate(0.0, float(schedule.duration_min), 2)
+        final_snap = _snapshot(r, keys)
+        phase_snaps.append(final_snap)
     folds = {
         k: (final_snap[k] / init_snap[k] if abs(init_snap[k]) > 1e-12 else float("nan"))
         for k in init_snap
@@ -469,8 +611,70 @@ def simulate_event_schedule(
         "duration_days": schedule.duration_days,
         "initial_state": init_snap,
         "final_state": final_snap,
+        "phase_snapshots": phase_snaps,
         "fold_changes": folds,
     }
+
+
+def simulate_training_events(
+    program: Any,
+    *,
+    cohort: Optional[str] = None,
+    fitness_z: Optional[float] = None,
+    initial_state: Optional[Mapping[str, float]] = None,
+    reference_power_w: Optional[float] = None,
+    habitual_daily: bool = True,
+    measure_vo2max: bool = False,
+    vo2_modality: str = "cycling",
+    rtol: float = 1e-4,
+    atol: float = 1e-7,
+    max_steps: int = 200_000,
+    use_fick: bool = True,
+    readouts: Optional[Sequence[str]] = None,
+) -> Dict[str, Any]:
+    """Compile ``program`` into an ``EventSchedule`` and integrate directly on ``main.ant``."""
+    overrides = dict(initial_state) if initial_state else {}
+    # Propagate phase-level antioxidant supplementation onto muscle.ant if set
+    antiox = max((float(getattr(ph, "antioxidant_supp", 0.0) or 0.0) for ph in program.phases), default=0.0)
+    if antiox > 0.0:
+        for seg in SEGMENTS:
+            overrides.setdefault(f"M_{seg}_antioxidant_supp", antiox)
+
+    init = resolve_event_initial_state(cohort=cohort, fitness_z=fitness_z, overrides=overrides)
+    sched = EventSchedule.from_training_program(
+        program,
+        reference_power_w=reference_power_w,
+        habitual_daily=habitual_daily,
+    )
+    res = simulate_event_schedule(
+        sched,
+        initial_state=init,
+        rtol=rtol,
+        atol=atol,
+        max_steps=max_steps,
+        use_fick=use_fick,
+        readouts=readouts,
+    )
+    if measure_vo2max:
+        from wob_physio.session import measure_acute_vo2max
+        from wob_physio.training import MODALITY_SHARES
+
+        shares = MODALITY_SHARES.get(vo2_modality, MODALITY_SHARES["cycling"])
+        m_vo2 = load_global_model()
+        base_vo2 = float(
+            measure_acute_vo2max(model=m_vo2, shares=shares, state=res["initial_state"], use_fick=use_fick)["vo2_max_l_min"]
+        )
+        fin_vo2 = float(
+            measure_acute_vo2max(model=m_vo2, shares=shares, state=res["final_state"], use_fick=use_fick)["vo2_max_l_min"]
+        )
+        res["initial_state"]["VO2_max_cap"] = base_vo2
+        res["final_state"]["VO2_max_cap"] = fin_vo2
+        res["fold_changes"]["VO2_max_cap"] = fin_vo2 / base_vo2 if base_vo2 > 1e-12 else float("nan")
+        for snap in res["phase_snapshots"]:
+            snap["VO2_max_cap"] = float(
+                measure_acute_vo2max(model=m_vo2, shares=shares, state=snap, use_fick=use_fick)["vo2_max_l_min"]
+            )
+    return res
 
 
 def simulate_event_schedule_mc(

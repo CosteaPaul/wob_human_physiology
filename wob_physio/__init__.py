@@ -25,8 +25,10 @@ from wob_physio.events import (
     PowerEvent,
     RepeatingEvent,
     compile_event_model,
+    resolve_event_initial_state,
     simulate_event_schedule,
     simulate_event_schedule_mc,
+    simulate_training_events,
 )
 from wob_physio.model import SEGMENTS, get_models_dir, load_adaptation_model, load_global_model
 from wob_physio.session import (
@@ -145,8 +147,10 @@ __all__ = [
     "simulate_acute_mc",
     "simulate_acute_training_program",
     "simulate_acute_turnover",
+    "resolve_event_initial_state",
     "simulate_event_schedule",
     "simulate_event_schedule_mc",
+    "simulate_training_events",
     "simulate_training_program",
     "simulate_training_program_mc",
 ]

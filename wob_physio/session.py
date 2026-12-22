@@ -291,8 +291,10 @@ def _apply_vo2_state(model, state: Mapping[str, float]) -> None:
     for seg in SEGMENTS:
         if f"M_{seg}_alpha_slow" in state:
             model[f"M_{seg}_alpha_slow"] = float(state[f"M_{seg}_alpha_slow"])
-        if f"M_{seg}_Cap_density" in state:
-            model[f"M_{seg}_Cap_density"] = float(state[f"M_{seg}_Cap_density"])
+        if f"M_{seg}_Cap_ratio" in state:
+            model[f"M_{seg}_Cap_ratio"] = float(state[f"M_{seg}_Cap_ratio"])
+        elif f"M_{seg}_Cap_density" in state:
+            model[f"M_{seg}_Cap_ratio"] = float(state[f"M_{seg}_Cap_density"]) * float(model[f"M_{seg}_CSA_scale"])
         for pool in MUSCLE_POOLS:
             p = f"M_{seg}_{pool}_"
             if p + "V_mito_scale" in state:
@@ -359,7 +361,7 @@ def measure_acute_vo2max(
         "BV_scale", "B_PV_scale", "B_RBCV_scale", "posture_upright", "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",
         *(f"M_{s}_dT_C" for s in SEGMENTS),
         *(f"M_{s}_alpha_slow" for s in SEGMENTS),
-        *(f"M_{s}_Cap_density" for s in SEGMENTS),
+        *(f"M_{s}_Cap_ratio" for s in SEGMENTS),
         *(f"M_{s}_{p}_{f}" for s in SEGMENTS for p in MUSCLE_POOLS
           for f in ("V_mito_scale", "A_CSA", "Q_mito", "shortening_fraction")),
     ]

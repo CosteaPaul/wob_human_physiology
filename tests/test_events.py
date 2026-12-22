@@ -159,3 +159,22 @@ def test_repeating_event_matches_unrolled_events():
     res_c = simulate_event_schedule(compact)
     for k in ("M_legs_Slow_V_mito_scale", "M_legs_Fast_V_mito_scale", "B_PV_scale", "B_RBCV_scale", "H_SV_scale"):
         assert res_c["final_state"][k] == pytest.approx(res_u["final_state"][k], rel=1e-3)
+
+
+def test_progressive_overload_scales_power_live_vs_fixed_baseline():
+    prog_fixed = TrainingProgram(
+        name="fixed",
+        phases=[TrainingPhase(name="Cyc", weeks=4.0, modality="cycling", aerobic_sessions_per_week=5, aerobic_duration_min=30.0, aerobic_intensity=0.72, progressive_overload=False)],
+    )
+    prog_prog = TrainingProgram(
+        name="progressive",
+        phases=[TrainingPhase(name="Cyc", weeks=4.0, modality="cycling", aerobic_sessions_per_week=5, aerobic_duration_min=30.0, aerobic_intensity=0.72, progressive_overload=True)],
+    )
+    sched_fixed = EventSchedule.from_training_program(prog_fixed)
+    sched_prog = EventSchedule.from_training_program(prog_prog)
+    assert any(rev.scale_mode == "aerobic" for rev in sched_prog.repeating_events)
+    assert all(rev.scale_mode == "fixed" for rev in sched_fixed.repeating_events)
+
+    res_fixed = simulate_event_schedule(sched_fixed)
+    res_prog = simulate_event_schedule(sched_prog)
+    assert res_prog["final_state"]["M_legs_Fast_V_mito_scale"] > res_fixed["final_state"]["M_legs_Fast_V_mito_scale"] + 0.03

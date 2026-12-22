@@ -384,6 +384,7 @@ _DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
         "BMR_kcal_day",
         "TDEE_kcal_day",
         "Modality_Vv_mito",
+        "Modality_Vv_mito_CS",
         "Modality_AeroCap",
         "Maintained_Power_scale",
         "SusMS_ceiling",
@@ -409,6 +410,7 @@ _DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
             f"{seg}_Strength_1RM",
             f"M_{seg}_V_mito_total",
             f"{seg}_Vv_mito",
+            f"{seg}_Vv_mito_CS",
             f"{seg}_Q_mito",
             f"M_{seg}_Cap_ratio",
             f"M_{seg}_Cap_density",
@@ -423,7 +425,7 @@ def _prepare_session(slow, fast, phase: TrainingPhase) -> None:
     pools = MUSCLE_POOLS
     state = {key: float(slow[key]) for key in ("VO2_max_cap", "SV_scale", "HR_rest")}
     for seg in SEGMENTS:
-        state[f"M_{seg}_Cap_density"] = float(slow[f"M_{seg}_Cap_ratio"])
+        state[f"M_{seg}_Cap_ratio"] = float(slow[f"M_{seg}_Cap_ratio"])
         for pool in pools:
             for attr in ("V_mito", "A_CSA"):
                 key = f"M_{seg}_{pool}_{attr}"
@@ -735,6 +737,7 @@ def sample_adaptation_parameter_overrides(
 DEFAULT_MEASUREMENT_CV: Dict[str, float] = {
     "VO2_max_scale": 0.045,        # Day-to-day + metabolic cart VO2peak test-retest CV (~4.5%)
     "legs_Vv_mito": 0.14,          # Biopsy State 3 respiration / TEM MitoVD assay + sampling CV (~14%)
+    "legs_Vv_mito_CS": 0.14,       # Citrate synthase activity proxy (1:1 with Vv_mito; CS-vs-TEM bias left explicit)
     "M_legs_A_CSA_total": 0.04,    # Ultrasound/MRI/biopsy fiber CSA measurement CV (~4%)
     "M_legs_Slow_A_CSA": 0.08,     # Type I fiber CSA biopsy sampling CV (~8%)
     "M_legs_Fast_A_CSA": 0.08,     # Type II fiber CSA biopsy sampling CV (~8%)
@@ -976,7 +979,7 @@ def apply_adaptation_to_metabolic_model(
         key = f"M_{seg}_alpha_slow"
         if key in state:
             r_fast[key] = float(state[key])
-        cap_key = f"M_{seg}_Cap_density"
+        cap_key = f"M_{seg}_Cap_ratio"
         if cap_key in state:
             r_fast[cap_key] = float(state[cap_key])
 
@@ -1157,7 +1160,7 @@ def simulate_acute_training_program(
         cap0 = float(preset["Cap_ratio"])
         q0 = float(preset.get("Q_mito", 1.0))
         for seg in SEGMENTS:
-            merged_init[f"M_{seg}_Cap_density"] = cap0
+            merged_init[f"M_{seg}_Cap_ratio"] = cap0
             for pool in MUSCLE_POOLS:
                 merged_init[f"M_{seg}_{pool}_V_mito_scale"] = vm0
                 merged_init[f"M_{seg}_{pool}_A_CSA"] = csa0

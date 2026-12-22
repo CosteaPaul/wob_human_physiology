@@ -163,6 +163,9 @@ model AdaptationMuscleModule()
     var Cap_density       := Cap_ratio / max(0.25, A_CSA_total);
     var base_total_mito   := alpha_slow * base_Slow_N_mito + (1.0 - alpha_slow) * base_Fast_N_mito;
     var Vv_mito_norm      := V_mito_total / max(0.25, A_CSA_total);
+    // Citrate synthase (CS) activity readout: intentionally 1:1 with TEM Vv_mito_norm so
+    // known CS-vs-TEM biomarker discrepancies surface transparently as Vv_mito_CS failures.
+    var Vv_mito_CS        := Vv_mito_norm;
     var MaxPower          := base_MaxPower * A_CSA_total;
     var StructuralAeroCap := V_mito_effective * (0.75 + 0.25 * Cap_density);
     var AerobicCapacity   := StructuralAeroCap * Q_mito;
@@ -361,10 +364,10 @@ model AthleteAdaptationModel()
     upper_back_ros_excess is M_upper_back.ros_excess;
     arms_ros_excess       is M_arms.ros_excess;
 
-    legs_Vv_mito       is M_legs.Vv_mito_norm;        legs_MaxPower       is M_legs.MaxPower;        legs_Strength_1RM       is M_legs.Strength_1RM;
-    lower_back_Vv_mito is M_lower_back.Vv_mito_norm;  lower_back_MaxPower is M_lower_back.MaxPower;  lower_back_Strength_1RM is M_lower_back.Strength_1RM;
-    upper_back_Vv_mito is M_upper_back.Vv_mito_norm;  upper_back_MaxPower is M_upper_back.MaxPower;  upper_back_Strength_1RM is M_upper_back.Strength_1RM;
-    arms_Vv_mito       is M_arms.Vv_mito_norm;        arms_MaxPower       is M_arms.MaxPower;        arms_Strength_1RM       is M_arms.Strength_1RM;
+    legs_Vv_mito       is M_legs.Vv_mito_norm;        legs_Vv_mito_CS       is M_legs.Vv_mito_CS;        legs_MaxPower       is M_legs.MaxPower;        legs_Strength_1RM       is M_legs.Strength_1RM;
+    lower_back_Vv_mito is M_lower_back.Vv_mito_norm;  lower_back_Vv_mito_CS is M_lower_back.Vv_mito_CS;  lower_back_MaxPower is M_lower_back.MaxPower;  lower_back_Strength_1RM is M_lower_back.Strength_1RM;
+    upper_back_Vv_mito is M_upper_back.Vv_mito_norm;  upper_back_Vv_mito_CS is M_upper_back.Vv_mito_CS;  upper_back_MaxPower is M_upper_back.MaxPower;  upper_back_Strength_1RM is M_upper_back.Strength_1RM;
+    arms_Vv_mito       is M_arms.Vv_mito_norm;        arms_Vv_mito_CS       is M_arms.Vv_mito_CS;        arms_MaxPower       is M_arms.MaxPower;        arms_Strength_1RM       is M_arms.Strength_1RM;
 
     // Conserved whole-body mass & BMR
     f_muscle_FFM = 0.25;  // Active locomotor muscle share of whole-body fat-free mass
@@ -529,6 +532,7 @@ model AthleteAdaptationModel()
 
     // Diagnostic performance readouts from the Euclidean convective-diffusive O2 cascade in Watts
     var Modality_Vv_mito       := eval_w_legs * legs_Vv_mito + eval_w_lower_back * lower_back_Vv_mito + eval_w_upper_back * upper_back_Vv_mito + eval_w_arms * arms_Vv_mito;
+    var Modality_Vv_mito_CS    := eval_w_legs * legs_Vv_mito_CS + eval_w_lower_back * lower_back_Vv_mito_CS + eval_w_upper_back * upper_back_Vv_mito_CS + eval_w_arms * arms_Vv_mito_CS;
     var Modality_StructAeroCap := eval_w_legs * legs_StructAeroCap + eval_w_lower_back * lower_back_StructAeroCap + eval_w_upper_back * upper_back_StructAeroCap + eval_w_arms * arms_StructAeroCap;
     var Modality_AeroCap       := eval_w_legs * legs_AeroCap + eval_w_lower_back * lower_back_AeroCap + eval_w_upper_back * upper_back_AeroCap + eval_w_arms * arms_AeroCap;
     var Modality_Q_mito        := Modality_AeroCap / max(0.05, Modality_StructAeroCap);

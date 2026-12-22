@@ -158,24 +158,25 @@ model MuscleCell()
     var S_ampk_rest_cell := (K_AK * ADP_rest^2 / ATP_rest) / (Km_AMP_cell + (K_AK * ADP_rest^2 / ATP_rest));
     var S_biogen_act_exc := max(0.0, S_cell_biogen - 0.50 * S_ampk_rest_cell * ros_redox_eff);
 
-    // Mitochondrial volume turnover (min^-1)
+    // Mitochondrial volume turnover (min^-1); calibrated strictly to TEM morphometry
     V_mito             = 1.0;
     k_mito_deg_day     = 0.036;   // day^-1: constitutive organelle mitophagy rate
     f_mito_bedrest     = 0.63;    // constitutive synthesis fraction maintained at zero excitation
-    k_mito_syn_act_day = 1.50;    // activity-driven biogenesis coupling
+    k_mito_syn_act_day = 1.65;    // activity-driven biogenesis coupling (TEM: Hoppeler/Howald/Botella)
     var J_mito_syn_min := (k_mito_deg_day * f_mito_bedrest + k_mito_syn_act_day * S_biogen_act_exc) / 1440.0;
     var J_mito_deg_min := (k_mito_deg_day * V_mito) / 1440.0;
     V_mito'             = J_mito_syn_min - J_mito_deg_min;
 
     // Myofibrillar CSA turnover via mechanotransduction kinase (mTORC1/p70S6K) (min^-1)
     A_CSA              = 1.0;
+    var mech_load      = 0.0;     // whole-muscle mechanical load fraction (u_mech = Power / EffectiveMaxPower)
     k_csa_deg_day      = 0.015;   // day^-1: constitutive myofibrillar proteolysis rate
     f_csa_bedrest      = 0.64;    // constitutive synthesis fraction maintained at zero excitation
-    k_csa_syn_act_day  = 0.28;    // mechanotransduction-driven MyoPS coupling
-    k_interf_cell      = 12.0;    // energetic AMPK/TSC2 inhibition of mTORC1
+    k_csa_syn_act_day  = 0.32;    // mechanotransduction-driven MyoPS coupling
+    k_interf_cell      = 5.5;     // energetic AMPK/TSC2 inhibition of mTORC1
     tau_mtor_on        = 1.0;     // min: tension-time integration to activate mTORC1/p70S6K
     tau_mtor_off       = 240.0;   // min: multi-hour post-bout MyoPS persistence
-    var S_mtor_inst    := (f_force^2.0) / (1.0 + k_interf_cell * max(0.0, S_cell_AMPK - S_ampk_rest_cell));
+    var S_mtor_inst    := (activation * (mech_load^3.0)) / (1.0 + k_interf_cell * max(0.0, S_cell_AMPK - S_ampk_rest_cell));
     S_cell_mtor         = 0.0;
     var d_mtor         := S_mtor_inst - S_cell_mtor;
     var tau_mtor_eff   := tau_mtor_off + (tau_mtor_on - tau_mtor_off) * (0.5 + 0.5 * d_mtor / sqrt(d_mtor^2 + 1e-6));
@@ -256,6 +257,9 @@ model MuscleModule()
     var base_total_mito := alpha_slow * base_Slow_N_mito + (1.0 - alpha_slow) * base_Fast_N_mito;
     var V_mito_total    := (alpha_slow * base_Slow_N_mito * Slow_V_mito_scale + (1.0 - alpha_slow) * base_Fast_N_mito * Fast_V_mito_scale) / max(1e-12, base_total_mito);
     var Vv_mito         := V_mito_total / max(0.25, CSA_scale);
+    // Citrate synthase (CS) activity readout: intentionally 1:1 with TEM Vv_mito so
+    // known CS-vs-TEM biomarker discrepancies surface transparently as Vv_mito_CS failures.
+    var Vv_mito_CS      := Vv_mito;
 
     Slow_N_mito := (global_mito_scale * mito_scale * base_Slow_N_mito * Slow_V_mito_scale) / max(0.25, Slow_A_CSA);
     Fast_N_mito := (global_mito_scale * mito_scale * base_Fast_N_mito * Fast_V_mito_scale) / max(0.25, Fast_A_CSA);
@@ -277,7 +281,8 @@ model MuscleModule()
     var rec_time_s       = 1.2;
     var O2_avail         = 0.80;
     var O2_sys           = 0.80;
-    var Cap_density      = 1.0;
+    Cap_ratio            = 1.0;
+    var Cap_density      := Cap_ratio / max(0.25, CSA_scale);
     var T_muscle_C       = 37.0;
     var antioxidant_supp = 0.0;
     var dca_pdh_mod      = 0.0;
@@ -296,6 +301,8 @@ model MuscleModule()
 
     // Henneman Size-Principle Recruitment with closed-loop Slow-fatigue compensation
     var u_mech    := min(1.0, max(0.0, Power / max(1.0, EffectiveMaxPower)));
+    Slow.mech_load := u_mech;
+    Fast.mech_load := u_mech;
     var f_act_cap := 0.90 + 0.10 * Slow_f_fatigue;
     var u_raw     := min(1.0, u_mech / f_act_cap);
 
@@ -351,4 +358,16 @@ model MuscleModule()
     var VO2_flux   := slow_area_fraction * Slow_N_mito * Slow_j_mito + (1.0 - slow_area_fraction) * Fast_N_mito * Fast_j_mito;
     var energy_budget = 0;
     var O2_demand_unthrottled := slow_area_fraction * Slow_N_mito * Slow_j_mito_act + (1.0 - slow_area_fraction) * Fast_N_mito * Fast_j_mito_act + (1 - energy_budget) * 0.25 * ((1.0 - slow_area_fraction) * Fast_v_gly);
+
+    // Capillary remodeling (angiogenesis via endothelial shear stress + local hypoxia) (min^-1)
+    k_cap_deg_day     = 0.020;  // day^-1: microvascular regression (t1/2 ~ 35 d)
+    f_cap_bedrest     = 0.85;   // constitutive capillary fraction maintained at zero flow
+    k_cap_syn_act_day = 0.28;   // shear-stress + hypoxia-driven angiogenesis coupling
+    Km_cap_flow       = 0.60;   // oxidative flow half-saturation for endothelial shear stress
+    k_cap_hypox       = 1.50;   // local hypoxia (HIF-1a/VEGF) amplification
+    var S_cap_flow    := max(0.0, VO2_flux - VO2_basal) / (Km_cap_flow + max(0.0, VO2_flux - VO2_basal));
+    var S_cap_inst    := S_cap_flow * (1.0 + k_cap_hypox * max(0.0, 0.80 - eff_O2));
+    var J_cap_syn_min := (k_cap_deg_day * f_cap_bedrest + k_cap_syn_act_day * S_cap_inst) / 1440.0;
+    var J_cap_deg_min := (k_cap_deg_day * Cap_ratio) / 1440.0;
+    Cap_ratio'         = J_cap_syn_min - J_cap_deg_min;
 end
