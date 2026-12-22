@@ -20,9 +20,9 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
         f"M_{seg}_{pool}_{attr}"
         for seg in SEGMENTS
         for pool in MUSCLE_POOLS
-        for attr in ("V_mito_scale", "A_CSA", "Q_mito")
+        for attr in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Q_mito")
     ),
-    *(f"M_{seg}_{attr}" for seg in SEGMENTS for attr in ("V_mito_total", "CSA_scale", "Vv_mito", "Vv_mito_CS", "Cap_ratio", "Cap_density")),
+    *(f"M_{seg}_{attr}" for seg in SEGMENTS for attr in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Vv_mito_CS_pct", "Cap_per_fiber", "Cap_per_mm2")),
     "B_PV_scale",
     "B_RBCV_scale",
     "B_BV_dyn",
@@ -63,7 +63,7 @@ STRUCTURAL_PARAM_CV: Dict[str, float] = {
     "k_pv_deg_day": 0.15,
     "k_rbc_deg_day": 0.15,
     "alpha_slow": 0.16,
-    "Cap_ratio": 0.12,
+    "Cap_per_fiber": 0.12,
     "k_etc_ros": 0.20,
     "k_cell_scav": 0.20,
 }
@@ -106,7 +106,7 @@ def _structural_targets(model) -> Dict[str, Tuple[str, ...]]:
         )
         if targets:
             out[key] = targets
-    for key in ("alpha_slow", "Cap_ratio"):
+    for key in ("alpha_slow", "Cap_per_fiber"):
         targets = tuple(
             f"M_{seg}_{key}"
             for seg in SEGMENTS
@@ -450,16 +450,16 @@ def compile_event_model(
     if "aerobic" in modes_used or "strength" in modes_used:
         r.addParameter("__ev_vo2_0", float(r["eff_VO2_cap"]), False)
         for seg in SEGMENTS:
-            r.addParameter(f"__ev_vmito_{seg}_0", float(r[f"M_{seg}_V_mito_total"]), False)
-            r.addParameter(f"__ev_csa_{seg}_0", float(r[f"M_{seg}_CSA_scale"]), False)
+            r.addParameter(f"__ev_vmito_{seg}_0", float(r[f"M_{seg}_V_mito_um2"]), False)
+            r.addParameter(f"__ev_csa_{seg}_0", float(r[f"M_{seg}_Fiber_CSA_um2"]), False)
 
     def _power_expr(seg: str, val: float, mode: str) -> str:
         if val <= 0.0 or mode == "fixed":
             return f"{val:.6f}"
         if mode == "aerobic":
-            return f"{val:.6f} * pow((eff_VO2_cap / __ev_vo2_0) * (M_{seg}_V_mito_total / __ev_vmito_{seg}_0), 0.5)"
+            return f"{val:.6f} * pow((eff_VO2_cap / __ev_vo2_0) * (M_{seg}_V_mito_um2 / __ev_vmito_{seg}_0), 0.5)"
         if mode == "strength":
-            return f"{val:.6f} * (M_{seg}_CSA_scale / __ev_csa_{seg}_0)"
+            return f"{val:.6f} * (M_{seg}_Fiber_CSA_um2 / __ev_csa_{seg}_0)"
         return f"{val:.6f}"
 
     total_ops = len(one_offs) + len(repeats)
@@ -521,12 +521,24 @@ def _apply_initial(r, initial_state: Optional[Mapping[str, float]], use_fick: bo
                 r[k] = float(v)
             except Exception:
                 continue
+        # Sync individual constitutive setpoints when physical baselines are explicitly initialized
+        for seg in SEGMENTS:
+            cap_k = f"M_{seg}_Cap_per_fiber"
+            if cap_k in initial_state and f"{cap_k}_ref" not in initial_state:
+                r[f"{cap_k}_ref"] = float(initial_state[cap_k])
+            for pool in MUSCLE_POOLS:
+                vm_k = f"M_{seg}_{pool}_V_mito_um2"
+                if vm_k in initial_state and f"M_{seg}_{pool}_V_mito_ref_um2" not in initial_state:
+                    r[f"M_{seg}_{pool}_V_mito_ref_um2"] = float(initial_state[vm_k])
+                csa_k = f"M_{seg}_{pool}_Fiber_CSA_um2"
+                if csa_k in initial_state and f"M_{seg}_{pool}_Fiber_CSA_ref_um2" not in initial_state:
+                    r[f"M_{seg}_{pool}_Fiber_CSA_ref_um2"] = float(initial_state[csa_k])
     # Anchor closed-loop progressive-overload reference denominators at t = 0
     if "__ev_vo2_0" in r.getGlobalParameterIds():
         r["__ev_vo2_0"] = max(0.3, float(r["eff_VO2_cap"]))
         for seg in SEGMENTS:
-            r[f"__ev_vmito_{seg}_0"] = max(0.1, float(r[f"M_{seg}_V_mito_total"]))
-            r[f"__ev_csa_{seg}_0"] = max(0.25, float(r[f"M_{seg}_CSA_scale"]))
+            r[f"__ev_vmito_{seg}_0"] = max(10.0, float(r[f"M_{seg}_V_mito_um2"]))
+            r[f"__ev_csa_{seg}_0"] = max(500.0, float(r[f"M_{seg}_Fiber_CSA_um2"]))
 
 
 def resolve_event_initial_state(
@@ -547,14 +559,14 @@ def resolve_event_initial_state(
 
     init: Dict[str, float] = {}
     if "V_mito" in cb:
-        v_mito = float(cb["V_mito"])
+        v_scale = float(cb["V_mito"])
         for seg in SEGMENTS:
-            for pool in MUSCLE_POOLS:
-                init[f"M_{seg}_{pool}_V_mito_scale"] = v_mito
+            init[f"M_{seg}_Slow_V_mito_um2"] = 274.5 * v_scale
+            init[f"M_{seg}_Fast_V_mito_um2"] = 112.5 * v_scale
     if "Cap_ratio" in cb:
-        cap = float(cb["Cap_ratio"])
+        cap_scale = float(cb["Cap_ratio"])
         for seg in SEGMENTS:
-            init[f"M_{seg}_Cap_ratio"] = cap
+            init[f"M_{seg}_Cap_per_fiber"] = 1.90 * cap_scale
     if "SV_scale" in cb:
         init["H_SV_scale"] = float(cb["SV_scale"])
     if "HR_rest" in cb:

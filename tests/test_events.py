@@ -49,7 +49,7 @@ def test_event_schedule_matches_manual_loop():
     r["P_legs"] = 0.0
     r.simulate(2640.0, 5040.0, 2)
 
-    for key in ("M_legs_Slow_V_mito_scale", "M_legs_Fast_V_mito_scale", "B_PV_scale", "B_RBCV_scale", "H_SV_scale"):
+    for key in ("M_legs_Slow_V_mito_um2", "M_legs_Fast_V_mito_um2", "B_PV_scale", "B_RBCV_scale", "H_SV_scale"):
         assert res_ev["final_state"][key] == pytest.approx(float(r[key]), rel=2e-3)
 
 
@@ -85,7 +85,7 @@ def test_event_schedule_mc_reproducible_and_spread():
     mc1 = simulate_event_schedule_mc(sched, n_samples=8, seed=7, model=model, use_biophysical_prior=True)
     mc2 = simulate_event_schedule_mc(sched, n_samples=8, seed=7, model=model, use_biophysical_prior=True)
 
-    k = "M_legs_Slow_V_mito_scale"
+    k = "M_legs_Slow_V_mito_um2"
     np.testing.assert_allclose(mc1["mc_fold_ci"][k]["samples"], mc2["mc_fold_ci"][k]["samples"], rtol=1e-6)
     assert mc1["mc_fold_ci"][k]["std"] > 0.0
     assert mc1["mc_fold_ci"][k]["ci95_lo"] < mc1["mc_fold_ci"][k]["ci95_hi"]
@@ -157,7 +157,7 @@ def test_repeating_event_matches_unrolled_events():
     )
     res_u = simulate_event_schedule(unrolled)
     res_c = simulate_event_schedule(compact)
-    for k in ("M_legs_Slow_V_mito_scale", "M_legs_Fast_V_mito_scale", "B_PV_scale", "B_RBCV_scale", "H_SV_scale"):
+    for k in ("M_legs_Slow_V_mito_um2", "M_legs_Fast_V_mito_um2", "B_PV_scale", "B_RBCV_scale", "H_SV_scale"):
         assert res_c["final_state"][k] == pytest.approx(res_u["final_state"][k], rel=1e-3)
 
 
@@ -177,4 +177,4 @@ def test_progressive_overload_scales_power_live_vs_fixed_baseline():
 
     res_fixed = simulate_event_schedule(sched_fixed)
     res_prog = simulate_event_schedule(sched_prog)
-    assert res_prog["final_state"]["M_legs_Fast_V_mito_scale"] > res_fixed["final_state"]["M_legs_Fast_V_mito_scale"] + 0.03
+    assert res_prog["final_state"]["M_legs_Fast_V_mito_um2"] > res_fixed["final_state"]["M_legs_Fast_V_mito_um2"] + 3.0

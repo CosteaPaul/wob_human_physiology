@@ -965,13 +965,14 @@ def apply_adaptation_to_metabolic_model(
     if "BV_scale" in state:
         r_fast.BV_scale = float(state["BV_scale"])
 
-    # Update each of the 4 segment muscles
+    # Update each of the 4 segment muscles (converting adaptation.ant scales to physical um^2 & cap/fiber)
     weights = {"legs": 0.48, "lower_back": 0.22, "upper_back": 0.18, "arms": 0.12}
     for pool in MUSCLE_POOLS:
-        for source, target in (("V_mito", "V_mito_scale"), ("A_CSA", "A_CSA")):
+        v_ref = 274.5 if pool == "Slow" else 112.5
+        for source, target, ref in (("V_mito", "V_mito_um2", v_ref), ("A_CSA", "Fiber_CSA_um2", 4500.0)):
             total = 0.0
             for seg, weight in weights.items():
-                value = float(state[f"M_{seg}_{pool}_{source}"])
+                value = ref * float(state[f"M_{seg}_{pool}_{source}"])
                 r_fast[f"M_{seg}_{pool}_{target}"] = value
                 total += weight * value
             r_fast[f"M_{pool}_{target}"] = total
@@ -981,7 +982,7 @@ def apply_adaptation_to_metabolic_model(
             r_fast[key] = float(state[key])
         cap_key = f"M_{seg}_Cap_ratio"
         if cap_key in state:
-            r_fast[cap_key] = float(state[cap_key])
+            r_fast[f"M_{seg}_Cap_per_fiber"] = 1.90 * float(state[cap_key])
 
     return r_fast
 
@@ -1160,10 +1161,11 @@ def simulate_acute_training_program(
         cap0 = float(preset["Cap_ratio"])
         q0 = float(preset.get("Q_mito", 1.0))
         for seg in SEGMENTS:
-            merged_init[f"M_{seg}_Cap_ratio"] = cap0
+            merged_init[f"M_{seg}_Cap_per_fiber"] = 1.90 * cap0
             for pool in MUSCLE_POOLS:
-                merged_init[f"M_{seg}_{pool}_V_mito_scale"] = vm0
-                merged_init[f"M_{seg}_{pool}_A_CSA"] = csa0
+                v_ref = 274.5 if pool == "Slow" else 112.5
+                merged_init[f"M_{seg}_{pool}_V_mito_um2"] = v_ref * vm0
+                merged_init[f"M_{seg}_{pool}_Fiber_CSA_um2"] = 4500.0 * csa0
                 merged_init[f"M_{seg}_{pool}_Q_mito"] = q0
     if initial_state:
         for k, v in initial_state.items():

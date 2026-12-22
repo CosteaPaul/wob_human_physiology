@@ -271,7 +271,7 @@ def test_fick_vo2max_does_not_double_divide_sv_scale():
     r.resetAll()
     r["GlobalPower"] = 120.0
     for seg in ("legs", "lower_back", "upper_back", "arms"):
-        r[f"M_{seg}_Cap_ratio"] = 1.30
+        r[f"M_{seg}_Cap_per_fiber"] = 1.90 * 1.30
     r.simulate(0.0, 5.0, 11)
     hr_cap_hi = float(r["HR"])
     assert hr_cap_hi < hr_cap1 - 3.0

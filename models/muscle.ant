@@ -158,17 +158,20 @@ model MuscleCell()
     var S_ampk_rest_cell := (K_AK * ADP_rest^2 / ATP_rest) / (Km_AMP_cell + (K_AK * ADP_rest^2 / ATP_rest));
     var S_biogen_act_exc := max(0.0, S_cell_biogen - 0.50 * S_ampk_rest_cell * ros_redox_eff);
 
-    // Mitochondrial volume turnover (min^-1); calibrated strictly to TEM morphometry
-    V_mito             = 1.0;
+    // Mitochondrial volume turnover (um^2 mitochondrial cross-section per fiber, min^-1);
+    // calibrated strictly to TEM morphometry (Vv_mito_pct = 100 * V_mito_um2 / Fiber_CSA_um2).
+    V_mito_ref_um2     = 274.5;   // um^2: reference untrained baseline (6.10% of 4500 um^2 for Slow)
+    V_mito_um2         = 274.5;
     k_mito_deg_day     = 0.036;   // day^-1: constitutive organelle mitophagy rate
     f_mito_bedrest     = 0.63;    // constitutive synthesis fraction maintained at zero excitation
     k_mito_syn_act_day = 1.65;    // activity-driven biogenesis coupling (TEM: Hoppeler/Howald/Botella)
-    var J_mito_syn_min := (k_mito_deg_day * f_mito_bedrest + k_mito_syn_act_day * S_biogen_act_exc) / 1440.0;
-    var J_mito_deg_min := (k_mito_deg_day * V_mito) / 1440.0;
-    V_mito'             = J_mito_syn_min - J_mito_deg_min;
+    var J_mito_syn_min := (k_mito_deg_day * f_mito_bedrest * V_mito_ref_um2 + k_mito_syn_act_day * V_mito_ref_um2 * S_biogen_act_exc) / 1440.0;
+    var J_mito_deg_min := (k_mito_deg_day * V_mito_um2) / 1440.0;
+    V_mito_um2'         = J_mito_syn_min - J_mito_deg_min;
 
-    // Myofibrillar CSA turnover via mechanotransduction kinase (mTORC1/p70S6K) (min^-1)
-    A_CSA              = 1.0;
+    // Myofibrillar fiber CSA turnover (um^2) via mechanotransduction kinase (mTORC1/p70S6K) (min^-1)
+    Fiber_CSA_ref_um2  = 4500.0;  // um^2: reference untrained human vastus lateralis fiber CSA
+    Fiber_CSA_um2      = 4500.0;
     var mech_load      = 0.0;     // whole-muscle mechanical load fraction (u_mech = Power / EffectiveMaxPower)
     k_csa_deg_day      = 0.015;   // day^-1: constitutive myofibrillar proteolysis rate
     f_csa_bedrest      = 0.64;    // constitutive synthesis fraction maintained at zero excitation
@@ -181,9 +184,11 @@ model MuscleCell()
     var d_mtor         := S_mtor_inst - S_cell_mtor;
     var tau_mtor_eff   := tau_mtor_off + (tau_mtor_on - tau_mtor_off) * (0.5 + 0.5 * d_mtor / sqrt(d_mtor^2 + 1e-6));
     S_cell_mtor'        = d_mtor / tau_mtor_eff;
-    var J_csa_syn_min  := (k_csa_deg_day * f_csa_bedrest + k_csa_syn_act_day * S_cell_mtor) / 1440.0;
-    var J_csa_deg_min  := (k_csa_deg_day * A_CSA) / 1440.0;
-    A_CSA'              = J_csa_syn_min - J_csa_deg_min;
+    var J_csa_syn_min  := (k_csa_deg_day * f_csa_bedrest * Fiber_CSA_ref_um2 + k_csa_syn_act_day * Fiber_CSA_ref_um2 * S_cell_mtor) / 1440.0;
+    var J_csa_deg_min  := (k_csa_deg_day * Fiber_CSA_um2) / 1440.0;
+    Fiber_CSA_um2'      = J_csa_syn_min - J_csa_deg_min;
+
+    var Vv_mito_pct    := 100.0 * V_mito_um2 / max(500.0, Fiber_CSA_um2);
 
     // Static intrinsic mitochondrial efficiency factor; dynamic remodeling ODEs removed.
     Q_mito              = 1.0;
@@ -244,33 +249,43 @@ model MuscleModule()
 
     var mito_scale        = 1.0;
     var global_mito_scale = 1.0;
-    Slow_V_mito_scale is Slow.V_mito;
-    Fast_V_mito_scale is Fast.V_mito;
-    Slow_A_CSA        is Slow.A_CSA;
-    Fast_A_CSA        is Fast.A_CSA;
-    Slow_Q_mito       is Slow.Q_mito;
-    Fast_Q_mito       is Fast.Q_mito;
+    Slow_V_mito_um2    is Slow.V_mito_um2;
+    Fast_V_mito_um2    is Fast.V_mito_um2;
+    Slow_Fiber_CSA_um2 is Slow.Fiber_CSA_um2;
+    Fast_Fiber_CSA_um2 is Fast.Fiber_CSA_um2;
+    Slow_Vv_mito_pct   is Slow.Vv_mito_pct;
+    Fast_Vv_mito_pct   is Fast.Vv_mito_pct;
+    Slow_Q_mito        is Slow.Q_mito;
+    Fast_Q_mito        is Fast.Q_mito;
 
-    base_Slow_N_mito = 2.15;
-    base_Fast_N_mito = 0.72;
-
-    var base_total_mito := alpha_slow * base_Slow_N_mito + (1.0 - alpha_slow) * base_Fast_N_mito;
-    var V_mito_total    := (alpha_slow * base_Slow_N_mito * Slow_V_mito_scale + (1.0 - alpha_slow) * base_Fast_N_mito * Fast_V_mito_scale) / max(1e-12, base_total_mito);
-    var Vv_mito         := V_mito_total / max(0.25, CSA_scale);
-    // Citrate synthase (CS) activity readout: intentionally 1:1 with TEM Vv_mito so
-    // known CS-vs-TEM biomarker discrepancies surface transparently as Vv_mito_CS failures.
-    var Vv_mito_CS      := Vv_mito;
-
-    Slow_N_mito := (global_mito_scale * mito_scale * base_Slow_N_mito * Slow_V_mito_scale) / max(0.25, Slow_A_CSA);
-    Fast_N_mito := (global_mito_scale * mito_scale * base_Fast_N_mito * Fast_V_mito_scale) / max(0.25, Fast_A_CSA);
-    Slow.k_ATPase = 11.5;
-    Fast.k_ATPase = 44.0;
+    // Untrained human vastus lateralis TEM baselines:
+    // Type I ~6.10% (274.5 um^2 / 4500 um^2), Type II ~2.50% (112.5 um^2 / 4500 um^2) -> 50/50 mixed 4.30%
+    Slow.V_mito_ref_um2 = 274.5;
+    Slow.V_mito_um2     = 274.5;
+    Fast.V_mito_ref_um2 = 112.5;
+    Fast.V_mito_um2     = 112.5;
+    Fiber_CSA_ref_um2   = 4500.0;
+    base_Slow_N_mito    = 2.15;
+    base_Fast_N_mito    = 0.72;
+    base_Slow_Vv_pct    = 6.10;
+    base_Fast_Vv_pct    = 2.50;
 
     alpha_slow = 0.55;
     MaxPower   = 450.0;
-    var CSA_scale         := alpha_slow * Slow_A_CSA + (1.0 - alpha_slow) * Fast_A_CSA;
-    var slow_area_fraction := alpha_slow * Slow_A_CSA / max(1e-12, CSA_scale);
-    var EffectiveMaxPower := MaxPower * CSA_scale;
+    var Fiber_CSA_um2      := alpha_slow * Slow_Fiber_CSA_um2 + (1.0 - alpha_slow) * Fast_Fiber_CSA_um2;
+    var slow_area_fraction := alpha_slow * Slow_Fiber_CSA_um2 / max(1e-12, Fiber_CSA_um2);
+    var V_mito_um2         := alpha_slow * Slow_V_mito_um2 + (1.0 - alpha_slow) * Fast_V_mito_um2;
+    var Vv_mito_pct        := 100.0 * V_mito_um2 / max(500.0, Fiber_CSA_um2);
+    // Citrate synthase (CS) activity readout: intentionally 1:1 with TEM Vv_mito_pct so
+    // known CS-vs-TEM biomarker discrepancies surface transparently as Vv_mito_CS_pct failures.
+    var Vv_mito_CS_pct     := Vv_mito_pct;
+
+    Slow_N_mito := global_mito_scale * mito_scale * base_Slow_N_mito * (Slow_Vv_mito_pct / base_Slow_Vv_pct);
+    Fast_N_mito := global_mito_scale * mito_scale * base_Fast_N_mito * (Fast_Vv_mito_pct / base_Fast_Vv_pct);
+    Slow.k_ATPase = 11.5;
+    Fast.k_ATPase = 44.0;
+
+    var EffectiveMaxPower := MaxPower * (Fiber_CSA_um2 / Fiber_CSA_ref_um2);
     var Power             = 150.0;
 
     var UseDirectDrive   = 0.0;
@@ -281,15 +296,17 @@ model MuscleModule()
     var rec_time_s       = 1.2;
     var O2_avail         = 0.80;
     var O2_sys           = 0.80;
-    Cap_ratio            = 1.0;
-    var Cap_density      := Cap_ratio / max(0.25, CSA_scale);
+    Cap_per_fiber_ref    = 1.90;    // capillaries / fiber: untrained human vastus lateralis reference
+    Cap_per_fiber        = 1.90;
+    Cap_per_mm2_ref      = 422.22;  // cap / mm^2 = 1e6 * 1.90 / 4500 um^2
+    var Cap_per_mm2      := 1.0e6 * Cap_per_fiber / max(500.0, Fiber_CSA_um2);
     var T_muscle_C       = 37.0;
     var antioxidant_supp = 0.0;
     var dca_pdh_mod      = 0.0;
 
     // Capillary density reduces capillary-to-mitochondria O2 diffusion deficit
     var eff_O2_raw := piecewise(O2_avail, max(UseDirectDrive, UseLocalO2) > 0.5, O2_sys);
-    var eff_O2     := 1.0 - (1.0 - eff_O2_raw) / max(0.35, 0.50 + 0.50 * Cap_density);
+    var eff_O2     := 1.0 - (1.0 - eff_O2_raw) / max(0.35, 0.50 + 0.50 * (Cap_per_mm2 / Cap_per_mm2_ref));
     Slow_O2_sat    := eff_O2;
     Fast_O2_sat    := eff_O2;
     Slow.T_muscle_C := T_muscle_C;
@@ -359,7 +376,7 @@ model MuscleModule()
     var energy_budget = 0;
     var O2_demand_unthrottled := slow_area_fraction * Slow_N_mito * Slow_j_mito_act + (1.0 - slow_area_fraction) * Fast_N_mito * Fast_j_mito_act + (1 - energy_budget) * 0.25 * ((1.0 - slow_area_fraction) * Fast_v_gly);
 
-    // Capillary remodeling (angiogenesis via endothelial shear stress + local hypoxia) (min^-1)
+    // Capillary remodeling (angiogenesis in cap/fiber via endothelial shear stress + local hypoxia) (min^-1)
     k_cap_deg_day     = 0.020;  // day^-1: microvascular regression (t1/2 ~ 35 d)
     f_cap_bedrest     = 0.85;   // constitutive capillary fraction maintained at zero flow
     k_cap_syn_act_day = 0.28;   // shear-stress + hypoxia-driven angiogenesis coupling
@@ -367,7 +384,7 @@ model MuscleModule()
     k_cap_hypox       = 1.50;   // local hypoxia (HIF-1a/VEGF) amplification
     var S_cap_flow    := max(0.0, VO2_flux - VO2_basal) / (Km_cap_flow + max(0.0, VO2_flux - VO2_basal));
     var S_cap_inst    := S_cap_flow * (1.0 + k_cap_hypox * max(0.0, 0.80 - eff_O2));
-    var J_cap_syn_min := (k_cap_deg_day * f_cap_bedrest + k_cap_syn_act_day * S_cap_inst) / 1440.0;
-    var J_cap_deg_min := (k_cap_deg_day * Cap_ratio) / 1440.0;
-    Cap_ratio'         = J_cap_syn_min - J_cap_deg_min;
+    var J_cap_syn_min := (k_cap_deg_day * f_cap_bedrest * Cap_per_fiber_ref + k_cap_syn_act_day * Cap_per_fiber_ref * S_cap_inst) / 1440.0;
+    var J_cap_deg_min := (k_cap_deg_day * Cap_per_fiber) / 1440.0;
+    Cap_per_fiber'     = J_cap_syn_min - J_cap_deg_min;
 end

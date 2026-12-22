@@ -169,14 +169,14 @@ model BrooksLactateShuttle()
     var supported_power_W := supported_legs + supported_lower_back + supported_upper_back + supported_arms;
     var oxygen_scale := (1 - UseEnergyBudget) * c_atp_to_vo2 + UseEnergyBudget * muscle_water_L * 0.022414 / ATP_per_O2;
 
-    M_legs_Cap_ratio         is M_legs.Cap_ratio;
-    M_lower_back_Cap_ratio   is M_lower_back.Cap_ratio;
-    M_upper_back_Cap_ratio   is M_upper_back.Cap_ratio;
-    M_arms_Cap_ratio         is M_arms.Cap_ratio;
-    M_legs_Cap_density       is M_legs.Cap_density;
-    M_lower_back_Cap_density is M_lower_back.Cap_density;
-    M_upper_back_Cap_density is M_upper_back.Cap_density;
-    M_arms_Cap_density       is M_arms.Cap_density;
+    M_legs_Cap_per_fiber       is M_legs.Cap_per_fiber;
+    M_lower_back_Cap_per_fiber is M_lower_back.Cap_per_fiber;
+    M_upper_back_Cap_per_fiber is M_upper_back.Cap_per_fiber;
+    M_arms_Cap_per_fiber       is M_arms.Cap_per_fiber;
+    M_legs_Cap_per_mm2         is M_legs.Cap_per_mm2;
+    M_lower_back_Cap_per_mm2   is M_lower_back.Cap_per_mm2;
+    M_upper_back_Cap_per_mm2   is M_upper_back.Cap_per_mm2;
+    M_arms_Cap_per_mm2         is M_arms.Cap_per_mm2;
 
     // Optional Fick convective O2 delivery law with Bohr capillary transit-time O2 extraction:
     // E_O2_bohr = 1 - (1 - E_O2_max)^(Cap_wb * f_p50_temp / Q_max_rel); lower Q_max lengthens
@@ -189,7 +189,8 @@ model BrooksLactateShuttle()
     SaO2_base         = 0.97;  // Arterial O2 saturation fraction
     E_O2_max          = 0.80;  // Reference maximal systemic a-v O2 extraction at Cap_wb = Q_max_rel = 1
     k_p50_temp        = 0.024; // Oxyhemoglobin log10(P50) thermal sensitivity (per degC)
-    var Cap_wb       := water_legs * M_legs_Cap_density + water_lower_back * M_lower_back_Cap_density + water_upper_back * M_upper_back_Cap_density + water_arms * M_arms_Cap_density;
+    Cap_per_mm2_wb_ref = 422.22; // Reference whole-body capillary density (cap/mm^2)
+    var Cap_wb       := (water_legs * M_legs_Cap_per_mm2 + water_lower_back * M_lower_back_Cap_per_mm2 + water_upper_back * M_upper_back_Cap_per_mm2 + water_arms * M_arms_Cap_per_mm2) / Cap_per_mm2_wb_ref;
     var T_cap_C      := T_muscle_C + water_legs * M_legs_dT_C + water_lower_back * M_lower_back_dT_C + water_upper_back * M_upper_back_dT_C + water_arms * M_arms_dT_C;
     var f_p50_temp   := 10.0^(k_p50_temp * (T_cap_C - 37.0));
     var Hb_eff       := Hb_conc * B_Hb_ratio;

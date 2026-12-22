@@ -237,16 +237,80 @@ parameters:
   mitovd_pct:
     unit: '%'
     leaf_priors:
+    - sex: all
+      fitness_z: 0.0
+      mean: 4.33
+      sd: 0.822
+      interval_95: [2.7189, 5.9411]
     - sex: M
       fitness_z: 1.0
       mean: 5.263
       sd: 1.263
       interval_95: [2.7876, 7.7384]
     - sex: all
+      fitness_z: 2.0
+      mean: 6.28
+      sd: 1.15
+      interval_95: [4.026, 8.534]
+    - sex: all
+      fitness_z: 3.0
+      mean: 7.25
+      sd: 1.25
+      interval_95: [4.8, 9.7]
+  cap_per_fiber:
+    unit: cap/fiber
+    leaf_priors:
+    - sex: all
       fitness_z: 0.0
-      mean: 4.33
-      sd: 0.822
-      interval_95: [2.7189, 5.9411]
+      mean: 1.90
+      sd: 0.45
+      interval_95: [1.018, 2.782]
+    - sex: all
+      fitness_z: 1.0
+      mean: 2.25
+      sd: 0.45
+      interval_95: [1.368, 3.132]
+    - sex: all
+      fitness_z: 2.0
+      mean: 2.65
+      sd: 0.50
+      interval_95: [1.67, 3.63]
+    - sex: all
+      fitness_z: 3.0
+      mean: 3.05
+      sd: 0.55
+      interval_95: [1.972, 4.128]
+  cap_per_mm2:
+    unit: cap/mm^2
+    leaf_priors:
+    - sex: all
+      fitness_z: 0.0
+      mean: 430.0
+      sd: 70.0
+      interval_95: [292.8, 567.2]
+    - sex: all
+      fitness_z: 1.0
+      mean: 485.0
+      sd: 75.0
+      interval_95: [338.0, 632.0]
+    - sex: all
+      fitness_z: 2.0
+      mean: 550.0
+      sd: 80.0
+      interval_95: [393.2, 706.8]
+  fiber_csa_um2:
+    unit: um^2
+    leaf_priors:
+    - sex: all
+      fitness_z: 0.0
+      mean: 4500.0
+      sd: 850.0
+      interval_95: [2834.0, 6166.0]
+    - sex: all
+      fitness_z: 1.0
+      mean: 4700.0
+      sd: 900.0
+      interval_95: [2936.0, 6464.0]
   state3_resp:
     unit: pmol/s/mg
     leaf_priors:

@@ -40,17 +40,23 @@ _STRUCTURAL_STATE_KEYS: Tuple[str, ...] = (
         f"M_{seg}_{pool}_{field}"
         for seg in SEGMENTS
         for pool in MUSCLE_POOLS
-        for field in ("V_mito_scale", "A_CSA", "Q_mito")
+        for field in ("V_mito_um2", "Fiber_CSA_um2", "Q_mito")
     ),
+    *(f"M_{seg}_Cap_per_fiber" for seg in SEGMENTS),
     "B_PV_scale",
     "B_RBCV_scale",
     "H_SV_scale",
 )
 _READOUT_EXTRA_KEYS: Tuple[str, ...] = (
     *(
+        f"M_{seg}_{pool}_Vv_mito_pct"
+        for seg in SEGMENTS
+        for pool in MUSCLE_POOLS
+    ),
+    *(
         f"M_{seg}_{field}"
         for seg in SEGMENTS
-        for field in ("V_mito_total", "CSA_scale", "Vv_mito")
+        for field in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Vv_mito_CS_pct", "Cap_per_mm2")
     ),
     "B_BV_dyn",
     "B_Hb_ratio",
@@ -291,18 +297,25 @@ def _apply_vo2_state(model, state: Mapping[str, float]) -> None:
     for seg in SEGMENTS:
         if f"M_{seg}_alpha_slow" in state:
             model[f"M_{seg}_alpha_slow"] = float(state[f"M_{seg}_alpha_slow"])
-        if f"M_{seg}_Cap_ratio" in state:
-            model[f"M_{seg}_Cap_ratio"] = float(state[f"M_{seg}_Cap_ratio"])
+        if f"M_{seg}_Cap_per_fiber" in state:
+            model[f"M_{seg}_Cap_per_fiber"] = float(state[f"M_{seg}_Cap_per_fiber"])
+        elif f"M_{seg}_Cap_ratio" in state:
+            model[f"M_{seg}_Cap_per_fiber"] = 1.90 * float(state[f"M_{seg}_Cap_ratio"])
         elif f"M_{seg}_Cap_density" in state:
-            model[f"M_{seg}_Cap_ratio"] = float(state[f"M_{seg}_Cap_density"]) * float(model[f"M_{seg}_CSA_scale"])
+            model[f"M_{seg}_Cap_per_fiber"] = 1.90 * float(state[f"M_{seg}_Cap_density"]) * (float(model[f"M_{seg}_Fiber_CSA_um2"]) / 4500.0)
         for pool in MUSCLE_POOLS:
             p = f"M_{seg}_{pool}_"
-            if p + "V_mito_scale" in state:
-                model[p + "V_mito_scale"] = float(state[p + "V_mito_scale"])
+            ref_v = 274.5 if pool == "Slow" else 112.5
+            if p + "V_mito_um2" in state:
+                model[p + "V_mito_um2"] = float(state[p + "V_mito_um2"])
+            elif p + "V_mito_scale" in state:
+                model[p + "V_mito_um2"] = ref_v * float(state[p + "V_mito_scale"])
             elif p + "V_mito" in state:
-                model[p + "V_mito_scale"] = float(state[p + "V_mito"])
-            if p + "A_CSA" in state:
-                model[p + "A_CSA"] = float(state[p + "A_CSA"])
+                model[p + "V_mito_um2"] = ref_v * float(state[p + "V_mito"])
+            if p + "Fiber_CSA_um2" in state:
+                model[p + "Fiber_CSA_um2"] = float(state[p + "Fiber_CSA_um2"])
+            elif p + "A_CSA" in state:
+                model[p + "Fiber_CSA_um2"] = 4500.0 * float(state[p + "A_CSA"])
             if p + "Q_mito" in state:
                 model[p + "Q_mito"] = float(state[p + "Q_mito"])
             elif f"{seg}_Q_mito" in state:
@@ -361,9 +374,9 @@ def measure_acute_vo2max(
         "BV_scale", "B_PV_scale", "B_RBCV_scale", "posture_upright", "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",
         *(f"M_{s}_dT_C" for s in SEGMENTS),
         *(f"M_{s}_alpha_slow" for s in SEGMENTS),
-        *(f"M_{s}_Cap_ratio" for s in SEGMENTS),
+        *(f"M_{s}_Cap_per_fiber" for s in SEGMENTS),
         *(f"M_{s}_{p}_{f}" for s in SEGMENTS for p in MUSCLE_POOLS
-          for f in ("V_mito_scale", "A_CSA", "Q_mito", "shortening_fraction")),
+          for f in ("V_mito_um2", "Fiber_CSA_um2", "Q_mito", "shortening_fraction")),
     ]
     snap = {k: float(r[k]) for k in keep_keys}
 
