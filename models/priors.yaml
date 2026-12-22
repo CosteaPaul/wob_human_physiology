@@ -311,6 +311,19 @@ parameters:
       mean: 4700.0
       sd: 900.0
       interval_95: [2936.0, 6464.0]
+  muscle_glycogen_mmol_kg_dw:
+    unit: mmol/kg dw
+    leaf_priors:
+    - sex: all
+      fitness_z: 0.0
+      mean: 450.0
+      sd: 80.0
+      interval_95: [293.2, 606.8]
+    - sex: all
+      fitness_z: 2.0
+      mean: 560.0
+      sd: 85.0
+      interval_95: [393.4, 726.6]
   state3_resp:
     unit: pmol/s/mg
     leaf_priors:

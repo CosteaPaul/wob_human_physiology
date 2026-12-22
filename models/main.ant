@@ -310,4 +310,33 @@ model BrooksLactateShuttle()
     var HR_sleep           := 0.90 * H_HR_rest * (1.0 + k_hr_sleep_heat * Nocturnal_Repair_Heat);
     var Sleep_eff          := max(0.60, Sleep_eff_base - k_se_heat * Nocturnal_Repair_Heat);
     var Sleep_duration_h   := sleep_opportunity_h * Sleep_eff * max(0.70, 1.0 - k_sol_heat * Nocturnal_Repair_Heat);
+
+    // 8. Whole-Body Muscle Glycogen & Systemic Recovery Debt (Overreaching)
+    //    Chronic glycogen depletion (cubic debt) + unscavenged mitochondrial ROS accumulate
+    //    Overtraining_load, suppressing peripheral remodeling efficiency (Systemic_Adaptation_Eff).
+    M_legs_Glycogen_mmol_kg_dw       is M_legs.Glycogen_mmol_kg_dw;
+    M_lower_back_Glycogen_mmol_kg_dw is M_lower_back.Glycogen_mmol_kg_dw;
+    M_upper_back_Glycogen_mmol_kg_dw is M_upper_back.Glycogen_mmol_kg_dw;
+    M_arms_Glycogen_mmol_kg_dw       is M_arms.Glycogen_mmol_kg_dw;
+    M_legs_ROS_excess       is M_legs.ROS_excess;
+    M_lower_back_ROS_excess is M_lower_back.ROS_excess;
+    M_upper_back_ROS_excess is M_upper_back.ROS_excess;
+    M_arms_ROS_excess       is M_arms.ROS_excess;
+    var Body_Glycogen_mmol_kg_dw := water_legs * M_legs_Glycogen_mmol_kg_dw + water_lower_back * M_lower_back_Glycogen_mmol_kg_dw + water_upper_back * M_upper_back_Glycogen_mmol_kg_dw + water_arms * M_arms_Glycogen_mmol_kg_dw;
+    var Body_ROS_excess          := water_legs * M_legs_ROS_excess + water_lower_back * M_lower_back_ROS_excess + water_upper_back * M_upper_back_ROS_excess + water_arms * M_arms_ROS_excess;
+
+    k_ot_acc_day      = 0.85;   // day^-1: overreaching accumulation from chronic glycogen deficit & ROS
+    k_ot_clear_day    = 0.25;   // day^-1: recovery clearance (t1/2 ~ 2.8 d)
+    k_ros_ot          = 2.0;    // unscavenged ROS weighting into recovery debt
+    k_ot_eff_suppress = 1.60;   // anabolic suppression under elevated Overtraining_load
+    Overtraining_load = 0.0;
+    var legs_glyc_def := max(0.0, 1.0 - M_legs_Glycogen_mmol_kg_dw / 450.0);
+    var body_glyc_def := max(0.0, 1.0 - Body_Glycogen_mmol_kg_dw / 450.0);
+    var glyc_stress   := 0.5 * (legs_glyc_def^3 + body_glyc_def^3);
+    Overtraining_load' = (k_ot_acc_day * (glyc_stress + k_ros_ot * Body_ROS_excess) - k_ot_clear_day * Overtraining_load) / 1440.0;
+    var Systemic_Adaptation_Eff := 1.0 / (1.0 + k_ot_eff_suppress * (Overtraining_load^1.8));
+    M_legs.sys_eff       := Systemic_Adaptation_Eff;
+    M_lower_back.sys_eff := Systemic_Adaptation_Eff;
+    M_upper_back.sys_eff := Systemic_Adaptation_Eff;
+    M_arms.sys_eff       := Systemic_Adaptation_Eff;
 end

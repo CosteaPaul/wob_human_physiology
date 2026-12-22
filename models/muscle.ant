@@ -113,10 +113,21 @@ model MuscleCell()
     gly_availability = 1;
     gly_atp_yield = 0.35;
     gly_lac_yield = 1.35;
-    var v_gly := gly_availability * (V_gly_max * f_q10) * (max(0.0, ADP^3 - ADP_rest^3) / (Km_ADP_gly^3 + ADP^3)) * (Pi / (Pi + 3.0)) / (1 + (lactate / Ki_lac_gly)^2);
+    // Physical muscle glycogen store (mmol glucosyl units / kg dry weight)
+    Glycogen_ref_mmol_kg_dw = 450.0;
+    Glycogen_mmol_kg_dw     = 450.0;
+    k_glyc_refill_day       = 0.72;   // day^-1: ~23 h half-life of post-exercise glycogen resynthesis
+    c_vgly_to_mmol_kg_dw    = 1.65;   // (mmol glucosyl / kg dw) per (mM/min) glycolytic flux
+    var gly_frac            := max(0.0, Glycogen_mmol_kg_dw / max(50.0, Glycogen_ref_mmol_kg_dw));
+    var gly_substrate       := min(1.0, gly_frac * (495.0 / (45.0 + max(0.0, Glycogen_mmol_kg_dw))));
+    var v_gly := gly_availability * gly_substrate * (V_gly_max * f_q10) * (max(0.0, ADP^3 - ADP_rest^3) / (Km_ADP_gly^3 + ADP^3)) * (Pi / (Pi + 3.0)) / (1 + (lactate / Ki_lac_gly)^2);
     J_gly_ATP:  ADP + Pi -> ATP; gly_atp_yield * v_gly;
     J_lac_prod: -> lactate;      gly_lac_yield * v_gly;
     J_lac_ox:   lactate -> ;     j_pyruvate * O2_sat * N_mito * (k_lac_ox * f_q10) * (lactate / (lactate + 2.0));
+
+    var J_glyc_burn_min   := c_vgly_to_mmol_kg_dw * v_gly;
+    var J_glyc_refill_min := (k_glyc_refill_day * max(0.0, Glycogen_ref_mmol_kg_dw - Glycogen_mmol_kg_dw)) / 1440.0;
+    Glycogen_mmol_kg_dw'   = J_glyc_refill_min - J_glyc_burn_min;
 
     // 7. Cellular Adaptation Signaling & Mitohormetic ROS
     K_AK            = 1.05;
@@ -160,12 +171,15 @@ model MuscleCell()
 
     // Mitochondrial volume turnover (um^2 mitochondrial cross-section per fiber, min^-1);
     // calibrated strictly to TEM morphometry (Vv_mito_pct = 100 * V_mito_um2 / Fiber_CSA_um2).
+    var sys_eff        = 1.0;     // systemic recovery efficiency (suppressed by chronic overreaching)
+    k_glyc_ampk        = 0.30;    // low-glycogen AMPK beta-subunit derepression
+    var f_glyc_ampk    := 1.0 + k_glyc_ampk * max(0.0, 1.0 - gly_frac);
     V_mito_ref_um2     = 274.5;   // um^2: reference untrained baseline (6.10% of 4500 um^2 for Slow)
     V_mito_um2         = 274.5;
     k_mito_deg_day     = 0.036;   // day^-1: constitutive organelle mitophagy rate
     f_mito_bedrest     = 0.63;    // constitutive synthesis fraction maintained at zero excitation
-    k_mito_syn_act_day = 1.65;    // activity-driven biogenesis coupling (TEM: Hoppeler/Howald/Botella)
-    var J_mito_syn_min := (k_mito_deg_day * f_mito_bedrest * V_mito_ref_um2 + k_mito_syn_act_day * V_mito_ref_um2 * S_biogen_act_exc) / 1440.0;
+    k_mito_syn_act_day = 1.65;    // activity-driven biogenesis coupling
+    var J_mito_syn_min := (k_mito_deg_day * f_mito_bedrest * V_mito_ref_um2 + k_mito_syn_act_day * V_mito_ref_um2 * S_biogen_act_exc * f_glyc_ampk * sys_eff) / 1440.0;
     var J_mito_deg_min := (k_mito_deg_day * V_mito_um2) / 1440.0;
     V_mito_um2'         = J_mito_syn_min - J_mito_deg_min;
 
@@ -184,7 +198,7 @@ model MuscleCell()
     var d_mtor         := S_mtor_inst - S_cell_mtor;
     var tau_mtor_eff   := tau_mtor_off + (tau_mtor_on - tau_mtor_off) * (0.5 + 0.5 * d_mtor / sqrt(d_mtor^2 + 1e-6));
     S_cell_mtor'        = d_mtor / tau_mtor_eff;
-    var J_csa_syn_min  := (k_csa_deg_day * f_csa_bedrest * Fiber_CSA_ref_um2 + k_csa_syn_act_day * Fiber_CSA_ref_um2 * S_cell_mtor) / 1440.0;
+    var J_csa_syn_min  := (k_csa_deg_day * f_csa_bedrest * Fiber_CSA_ref_um2 + k_csa_syn_act_day * Fiber_CSA_ref_um2 * S_cell_mtor * sys_eff) / 1440.0;
     var J_csa_deg_min  := (k_csa_deg_day * Fiber_CSA_um2) / 1440.0;
     Fiber_CSA_um2'      = J_csa_syn_min - J_csa_deg_min;
 
@@ -257,6 +271,13 @@ model MuscleModule()
     Fast_Vv_mito_pct   is Fast.Vv_mito_pct;
     Slow_Q_mito        is Slow.Q_mito;
     Fast_Q_mito        is Fast.Q_mito;
+    Slow_Glycogen_mmol_kg_dw is Slow.Glycogen_mmol_kg_dw;
+    Fast_Glycogen_mmol_kg_dw is Fast.Glycogen_mmol_kg_dw;
+    Slow_J_ROS_excess        is Slow.J_ROS_excess;
+    Fast_J_ROS_excess        is Fast.J_ROS_excess;
+    var sys_eff        = 1.0;
+    Slow.sys_eff       := sys_eff;
+    Fast.sys_eff       := sys_eff;
 
     // Untrained human vastus lateralis TEM baselines:
     // Type I ~6.10% (274.5 um^2 / 4500 um^2), Type II ~2.50% (112.5 um^2 / 4500 um^2) -> 50/50 mixed 4.30%
@@ -279,6 +300,8 @@ model MuscleModule()
     // Citrate synthase (CS) activity readout: intentionally 1:1 with TEM Vv_mito_pct so
     // known CS-vs-TEM biomarker discrepancies surface transparently as Vv_mito_CS_pct failures.
     var Vv_mito_CS_pct     := Vv_mito_pct;
+    var Glycogen_mmol_kg_dw := slow_area_fraction * Slow_Glycogen_mmol_kg_dw + (1.0 - slow_area_fraction) * Fast_Glycogen_mmol_kg_dw;
+    var ROS_excess         := slow_area_fraction * Slow_J_ROS_excess + (1.0 - slow_area_fraction) * Fast_J_ROS_excess;
 
     Slow_N_mito := global_mito_scale * mito_scale * base_Slow_N_mito * (Slow_Vv_mito_pct / base_Slow_Vv_pct);
     Fast_N_mito := global_mito_scale * mito_scale * base_Fast_N_mito * (Fast_Vv_mito_pct / base_Fast_Vv_pct);
@@ -384,7 +407,7 @@ model MuscleModule()
     k_cap_hypox       = 1.50;   // local hypoxia (HIF-1a/VEGF) amplification
     var S_cap_flow    := max(0.0, VO2_flux - VO2_basal) / (Km_cap_flow + max(0.0, VO2_flux - VO2_basal));
     var S_cap_inst    := S_cap_flow * (1.0 + k_cap_hypox * max(0.0, 0.80 - eff_O2));
-    var J_cap_syn_min := (k_cap_deg_day * f_cap_bedrest * Cap_per_fiber_ref + k_cap_syn_act_day * Cap_per_fiber_ref * S_cap_inst) / 1440.0;
+    var J_cap_syn_min := (k_cap_deg_day * f_cap_bedrest * Cap_per_fiber_ref + k_cap_syn_act_day * Cap_per_fiber_ref * S_cap_inst * sys_eff) / 1440.0;
     var J_cap_deg_min := (k_cap_deg_day * Cap_per_fiber) / 1440.0;
     Cap_per_fiber'     = J_cap_syn_min - J_cap_deg_min;
 end

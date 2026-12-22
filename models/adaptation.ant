@@ -128,7 +128,7 @@ model AdaptationMuscleModule()
     rho_periph_o2     = 2.2063;
     aero_to_max_power = 0.5234;
     theta_cp          = 0.8324;
-    theta_lt1         = 0.6399;
+    theta_lt1         = 0.6459;
     gamma_mito_dim    = 1.3050;
     int_exp_ampk      = 1.5206;
 

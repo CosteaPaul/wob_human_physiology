@@ -22,7 +22,10 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
         for pool in MUSCLE_POOLS
         for attr in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Q_mito")
     ),
-    *(f"M_{seg}_{attr}" for seg in SEGMENTS for attr in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Vv_mito_CS_pct", "Cap_per_fiber", "Cap_per_mm2")),
+    *(f"M_{seg}_{attr}" for seg in SEGMENTS for attr in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Vv_mito_CS_pct", "Cap_per_fiber", "Cap_per_mm2", "Glycogen_mmol_kg_dw")),
+    "Body_Glycogen_mmol_kg_dw",
+    "Overtraining_load",
+    "Systemic_Adaptation_Eff",
     "B_PV_scale",
     "B_RBCV_scale",
     "B_BV_dyn",
