@@ -961,7 +961,7 @@ def apply_adaptation_to_metabolic_model(
     r_fast.athlete_mito_scale = 1.0
     r_fast.VO2_max_cap = float(state["VO2_max_cap"])
     if "SV_scale" in state:
-        r_fast.H_SV_scale = float(state["SV_scale"])
+        r_fast.H_SV_max_mL = 110.0 * float(state["SV_scale"])
     if "BV_scale" in state:
         r_fast.BV_scale = float(state["BV_scale"])
 
@@ -1155,7 +1155,7 @@ def simulate_acute_training_program(
         f_bv0 = max(0.40, (1.0 + 0.90 * (bv0 - 1.0)) / (1.0 + 0.15 * max(0.0, bv0 - 1.0)))
         merged_init["B_PV_scale"] = pv0
         merged_init["B_RBCV_scale"] = rbc0
-        merged_init["H_SV_scale"] = float(np.clip((v_sc ** 0.92) / f_bv0, 0.55, 2.0))
+        merged_init["H_SV_max_mL"] = 110.0 * float(np.clip((v_sc ** 0.92) / f_bv0, 0.55, 2.0))
         csa0 = float(preset["A_CSA"])
         vm0 = float(preset["V_mito"]) * csa0
         cap0 = float(preset["Cap_ratio"])

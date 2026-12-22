@@ -324,6 +324,29 @@ parameters:
       mean: 560.0
       sd: 85.0
       interval_95: [393.4, 726.6]
+  sv_max_mL:
+    unit: mL/beat
+    leaf_priors:
+    - sex: F
+      fitness_z: 0.0
+      mean: 85.0
+      sd: 12.0
+      interval_95: [61.5, 108.5]
+    - sex: M
+      fitness_z: 0.0
+      mean: 110.0
+      sd: 14.0
+      interval_95: [82.6, 137.4]
+    - sex: M
+      fitness_z: 2.0
+      mean: 150.0
+      sd: 18.0
+      interval_95: [114.7, 185.3]
+    - sex: M
+      fitness_z: 3.0
+      mean: 180.0
+      sd: 20.0
+      interval_95: [140.8, 219.2]
   state3_resp:
     unit: pmol/s/mg
     leaf_priors:

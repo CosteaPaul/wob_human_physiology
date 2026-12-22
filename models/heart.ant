@@ -4,8 +4,8 @@ model HeartModule()
     lactate identity "http://identifiers.org/chebi/CHEBI:422"
 
     // Structural & pacemaker properties
-    SV_base_mL = 110.0; // Reference maximal stroke volume (mL/beat) at SV_scale = 1.0
-    SV_scale   = 1.0;   // Ventricular chamber volume / compliance multiplier
+    SV_ref_mL  = 110.0; // Reference untrained maximal stroke volume (mL/beat)
+    SV_max_mL  = 110.0; // Live structural ventricular stroke volume (mL/beat)
     HR_max     = 194.0; // Normothermic sinoatrial maximal firing rate (bpm)
     tau_HR     = 0.28;  // Chronotropic autonomic time constant (min)
 
@@ -55,11 +55,12 @@ model HeartModule()
     var f_thermal     := 1.0 / (1.0 + c_core_skin * max(0.0, T_core_C - 37.0) + c_skin_temp * max(0.0, T_skin_C - 33.0));
     var ex_drive      := VO2_exercise / (0.45 + VO2_exercise);
     var f_inotrop     := f_ef_rest + (1.05 - f_ef_rest) * ex_drive;
-    var SV_scale_eff  := max(0.35, SV_scale)^(0.45 + 0.55 * ex_drive);
+    var sv_rel        := max(0.35, SV_max_mL / max(30.0, SV_ref_mL));
+    var SV_scale_eff  := sv_rel^(0.45 + 0.55 * ex_drive);
     var f_fill        := 1.0 / (1.0 + 0.05 * (max(0.0, HR - 145.0) / 50.0)^2);
 
-    var SV_rest_mL    := SV_base_mL * (max(0.35, SV_scale)^0.45) * f_ef_rest * f_bv * f_ortho_rest * f_thermal;
-    var SV_mL         := SV_base_mL * SV_scale_eff * f_inotrop * f_bv * f_ortho * f_thermal * f_fill;
+    var SV_rest_mL    := SV_ref_mL * (sv_rel^0.45) * f_ef_rest * f_bv * f_ortho_rest * f_thermal;
+    var SV_mL         := SV_ref_mL * SV_scale_eff * f_inotrop * f_bv * f_ortho * f_thermal * f_fill;
 
     // 3. Emergent Resting & Live Heart Rate (Q / SV bounded by pacemaker HR_max_eff)
     var HR_rest   := min(HR_max_eff, Q_rest_L_min * 1000.0 / max(20.0, SV_rest_mL));
@@ -69,18 +70,18 @@ model HeartModule()
     HR' = (HR_target - HR) / tau_HR;
     var Q_L_min := HR * SV_mL / 1000.0;
 
-    // 4. Slow Acute-Driven Eccentric Ventricular Chamber Remodeling (SV_scale')
+    // 4. Slow Acute-Driven Eccentric Ventricular Chamber Remodeling (SV_max_mL')
     //    Driven by normalized cardiac output wall strain (Laplace end-diastolic volume
     //    overload relative to chamber capacity), with pericardial diminishing returns
-    //    (1 / SV_scale^3) and ~90-day half-life remodeling turnover.
+    //    (1 / sv_rel^3) and ~90-day half-life remodeling turnover.
     k_sv_deg_day     = 0.0080; // 1/day: basal myocardial chamber remodeling turnover
     f_sv_bedrest     = 0.80;   // Zero-load bed-rest ventricular chamber asymptote
     k_sv_syn_act_day = 0.145;  // Activity-driven diastolic volume-overload synthesis gain
     var Q_ex_excess  := max(0.0, Q_L_min - Q_rest_L_min);
-    var Q_cap_L_min  := max(8.0, SV_base_mL * max(0.50, SV_scale) * HR_max_eff / 1000.0);
+    var Q_cap_L_min  := max(8.0, SV_max_mL * HR_max_eff / 1000.0);
     var Q_ex_rel     := Q_ex_excess / (0.60 * Q_cap_L_min);
     var S_sv_stretch := (Q_ex_rel^1.6) * f_bv * f_ortho;
-    SV_scale'         = (k_sv_deg_day * f_sv_bedrest + k_sv_syn_act_day * (S_sv_stretch / (max(0.50, SV_scale)^3.0)) - k_sv_deg_day * SV_scale) / 1440.0;
+    SV_max_mL'        = (k_sv_deg_day * f_sv_bedrest * SV_ref_mL + k_sv_syn_act_day * SV_ref_mL * (S_sv_stretch / (max(0.50, sv_rel)^3.0)) - k_sv_deg_day * SV_max_mL) / 1440.0;
 
     // 5. Myocardial Lactate Oxidation & Cardiac Work Readout
     //    Coronary perfusion and myocardial lactate oxidation scale with cardiac output work.

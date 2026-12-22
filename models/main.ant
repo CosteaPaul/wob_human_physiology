@@ -97,7 +97,8 @@ model BrooksLactateShuttle()
     H_O2_demand is H.O2_demand_norm;
     H_lac_in    is H.blood_lac_in;
     H_lac_mult  is H.heart_lac_mult;
-    H_SV_scale    is H.SV_scale;
+    H_SV_max_mL   is H.SV_max_mL;
+    H_SV_ref_mL   is H.SV_ref_mL;
     H_SV_mL       is H.SV_mL;
     H_SV_rest_mL  is H.SV_rest_mL;
     H_Q_L_min     is H.Q_L_min;
@@ -140,17 +141,17 @@ model BrooksLactateShuttle()
     VO2_somatic_rest = 0.30;  // Non-muscle organ resting O2 consumption (L/min)
     O2_sat_normox    = 0.80;  // Normoxic tissue O2 saturation relative to hyperoxic Vmax
     var FiO2_mod     = 1.0;   // Inspired O2 perturbation factor (1.0 = normoxia)
-    c_atp_to_vo2     = 0.38;  // Legacy effective scale
+    c_atp_to_vo2     = 0.44;  // Effective whole-body muscle ATP-to-VO2 scale
     var UseEnergyBudget = 0;
     muscle_water_L = 22;
     ATP_J_per_mmol = 55;
     myosin_efficiency = 0.40;
     ATP_per_O2 = 5;
-    // Use the same reference volume fractions for mechanical and oxidative fluxes.
-    water_legs = 0.48;
-    water_lower_back = 0.22;
-    water_upper_back = 0.18;
-    water_arms = 0.12;
+    // Anatomical skeletal muscle volume fractions (whole-body MRI lower-limb ~56% share).
+    water_legs = 0.56;
+    water_lower_back = 0.17;
+    water_upper_back = 0.16;
+    water_arms = 0.11;
     M.energy_budget            := UseEnergyBudget;
     M_legs.energy_budget       := UseEnergyBudget;
     M_lower_back.energy_budget := UseEnergyBudget;
@@ -184,7 +185,6 @@ model BrooksLactateShuttle()
     // and blood/muscle cooling left-shifts oxyhemoglobin P50 (+0.024 log10/degC), reducing the
     // capillary-to-mitochondrial O2 offloading gradient.
     var UseFickVO2max = 0.0;
-    SV_max_base       = 110.0; // Reference maximal stroke volume (mL/beat) at H.SV_scale = 1.0
     Hb_conc           = 14.5;  // Arterial hemoglobin concentration (g/dL)
     SaO2_base         = 0.97;  // Arterial O2 saturation fraction
     E_O2_max          = 0.80;  // Reference maximal systemic a-v O2 extraction at Cap_wb = Q_max_rel = 1
@@ -194,9 +194,9 @@ model BrooksLactateShuttle()
     var T_cap_C      := T_muscle_C + water_legs * M_legs_dT_C + water_lower_back * M_lower_back_dT_C + water_upper_back * M_upper_back_dT_C + water_arms * M_arms_dT_C;
     var f_p50_temp   := 10.0^(k_p50_temp * (T_cap_C - 37.0));
     var Hb_eff       := Hb_conc * B_Hb_ratio;
-    var Q_max_rel    := H_SV_scale * H_f_bv * (H_HR_max_eff / max(1.0, H_HR_max));
+    var Q_max_rel    := (H_SV_max_mL / max(30.0, H_SV_ref_mL)) * H_f_bv * (H_HR_max_eff / max(1.0, H_HR_max));
     var E_O2_bohr    := 1.0 - ((1.0 - E_O2_max)^((Cap_wb * f_p50_temp) / max(0.25, Q_max_rel)));
-    var VO2_max_fick := (SV_max_base * H_SV_scale * H_f_bv) * H_HR_max_eff * (0.0134 * Hb_eff * SaO2_base) * E_O2_bohr / 1000.0;
+    var VO2_max_fick := (H_SV_max_mL * H_f_bv) * H_HR_max_eff * (0.0134 * Hb_eff * SaO2_base) * E_O2_bohr / 1000.0;
 
     // Hemoglobin saturation caps arterial CaO2 gain in hyperoxia (~+10.5% at FiO2_mod=1.25 from
     // full SaO2 + dissolved plasma O2), while hypoxia tracks the steeper oxyhemoglobin slope.
@@ -220,7 +220,6 @@ model BrooksLactateShuttle()
     H.VO2_demand_in   := max(raw_O2_dem, total_VO2_flux);
     H.CaO2_in         := 13.4 * Hb_eff * SaO2_base * CaO2_fio2_factor;
     H.Cap_eff_in      := Cap_wb * f_p50_temp;
-    H.SV_base_mL      := SV_max_base;
     H.leg_pump_drive  := M_legs_u_mech;
     H.sv_in_vo2cap    := UseFickVO2max;
     H_lac_in          := B_lactate;
@@ -378,7 +377,7 @@ model BrooksLactateShuttle()
     var Metabolic_Compensation := SusMS_comp_max * (E_ex_chronic^2) / (Km_SusMS_comp^2 + E_ex_chronic^2);
     var SusMS                  := SusMS_chronic - Metabolic_Compensation;
     var TDEE_kcal_day          := BMR_kcal_day * SusMS;
-    var SusMS_ceiling          := SusMS_ceil_untrained + k_SusMS_train * max(0.0, H_SV_scale - 1.0);
+    var SusMS_ceiling          := SusMS_ceil_untrained + k_SusMS_train * max(0.0, H_SV_max_mL / max(30.0, H_SV_ref_mL) - 1.0);
     var daily_scope_excess     := max(0.0, SusMS_chronic - SusMS_ceiling);
 
     var fat_pos        := max(0.0, Fat_Mass_kg - Fat_Mass_min_kg);

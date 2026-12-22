@@ -45,7 +45,7 @@ _STRUCTURAL_STATE_KEYS: Tuple[str, ...] = (
     *(f"M_{seg}_Cap_per_fiber" for seg in SEGMENTS),
     "B_PV_scale",
     "B_RBCV_scale",
-    "H_SV_scale",
+    "H_SV_max_mL",
 )
 _READOUT_EXTRA_KEYS: Tuple[str, ...] = (
     *(
@@ -270,10 +270,12 @@ def _apply_vo2_state(model, state: Mapping[str, float]) -> None:
     """Apply structural/cardiac overrides from either acute turnover or adaptation state dicts."""
     if "VO2_max_cap" in state:
         model.VO2_max_cap = float(state["VO2_max_cap"])
-    if "SV_scale" in state:
-        model.H_SV_scale = float(state["SV_scale"])
-    elif "H_SV_scale" in state:
-        model.H_SV_scale = float(state["H_SV_scale"])
+    if "H_SV_max_mL" in state:
+        model.H_SV_max_mL = float(state["H_SV_max_mL"])
+    elif "SV_scale" in state:
+        model.H_SV_max_mL = 110.0 * float(state["SV_scale"])
+    if "H_SV_ref_mL" in state:
+        model.H_SV_ref_mL = float(state["H_SV_ref_mL"])
     if "H_HR_max" in state:
         model.H_HR_max = float(state["H_HR_max"])
     if "Hb_conc" in state:
@@ -369,7 +371,7 @@ def measure_acute_vo2max(
 
     # Snapshot all configured parameters so each sweep step runs from an identical rested state
     keep_keys = [
-        "VO2_max_cap", "H_SV_scale", "H_HR_max", "FiO2_mod",
+        "VO2_max_cap", "H_SV_max_mL", "H_SV_ref_mL", "H_HR_max", "FiO2_mod",
         "UseFickVO2max", "Hb_conc", "SaO2_base", "E_O2_max",
         "BV_scale", "B_PV_scale", "B_RBCV_scale", "posture_upright", "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",
         *(f"M_{s}_dT_C" for s in SEGMENTS),
@@ -467,7 +469,7 @@ def measure_sustainable_power(
         _apply_vo2_state(r, state)
 
     keep_keys = [
-        "VO2_max_cap", "H_SV_scale", "H_HR_max", "FiO2_mod",
+        "VO2_max_cap", "H_SV_max_mL", "H_SV_ref_mL", "H_HR_max", "FiO2_mod",
         "UseFickVO2max", "Hb_conc", "SaO2_base", "E_O2_max",
         "BV_scale", "B_PV_scale", "B_RBCV_scale", "posture_upright",
         "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",

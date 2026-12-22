@@ -26,9 +26,9 @@ def test_cached_global_model_isolation_and_reset():
 
     base_power = float(r1["GlobalPower"])
     r1["GlobalPower"] = base_power + 70.0
-    r1["H_SV_scale"] = 1.25
+    r1["H_SV_max_mL"] = 137.5
     assert float(r2["GlobalPower"]) == pytest.approx(base_power)
-    assert float(r2["H_SV_scale"]) == pytest.approx(1.0)
+    assert float(r2["H_SV_max_mL"]) == pytest.approx(110.0)
 
     r1.simulate(0, 10, 5)
     hr_work = float(r1["HR"])
@@ -36,7 +36,7 @@ def test_cached_global_model_isolation_and_reset():
 
     r1.resetToOrigin()
     assert float(r1["GlobalPower"]) == pytest.approx(base_power)
-    assert float(r1["H_SV_scale"]) == pytest.approx(1.0)
+    assert float(r1["H_SV_max_mL"]) == pytest.approx(110.0)
 
 
 def test_disk_cache_roundtrip_and_invalidation(tmp_path, monkeypatch):

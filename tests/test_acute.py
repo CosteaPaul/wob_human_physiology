@@ -168,7 +168,7 @@ def test_fick_vo2max_and_generative_priors_condition_acute_mc():
     r = load_global_model()
     assert np.isclose(float(r["VO2_max_fick"]), 3.218, atol=0.05)
     r["UseFickVO2max"] = 1.0
-    r["H_SV_scale"] = 1.5
+    r["H_SV_max_mL"] = 165.0
     assert np.isclose(float(r["eff_VO2_cap"]), 1.5 * float(r["VO2_max_fick"]) / 1.5, rtol=1e-4)
 
     pop_m = sample_fick_population_prior(40, sex="M", age_yr=26, fitness_z=2.0, seed=7)
@@ -225,7 +225,7 @@ def test_fick_vo2max_does_not_double_divide_sv_scale():
     # 1. Submaximal SV & HR scale cleanly with SV_scale under both Fick and fixed VO2_max_cap
     r["UseFickVO2max"] = 1.0
     r["GlobalPower"] = 120.0
-    r["H_SV_scale"] = 1.0
+    r["H_SV_max_mL"] = 110.0
     r.simulate(0.0, 5.0, 11)
     hr_base = float(r["HR"])
     sv_base = float(r["H_SV_mL"])
@@ -233,7 +233,7 @@ def test_fick_vo2max_does_not_double_divide_sv_scale():
     r.resetAll()
     r["UseFickVO2max"] = 1.0
     r["GlobalPower"] = 120.0
-    r["H_SV_scale"] = 1.5
+    r["H_SV_max_mL"] = 165.0
     r.simulate(0.0, 5.0, 11)
     hr_big = float(r["HR"])
     sv_big = float(r["H_SV_mL"])

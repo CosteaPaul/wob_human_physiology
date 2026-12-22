@@ -68,7 +68,7 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
     "B_RBCV_scale",
     "B_BV_dyn",
     "B_Hb_ratio",
-    "H_SV_scale",
+    "H_SV_max_mL",
     "H_SV_mL",
     "H_SV_rest_mL",
     "H_HR_rest",
@@ -125,7 +125,7 @@ def _structural_targets(model) -> Dict[str, Tuple[str, ...]]:
     ids = set(model.getGlobalParameterIds())
     out: Dict[str, Tuple[str, ...]] = {}
     for key, cands in (
-        ("H_SV_base_mL", ("SV_max_base",)),
+        ("H_SV_base_mL", ("H_SV_ref_mL",)),
         ("H_HR_max", ("H_HR_max",)),
         ("Hb_conc", ("Hb_conc",)),
         ("H_E_O2_active", ("H_E_O2_active",)),
@@ -602,9 +602,9 @@ def resolve_event_initial_state(
         for seg in SEGMENTS:
             init[f"M_{seg}_Cap_per_fiber"] = 1.90 * cap_scale
     if "SV_scale" in cb:
-        init["H_SV_scale"] = float(cb["SV_scale"])
+        init["H_SV_max_mL"] = 110.0 * float(cb["SV_scale"])
     elif "VO2_max_scale" in cb:
-        init["H_SV_scale"] = float(cb["VO2_max_scale"])
+        init["H_SV_max_mL"] = 110.0 * float(cb["VO2_max_scale"])
     if "HR_rest" in cb:
         init["H_HR_rest"] = float(cb["HR_rest"])
     if overrides:
@@ -612,12 +612,14 @@ def resolve_event_initial_state(
             key = str(k)
             val = float(v)
             if key == "VO2_max_scale":
-                init["H_SV_scale"] = val
+                init["H_SV_max_mL"] = 110.0 * val
                 continue
             init[key] = val
             # Sync constitutive setpoints when explicit untrained physical baselines are overridden
             if cohort in (None, "untrained", "sedentary", "individual_reported"):
-                if key.endswith("_Cap_per_fiber") and f"{key}_ref" not in overrides:
+                if key == "H_SV_max_mL" and "H_SV_ref_mL" not in overrides:
+                    init["H_SV_ref_mL"] = val
+                elif key.endswith("_Cap_per_fiber") and f"{key}_ref" not in overrides:
                     init[f"{key}_ref"] = val
                 elif key.endswith("_V_mito_um2"):
                     ref_k = key.replace("_V_mito_um2", "_V_mito_ref_um2")

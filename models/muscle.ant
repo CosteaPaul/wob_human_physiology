@@ -187,9 +187,9 @@ model MuscleCell()
     Fiber_CSA_ref_um2  = 4500.0;  // um^2: reference untrained human vastus lateralis fiber CSA
     Fiber_CSA_um2      = 4500.0;
     var mech_load      = 0.0;     // whole-muscle mechanical load fraction (u_mech = Power / EffectiveMaxPower)
-    k_csa_deg_day      = 0.015;   // day^-1: constitutive myofibrillar proteolysis rate
+    k_csa_deg_day      = 0.0125;  // day^-1: constitutive myofibrillar proteolysis rate (~55 d t1/2)
     f_csa_bedrest      = 0.64;    // constitutive synthesis fraction maintained at zero excitation
-    k_csa_syn_act_day  = 0.32;    // mechanotransduction-driven MyoPS coupling
+    k_csa_syn_act_day  = 0.25;    // mechanotransduction-driven MyoPS coupling
     k_interf_cell      = 5.5;     // energetic AMPK/TSC2 inhibition of mTORC1
     tau_mtor_on        = 1.0;     // min: tension-time integration to activate mTORC1/p70S6K
     tau_mtor_off       = 240.0;   // min: multi-hour post-bout MyoPS persistence
@@ -418,11 +418,11 @@ model MuscleModule()
     Neural_drive         = 1.0;
     k_neural_deg_day     = 0.015;  // day^-1: ~46 d detraining half-life
     f_neural_bedrest     = 0.85;   // constitutive neuromuscular drive under zero heavy loading
-    k_neural_syn_act_day = 0.14;   // high-force corticospinal excitability & rate-coding gain
+    k_neural_syn_act_day = 0.22;   // high-force corticospinal excitability & rate-coding gain
     gamma_neural_dim     = 2.50;   // diminishing returns as neural drive approaches ceiling
     tau_neural_on        = 1.0;    // min: rapid high-force motor-unit synchronization
     tau_neural_off       = 180.0;  // min: post-bout corticospinal facilitation tail
-    var S_neural_inst    := (u_mech^2.0) * (slow_area_fraction * Slow_u_drive + (1.0 - slow_area_fraction) * Fast_u_drive);
+    var S_neural_inst    := (u_mech^4.0) * (slow_area_fraction * Slow_u_drive + (1.0 - slow_area_fraction) * Fast_u_drive);
     S_neural_sig          = 0.0;
     var d_neural         := S_neural_inst - S_neural_sig;
     var tau_neural_eff   := tau_neural_off + (tau_neural_on - tau_neural_off) * (0.5 + 0.5 * d_neural / sqrt(d_neural^2 + 1e-6));

@@ -49,7 +49,7 @@ def test_event_schedule_matches_manual_loop():
     r["P_legs"] = 0.0
     r.simulate(2640.0, 5040.0, 2)
 
-    for key in ("M_legs_Slow_V_mito_um2", "M_legs_Fast_V_mito_um2", "B_PV_scale", "B_RBCV_scale", "H_SV_scale"):
+    for key in ("M_legs_Slow_V_mito_um2", "M_legs_Fast_V_mito_um2", "B_PV_scale", "B_RBCV_scale", "H_SV_max_mL"):
         assert res_ev["final_state"][key] == pytest.approx(float(r[key]), rel=2e-3)
 
 
@@ -131,8 +131,8 @@ def test_structural_prior_draws_populated_and_widens_spread():
     assert len(mc_full["structural_draws"]) >= 5
     for key, vals in mc_full["structural_draws"].items():
         assert len(vals) == 12
-    assert mc_full["mc_fold_ci"]["H_SV_scale"]["std"] > 0.0
-    assert mc_full["mc_fold_ci"]["H_SV_scale"]["std"] >= mc_base["mc_fold_ci"]["H_SV_scale"]["std"]
+    assert mc_full["mc_fold_ci"]["H_SV_max_mL"]["std"] > 0.0
+    assert mc_full["mc_fold_ci"]["H_SV_max_mL"]["std"] >= mc_base["mc_fold_ci"]["H_SV_max_mL"]["std"]
 
 
 def test_repeating_event_matches_unrolled_events():
@@ -157,7 +157,7 @@ def test_repeating_event_matches_unrolled_events():
     )
     res_u = simulate_event_schedule(unrolled)
     res_c = simulate_event_schedule(compact)
-    for k in ("M_legs_Slow_V_mito_um2", "M_legs_Fast_V_mito_um2", "B_PV_scale", "B_RBCV_scale", "H_SV_scale"):
+    for k in ("M_legs_Slow_V_mito_um2", "M_legs_Fast_V_mito_um2", "B_PV_scale", "B_RBCV_scale", "H_SV_max_mL"):
         assert res_c["final_state"][k] == pytest.approx(res_u["final_state"][k], rel=1e-3)
 
 

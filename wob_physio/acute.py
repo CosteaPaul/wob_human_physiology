@@ -269,7 +269,7 @@ def sample_fick_population_prior(
 
     params: Dict[str, np.ndarray] = {
         "UseFickVO2max": np.ones(n, dtype=float),
-        "H_SV_scale": sv_scale,
+        "H_SV_max_mL": 110.0 * sv_scale,
         "H_HR_max": hr_max,
         "Hb_conc": hb,
         "E_O2_max": e_o2,
@@ -552,7 +552,7 @@ def simulate_acute_mc(
     for key, arr in samples.items():
         if key.endswith("_alpha_slow") and np.any((arr < 0) | (arr > 1)):
             raise ValueError(f"{key} must be a fraction in [0, 1]")
-        if (key.endswith("_mito_scale") or key in {"VO2_max_cap", "H_SV_scale", "H_HR_rest", "H_HR_max"}) and np.any(arr <= 0):
+        if (key.endswith("_mito_scale") or key in {"VO2_max_cap", "H_SV_max_mL", "H_HR_rest", "H_HR_max"}) and np.any(arr <= 0):
             raise ValueError(f"{key} must be positive")
     for obs in observations:
         if not isinstance(obs.step, int) or not 0 <= obs.step < len(steps):
