@@ -24,14 +24,14 @@ def _():
         TrainingPhase,
         TrainingProgram,
         format_fitness_quantile,
-        load_adaptation_model,
+        load_global_model,
         resolve_initial_state,
         resolve_prior,
         sample_adaptation_parameter_overrides,
     )
     from wob_physio.training import fitness_z_to_adaptation_baseline
 
-    r_adapt_shared = load_adaptation_model()
+    r_adapt_shared = load_global_model()
 
     return (
         SEGMENTS,
@@ -309,22 +309,9 @@ def _(
         return float(np.clip(1.0 - 0.003 * max(0.0, float(age_yr) - 30.0), 0.78, 1.0))
 
     def simulate_cell_replicates(prog, cells, age_yr=None, measured_dict=None, seed=42, reps_per_cell=_REPS_PER_CELL):
-        from wob_physio.model import MUSCLE_POOLS
-        from wob_physio.training import _tissue_keys
-
         measured_dict = measured_dict or {}
         _r = r_adapt_shared
-        _r.resetToOrigin()
-        _param_keys = ["k_vo2_syn", "k_vo2_decay", "f_muscle_FFM"]
-        for _seg in SEGMENTS:
-            _param_keys.extend([
-                f"M_{_seg}_alpha_slow",
-                *_tissue_keys(_seg),
-                f"M_{_seg}_k_cap_syn", f"M_{_seg}_k_cap_decay",
-                f"M_{_seg}_k_neural_syn", f"M_{_seg}_k_neural_decay",
-                f"M_{_seg}_k_aero_neural",
-            ])
-        _base_defaults = {k: float(_r[k]) for k in _param_keys}
+        _base_defaults = None
 
         _cell_specs = {}
         for _sx, _zv in cells:

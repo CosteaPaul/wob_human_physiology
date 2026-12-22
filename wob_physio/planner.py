@@ -17,19 +17,17 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import pandas as pd
 
-from wob_physio.model import SEGMENTS, load_adaptation_model, MUSCLE_POOLS
+from wob_physio.model import SEGMENTS, load_global_model, MUSCLE_POOLS
 from wob_physio.priors import resolve_prior
 from wob_physio.training import (
     TrainingPhase,
     TrainingProgram,
-    _reset_roadrunner_pristine,
-    _tissue_keys,
     resolve_initial_state,
     sample_adaptation_parameter_overrides,
     simulate_training_program,
 )
 
-# Reference untrained VO2max (mL/kg/min) corresponding to VO2_max_scale = 1.0 in adaptation.ant
+# Reference untrained VO2max (mL/kg/min) corresponding to VO2_max_scale = 1.0
 REF_VO2MAX_REL = 43.2
 
 _CACHED_ADAPTATION_MODEL = None
@@ -40,7 +38,7 @@ def _get_adaptation_model(r_adapt=None):
     if r_adapt is not None:
         return r_adapt
     if _CACHED_ADAPTATION_MODEL is None:
-        _CACHED_ADAPTATION_MODEL = load_adaptation_model()
+        _CACHED_ADAPTATION_MODEL = load_global_model()
     return _CACHED_ADAPTATION_MODEL
 
 
@@ -1034,17 +1032,7 @@ def run_plan_mc_uncertainty(
 ) -> Dict[str, Any]:
     """Propagate baseline prior uncertainty + biological kinetic uncertainty through the daily plan."""
     r = _get_adaptation_model(r_adapt)
-    param_keys = ["k_vo2_syn", "k_vo2_stretch", "k_vo2_decay", "f_muscle_FFM"]
-    for seg in SEGMENTS:
-        param_keys.extend([
-            f"M_{seg}_alpha_slow",
-            *_tissue_keys(seg),
-            f"M_{seg}_k_cap_syn", f"M_{seg}_k_cap_decay",
-            f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
-            f"M_{seg}_k_aero_neural",
-        ])
-    _reset_roadrunner_pristine(r)
-    base_defaults = {k: float(r[k]) for k in param_keys}
+    base_defaults = None
 
     total_weeks = int(plan.constraints.total_weeks)
     weeks_grid = np.arange(0, total_weeks + 1, dtype=float)
@@ -1093,7 +1081,7 @@ def run_plan_mc_uncertainty(
                 steps_per_day=1, tracked_keys=tracked,
             )
             if sim is None:
-                r_fresh = load_adaptation_model()
+                r_fresh = load_global_model()
                 sim = _safe_simulate(
                     plan.program, r_fresh, plan.priors.fitness_z_effective, init_ovr,
                     steps_per_day=1, tracked_keys=tracked,
@@ -1184,18 +1172,8 @@ def run_pareto_mc_uncertainty(
     (``P(selected beats Pure Z2)``) are computed consistently.
     """
     r = _get_adaptation_model(r_adapt)
-    param_keys = ["k_vo2_syn", "k_vo2_stretch", "k_vo2_decay", "f_muscle_FFM", "k_ot_clear"]
-    for seg in SEGMENTS:
-        param_keys.extend([
-            f"M_{seg}_alpha_slow",
-            *_tissue_keys(seg),
-            f"M_{seg}_k_cap_syn", f"M_{seg}_k_cap_decay",
-            f"M_{seg}_k_neural_syn", f"M_{seg}_k_neural_decay",
-            f"M_{seg}_k_aero_neural",
-        ])
-    _reset_roadrunner_pristine(r)
-    base_defaults = {k: float(r[k]) for k in param_keys}
-    base_ot_clear = base_defaults["k_ot_clear"]
+    base_defaults = None
+    base_ot_clear = float(r["k_ot_clear_day"])
 
     vo2_pr = plan.priors.priors["VO2max_rel"]
     hr_pr = plan.priors.priors["HR_rest"]
@@ -1216,7 +1194,7 @@ def run_pareto_mc_uncertainty(
         k_ovr = sample_adaptation_parameter_overrides(rng, base_defaults, sample_alpha_slow=False)
         init_ovr.update(k_ovr)
         init_ovr["M_legs_alpha_slow"] = alpha_d
-        init_ovr["k_ot_clear"] = base_ot_clear * float(np.clip(rng.lognormal(mu_ot, sigma_ot), 0.65, 1.55))
+        init_ovr["k_ot_clear_day"] = base_ot_clear * float(np.clip(rng.lognormal(mu_ot, sigma_ot), 0.65, 1.55))
         draws.append(init_ovr)
 
     # Pick unique target plans: Pareto front + selected + Pure Z2 baseline

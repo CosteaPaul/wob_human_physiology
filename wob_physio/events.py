@@ -26,6 +26,7 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
         f"M_{seg}_{attr}"
         for seg in SEGMENTS
         for attr in (
+            "alpha_slow",
             "V_mito_um2",
             "Fiber_CSA_um2",
             "Vv_mito_pct",
@@ -328,7 +329,7 @@ class EventSchedule:
 
             if not is_active and not has_resist:
                 events.append(PowerEvent(t_cur, dict(zero)))
-            elif not is_active and has_resist:
+            if has_resist:
                 # Heavy-resistance sets: 3 sessions/wk of N_sets x 30 s high-tension contractions with 2.5 min rest
                 seg_max_w = {"legs": 216.0, "lower_back": 90.0, "upper_back": 81.0, "arms": 63.0}
                 res_powers = {
@@ -344,7 +345,9 @@ class EventSchedule:
                 work_min = 0.5
                 rest_min = 2.5
                 res_mode = "strength" if bool(getattr(ph, "progressive_overload", True)) else "fixed"
-                t_offset = 0.0
+                # Offset resistance sets by 240 min on concurrent phases so they don't collide with AM aerobic bouts
+                res_base_offset = 240.0 if is_active else 0.0
+                t_offset = res_base_offset
                 for _ in range(n_sets):
                     if t_offset >= period_min:
                         break
@@ -356,9 +359,9 @@ class EventSchedule:
                         events.append(PowerEvent(t_cur + t_offset + work_min, dict(zero)))
                     t_offset += work_min + rest_min
                 for s_idx in range(n_sessions):
-                    t_s = t_cur + s_idx * period_min
-                    busy_windows.append((t_s - 30.0, min(t_s + t_offset, t_cur + phase_min) + 60.0))
-            else:
+                    t_s = t_cur + s_idx * period_min + res_base_offset
+                    busy_windows.append((t_s - 30.0, min(t_s + (t_offset - res_base_offset), t_cur + phase_min) + 60.0))
+            if is_active:
                 if has_power:
                     pw = float(ph.power_watts)
                 elif reference_power_w is not None:

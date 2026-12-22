@@ -1,11 +1,10 @@
-"""Multi-week Training Program encoder & Antimony adaptation bridge.
+"""Multi-week Training Program encoder & unified ``main.ant`` simulation bridge.
 
 Connects a structured ``TrainingProgram`` (endurance modality, frequency, session
 duration, intensity, progressive overload, and per-muscle heavy resistance training)
-to the slow-timescale Antimony ODE model ``models/adaptation.ant`` (time unit = 1 day),
-and transfers the resulting adapted physiological state into:
-1. The fast-timescale metabolic Antimony model (``models/main.ant``)
-2. The MuJoCo ``AthleteProfile`` musculoskeletal twin (``utils/athlete_twin.py``)
+directly to the mechanistic Antimony ODE model ``models/main.ant`` via SBML Events
+(``wob_physio.events``), and transfers the resulting adapted physiological state into
+the MuJoCo ``AthleteProfile`` musculoskeletal twin (``utils/athlete_twin.py``).
 """
 
 from dataclasses import dataclass, field, replace
@@ -15,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import numpy as np
 
-from wob_physio.model import SEGMENTS, load_adaptation_model, load_global_model, MUSCLE_POOLS
+from wob_physio.model import SEGMENTS, load_global_model, MUSCLE_POOLS
 from wob_physio.acute import AcuteStep
 from wob_physio.session import (
     BED_REST_STEPS,
@@ -23,6 +22,7 @@ from wob_physio.session import (
     integrate_session,
     load_session_model,
     measure_acute_vo2max,
+    measure_sustainable_power,
     simulate_acute_turnover,
 )
 
@@ -348,134 +348,144 @@ class TrainingProgram:
         return cls(name=str(spec.get("name", "Training Program")), phases=phases)
 
 
-def _reset_roadrunner_pristine(r_adapt) -> None:
-    r_adapt.resetToOrigin()
-    fit = getattr(r_adapt, "_multiscale_fit", None)
-    if fit is not None:
-        from wob_physio.multiscale import apply_multiscale_fit
+def _translate_legacy_init_to_main(
+    resolved_init: Mapping[str, float],
+    program: TrainingProgram,
+) -> Dict[str, float]:
+    """Translate cohort/athlete/legacy initial_state keys into physical ``main.ant`` states."""
+    out: Dict[str, float] = {}
+    # Apply phase-level systemic boundary conditions from the first phase if uniform
+    if program.phases:
+        ph0 = program.phases[0]
+        if float(ph0.antioxidant_supp) > 0.0:
+            for seg in SEGMENTS:
+                out[f"M_{seg}_antioxidant_supp"] = float(ph0.antioxidant_supp)
+        if abs(float(ph0.energy_intake_delta_kcal)) > 1e-6:
+            out["energy_intake_delta_kcal"] = float(ph0.energy_intake_delta_kcal)
 
-        apply_multiscale_fit(r_adapt, fit)
+    if not resolved_init:
+        return out
 
+    # Direct physical keys pass straight through; legacy scale keys convert to physical units
+    if "SV_scale" in resolved_init and "H_SV_max_mL" not in resolved_init:
+        sv_sc = float(resolved_init["SV_scale"])
+        out["H_SV_max_mL"] = 110.0 * sv_sc
+        out["B_PV_scale"] = float(np.clip(1.0 + 0.50 * (sv_sc - 1.0), 0.85, 1.35))
+        out["B_RBCV_scale"] = float(np.clip(1.0 + 0.42 * (sv_sc - 1.0), 0.85, 1.30))
+    elif "VO2_max_scale" in resolved_init and "H_SV_max_mL" not in resolved_init:
+        v_sc = float(resolved_init["VO2_max_scale"])
+        out["H_SV_max_mL"] = 110.0 * float(np.clip(v_sc ** 0.88, 0.55, 2.15))
+        out["B_PV_scale"] = float(np.clip(1.0 + 0.50 * (v_sc - 1.0), 0.85, 1.35))
+        out["B_RBCV_scale"] = float(np.clip(1.0 + 0.42 * (v_sc - 1.0), 0.85, 1.30))
+    if "HR_rest" in resolved_init and "H_HR_rest" not in resolved_init:
+        out["H_HR_rest"] = float(resolved_init["HR_rest"])
+    if "FFM_0_kg" in resolved_init and "FFM_kg" not in resolved_init:
+        out["FFM_kg"] = float(resolved_init["FFM_0_kg"])
+    if "Fat_Mass_kg" in resolved_init:
+        out["Fat_Mass_kg"] = float(resolved_init["Fat_Mass_kg"])
+    if "antioxidant_supp" in resolved_init:
+        for seg in SEGMENTS:
+            out[f"M_{seg}_antioxidant_supp"] = float(resolved_init["antioxidant_supp"])
 
-_DEFAULT_TRACKED_KEYS: Tuple[str, ...] = tuple(
-    [
-        "VO2_max_scale",
-        "VO2_max_cap",
-        "VO2_max_rel",
-        "SV_scale",
-        "HR_rest",
-        "HR_sleep",
-        "Nocturnal_Repair_Heat",
-        "SMR_rel",
-        "Sleep_eff",
-        "Sleep_duration_h",
-        "Sleep_duration_rel",
-        "sleep_opportunity_h",
-        "antioxidant_supp",
-        "ros_biogen_eff",
-        "Total_MaxPower",
-        "WholeBody_Muscle_CSA_scale",
-        "WholeBody_FFM_scale",
-        "Body_Mass_kg",
-        "FFM_kg",
-        "Delta_FFM_kg",
-        "Fat_Mass_kg",
-        "BF_pct",
-        "BMR_kcal_day",
-        "TDEE_kcal_day",
-        "Modality_Vv_mito",
-        "Modality_Vv_mito_CS",
-        "Modality_AeroCap",
-        "Maintained_Power_scale",
-        "SusMS_ceiling",
-        "Additive_Scope",
-        "SusMS",
-        "Overtraining_load",
-        "Systemic_Adaptation_Eff",
-    ]
-    + [
-        k
-        for seg in SEGMENTS
-        for k in (
-            f"M_{seg}_Slow_V_mito",
-            f"M_{seg}_alpha_slow",
-            f"M_{seg}_slow_area_fraction",
-            f"M_{seg}_Fast_V_mito",
-            f"M_{seg}_Slow_A_CSA",
-            f"M_{seg}_Fast_A_CSA",
-            f"M_{seg}_Slow_V_mito_norm",
-            f"M_{seg}_Fast_V_mito_norm",
-            f"M_{seg}_A_CSA_total",
-            f"M_{seg}_Neural_drive",
-            f"{seg}_Strength_1RM",
-            f"M_{seg}_V_mito_total",
-            f"{seg}_Vv_mito",
-            f"{seg}_Vv_mito_CS",
-            f"{seg}_Q_mito",
-            f"M_{seg}_Cap_ratio",
-            f"M_{seg}_Cap_density",
-            f"{seg}_MaxPower",
-            f"{seg}_AeroCap",
-        )
-    ]
-)
-
-
-def _prepare_session(slow, fast, phase: TrainingPhase) -> None:
-    pools = MUSCLE_POOLS
-    state = {key: float(slow[key]) for key in ("VO2_max_cap", "SV_scale", "HR_rest")}
     for seg in SEGMENTS:
-        state[f"M_{seg}_Cap_ratio"] = float(slow[f"M_{seg}_Cap_ratio"])
-        for pool in pools:
-            for attr in ("V_mito", "A_CSA"):
-                key = f"M_{seg}_{pool}_{attr}"
-                state[key] = float(slow[key])
-    apply_adaptation_to_metabolic_model(state, fast)
-    for seg in SEGMENTS:
-        fast[f"M_{seg}_antioxidant_supp"] = phase.antioxidant_supp
-        fast[f"M_{seg}_alpha_slow"] = slow[f"M_{seg}_alpha_slow"]
-        for pool in pools:
-            key = f"M_{seg}_{pool}_v_mito_unit"
-            fast[key] = fast[f"init({key})"] * slow[f"{seg}_Q_mito"]
+        if f"M_{seg}_alpha_slow" in resolved_init:
+            out[f"M_{seg}_alpha_slow"] = float(resolved_init[f"M_{seg}_alpha_slow"])
+        if f"M_{seg}_Cap_ratio" in resolved_init and f"M_{seg}_Cap_per_fiber" not in resolved_init:
+            out[f"M_{seg}_Cap_per_fiber"] = 1.90 * float(resolved_init[f"M_{seg}_Cap_ratio"])
+        if f"M_{seg}_Neural_drive" in resolved_init:
+            out[f"M_{seg}_Neural_drive"] = float(resolved_init[f"M_{seg}_Neural_drive"])
+        for pool in MUSCLE_POOLS:
+            v_ref = 274.5 if pool == "Slow" else 112.5
+            vm_k = f"M_{seg}_{pool}_V_mito"
+            csa_k = f"M_{seg}_{pool}_A_CSA"
+            if vm_k in resolved_init and f"M_{seg}_{pool}_V_mito_um2" not in resolved_init:
+                out[f"M_{seg}_{pool}_V_mito_um2"] = v_ref * float(resolved_init[vm_k])
+            if csa_k in resolved_init and f"M_{seg}_{pool}_Fiber_CSA_um2" not in resolved_init:
+                out[f"M_{seg}_{pool}_Fiber_CSA_um2"] = 4500.0 * float(resolved_init[csa_k])
 
-
-def _session_inputs(slow, fast, phase: TrainingPhase, power_w: float) -> Dict[str, float]:
-    _prepare_session(slow, fast, phase)
-    impulses = integrate_session(fast, phase.session_steps(power_w), phase.modality_shares())
-    frequency = phase.aerobic_sessions_per_week / 7.0
-    # Slow synthesis rates use a 30-minute reference session per day.
-    dose = frequency / 30.0
-    reserve = fast["H_HR_max"] - fast["H_HR_rest"]
-    if reserve <= 0:
-        raise ValueError("Maximum heart rate must exceed resting heart rate")
-    recovery = impulses["recovery_o2_l"]
-    hr_int = impulses["HR"] / reserve
-    str_int = max(0.0, impulses["H_S_sv_stretch"])
-    # Per-session cardiac mechanotransduction saturates over prolonged bouts (~30 min moderate
-    # session half-saturation) so 2-hour easy rides do not multiply gene expression 4-fold
-    # while short intense bursts retain meaningful signaling dose.
-    k_sess_cardiac = 15.0
-    inputs = {
-        "work_o2_l_day": frequency * (impulses["total_VO2_flux"] - recovery),
-        "recovery_o2_l_day": frequency * recovery,
-        "hr_reserve_dose": frequency * (hr_int / (k_sess_cardiac + max(0.0, hr_int))),
-        "sv_stretch_dose": frequency * (str_int / (k_sess_cardiac + str_int)),
-        "glycolytic_dose": 0.0,
+    # Pass through any native main.ant physical keys & turnover rate overrides
+    _LEGACY_ONLY = {
+        "VO2_max_scale", "VO2_max_basal", "SV_scale", "SV_scale_basal", "HR_rest",
+        "FFM_0_kg", "antioxidant_supp",
     }
+    for k, v in resolved_init.items():
+        if k in _LEGACY_ONLY or k.endswith(("_V_mito", "_V_mito_basal", "_A_CSA", "_A_CSA_basal", "_Cap_ratio", "_Cap_basal")):
+            continue
+        out[k] = float(v)
+    return out
+
+
+def _augment_main_state_compat(
+    raw: Mapping[str, float],
+    *,
+    vo2_l_min: float,
+    sust_p_w: float,
+    base_p_w: float,
+    base_ffm_kg: float,
+    eval_shares: Mapping[str, float],
+) -> Dict[str, float]:
+    """Attach backward-compatible derived keys alongside physical ``main.ant`` readouts."""
+    st: Dict[str, float] = {k: float(v) for k, v in raw.items() if isinstance(v, (int, float, np.floating))}
+    st["VO2_max_cap"] = float(vo2_l_min)
+    st["VO2_max_scale"] = float(vo2_l_min) / 3.2
+    bm = float(st.get("Body_Mass_kg", 75.0))
+    st["VO2_max_rel"] = 1000.0 * float(vo2_l_min) / max(30.0, bm)
+    st["SV_scale"] = float(st.get("H_SV_max_mL", 110.0)) / 110.0
+    st["HR_rest"] = float(st.get("H_HR_rest", 60.0))
+    st["Maintained_Power_W"] = float(sust_p_w)
+    st["Maintained_Power_scale"] = float(sust_p_w) / max(1.0, float(base_p_w))
+    st["Sleep_duration_rel"] = float(st.get("Sleep_duration_h", 7.5)) / 7.5
+
+    ffm = float(st.get("FFM_kg", base_ffm_kg))
+    st["Delta_FFM_kg"] = ffm - float(base_ffm_kg)
+    st["WholeBody_FFM_scale"] = ffm / max(1.0, float(base_ffm_kg))
+
+    seg_w = {"legs": 0.56, "lower_back": 0.17, "upper_back": 0.16, "arms": 0.11}
+    wb_csa = 0.0
+    mod_vv = 0.0
+    mod_vv_cs = 0.0
+    sh_sum = max(1e-9, sum(float(eval_shares.get(s, 0.0)) for s in SEGMENTS))
     for seg in SEGMENTS:
-        prefix = f"M_{seg}_"
-        alpha = slow[prefix + "slow_area_fraction"]
-        weights = (("Slow", alpha), ("Fast", 1.0 - alpha))
-        for pool, weight in weights:
-            cell = prefix + pool + "_"
-            glycolysis = max(0.0, impulses[cell + "v_gly"]) / fast[cell + "V_gly_max"]
-            inputs["glycolytic_dose"] += slow[seg + "_w_mass"] * weight * dose * glycolysis
-            inputs[cell + "biogen_dose"] = dose * max(0.0, impulses[cell + "S_cell_biogen"])
-            for target, source in (("remodel_dose", "S_cell_q_remodel"),
-                                   ("damage_dose", "J_ROS_excess"), ("force_dose", "f_force")):
-                value = weight * dose * max(0.0, impulses[cell + source])
-                inputs[prefix + target] = inputs.get(prefix + target, 0.0) + value
-    return inputs
+        sv = float(st.get(f"M_{seg}_Slow_V_mito_um2", 274.5))
+        fv = float(st.get(f"M_{seg}_Fast_V_mito_um2", 112.5))
+        sc = float(st.get(f"M_{seg}_Slow_Fiber_CSA_um2", 4500.0))
+        fc = float(st.get(f"M_{seg}_Fast_Fiber_CSA_um2", 4500.0))
+        csa_tot = float(st.get(f"M_{seg}_Fiber_CSA_um2", 0.5 * (sc + fc))) / 4500.0
+        vm_tot = float(st.get(f"M_{seg}_V_mito_um2", 0.5 * (sv + fv))) / 193.5
+        vv = float(st.get(f"M_{seg}_Vv_mito_pct", 4.30)) / 4.30
+        vv_cs = float(st.get(f"M_{seg}_Vv_mito_CS_pct", 4.30)) / 4.30
+        cap_f = float(st.get(f"M_{seg}_Cap_per_fiber", 1.90))
+        cap_d = float(st.get(f"M_{seg}_Cap_per_mm2", 422.222222))
+        s_1rm = float(st.get(f"M_{seg}_Strength_1RM_scale", csa_tot))
+        alpha_s = float(st.get(f"M_{seg}_alpha_slow", 0.5))
+        slow_area = (alpha_s * sc) / max(1.0, alpha_s * sc + (1.0 - alpha_s) * fc)
+
+        st[f"M_{seg}_Slow_V_mito"] = sv / 274.5
+        st[f"M_{seg}_Fast_V_mito"] = fv / 112.5
+        st[f"M_{seg}_Slow_A_CSA"] = sc / 4500.0
+        st[f"M_{seg}_Fast_A_CSA"] = fc / 4500.0
+        st[f"M_{seg}_A_CSA_total"] = csa_tot
+        st[f"M_{seg}_V_mito_total"] = vm_tot
+        st[f"M_{seg}_slow_area_fraction"] = slow_area
+        st[f"{seg}_Vv_mito"] = vv
+        st[f"{seg}_Vv_mito_CS"] = vv_cs
+        st[f"{seg}_Q_mito"] = float(st.get(f"M_{seg}_Slow_Q_mito", 1.0))
+        st[f"M_{seg}_Cap_ratio"] = cap_f / 1.90
+        st[f"M_{seg}_Cap_density"] = cap_d / (1.0e6 * 1.90 / 4500.0)
+        st[f"{seg}_Strength_1RM"] = s_1rm
+        st[f"{seg}_MaxPower"] = csa_tot
+        st[f"{seg}_AeroCap"] = vv * csa_tot
+        wb_csa += seg_w[seg] * csa_tot
+        w_m = float(eval_shares.get(seg, 0.0)) / sh_sum
+        mod_vv += w_m * vv
+        mod_vv_cs += w_m * vv_cs
+
+    st["WholeBody_Muscle_CSA_scale"] = wb_csa
+    st["Total_MaxPower"] = wb_csa
+    st["Modality_Vv_mito"] = mod_vv
+    st["Modality_Vv_mito_CS"] = mod_vv_cs
+    st["Modality_AeroCap"] = mod_vv * wb_csa
+    return st
 
 
 def simulate_training_program(
@@ -490,15 +500,13 @@ def simulate_training_program(
     fitness_z: Optional[float] = None,
     session_update_days: float = 7.0,
 ) -> Dict[str, Any]:
-    """Simulate a ``TrainingProgram`` through ``models/adaptation.ant``.
+    """Simulate a ``TrainingProgram`` directly on ``models/main.ant`` via SBML Events.
 
-    Initializes the athlete's baseline state from continuous ``fitness_z``,
-    ``athlete`` (``AthleteProfile`` or JSON path), and/or explicit ``initial_state`` overrides.
+    Compiles all endurance, interval, resistance, rest, and bed-rest phases into an
+    ``EventSchedule`` and integrates ``models/main.ant`` continuously, then evaluates
+    emergent VO2max and sustainable power directly from the acute tissue states.
     """
-    if r_adapt is None:
-        r_adapt = load_adaptation_model()
-    else:
-        _reset_roadrunner_pristine(r_adapt)
+    from wob_physio.events import EventSchedule, simulate_event_schedule
 
     resolved_init = resolve_initial_state(
         cohort=cohort,
@@ -506,140 +514,80 @@ def simulate_training_program(
         overrides=initial_state,
         fitness_z=fitness_z,
     )
-    if resolved_init:
-        r_adapt.setValues(list(resolved_init.keys()), [float(v) for v in resolved_init.values()])
+    main_init = _translate_legacy_init_to_main(resolved_init, program)
 
-    # Initialize evaluation readout weights from the first active movement phase
-    first_eval_shares = dict(MODALITY_SHARES["rowing"])
+    # Identify evaluation modality shares from the first active movement phase
+    eval_shares = dict(MODALITY_SHARES["rowing"])
     for ph in program.phases:
         sh = ph.modality_shares()
         if sum(sh.values()) > 0.01:
-            first_eval_shares = sh
+            eval_shares = sh
             break
-    for seg in SEGMENTS:
-        r_adapt[f"eval_w_{seg}"] = float(first_eval_shares.get(seg, 0.0))
 
-    keys_tuple = tuple(tracked_keys) if tracked_keys is not None else _DEFAULT_TRACKED_KEYS
-    if getattr(r_adapt, "_cached_tc_keys", None) != keys_tuple:
-        r_adapt.timeCourseSelections = ["time", *keys_tuple]
-        r_adapt._cached_tc_keys = keys_tuple
+    sched = EventSchedule.from_training_program(program)
+    ev_res = simulate_event_schedule(
+        sched,
+        initial_state=main_init,
+        use_fick=True,
+    )
 
-    # Bulk C++ initial readout of all selected columns in one SWIG call
-    init_vals = np.asarray(r_adapt.getSelectedValues(), dtype=float)[1:]
-    init_row = np.empty((1, 1 + len(keys_tuple)), dtype=float)
-    init_row[0, 0] = 0.0
-    init_row[0, 1:] = init_vals
-    blocks: List[np.ndarray] = [init_row]
+    m_eval = load_global_model()
+    raw_init = ev_res["initial_state"]
+    base_ffm = float(raw_init.get("FFM_kg", 60.0))
+    base_vo2 = float(measure_acute_vo2max(model=m_eval, shares=eval_shares, state=raw_init, use_fick=True)["vo2_max_l_min"])
+    base_p = float(measure_sustainable_power(model=m_eval, shares=eval_shares, state=raw_init, use_fick=True)["sustainable_power_w"])
+
+    init_snapshot = _augment_main_state_compat(
+        raw_init, vo2_l_min=base_vo2, sust_p_w=base_p, base_p_w=base_p, base_ffm_kg=base_ffm, eval_shares=eval_shares
+    )
+
     phase_snapshots: List[Dict[str, Any]] = []
-
-    # When phase_snapshots are not requested, consecutive active phases still update
-    # acute session integrals every `session_update_days`, so skip algebraic coalescing.
-    exec_phases = [(ph, ph.duration_days) for ph in program.phases if ph.duration_days > 0]
-
-    current_eval_shares = first_eval_shares
-    prev_rload: Optional[Dict[str, float]] = None
-    prev_rsets: Optional[Dict[str, float]] = None
-    prev_sys: Optional[Tuple[float, float, float]] = None
-
-    t_cur = 0.0
-    last_vals = init_vals
-    fast = getattr(r_adapt, "_session_model", None)
-    session_inputs: Dict[str, float] = {}
-    for phase, days in exec_phases:
-        if session_inputs:
-            r_adapt.setValues(list(session_inputs), [0.0] * len(session_inputs))
-            session_inputs = {}
-        shares = phase.modality_shares()
-        share_sum = sum(shares.values())
-        if share_sum > 0.01 and shares != current_eval_shares:
-            current_eval_shares = shares
-            for seg in SEGMENTS:
-                r_adapt[f"eval_w_{seg}"] = float(current_eval_shares.get(seg, 0.0))
-
-        if phase.resistance_load != prev_rload:
-            for seg in SEGMENTS:
-                r_adapt[f"resist_load_{seg}"] = float(phase.resistance_load.get(seg, 0.0))
-            prev_rload = phase.resistance_load
-        if phase.resistance_sets_norm != prev_rsets:
-            for seg in SEGMENTS:
-                r_adapt[f"resist_sets_{seg}"] = float(phase.resistance_sets_norm.get(seg, 0.0))
-            prev_rsets = phase.resistance_sets_norm
-
-        sys_cfg = (float(phase.sleep_opportunity_h), float(phase.antioxidant_supp), float(phase.energy_intake_delta_kcal))
-        if sys_cfg != prev_sys:
-            r_adapt.sleep_opportunity_h = sys_cfg[0]
-            r_adapt.antioxidant_supp = sys_cfg[1]
-            r_adapt.energy_intake_delta_kcal = sys_cfg[2]
-            prev_sys = sys_cfg
-
-        a_int = float(phase.aerobic_intensity)
-        a_dur = float(phase.aerobic_duration_min or 0.0)
-        if phase.work_sec is not None and phase.reps is not None:
-            a_dur = phase.work_sec * phase.reps / 60.0
-        a_swk = float(phase.aerobic_sessions_per_week or 0.0)
-        has_power = phase.power_watts is not None and phase.power_watts > 0.0
-        is_active = (has_power or a_int > 0.0) and a_dur > 0.0 and a_swk > 0.0 and share_sum > 0.01
-
-        if not is_active:
-            for seg in SEGMENTS:
-                r_adapt[f"P_{seg}"] = 0.0
-            r_adapt.session_min = 0.0
-            r_adapt.sessions_per_day = 0.0
-            if days > 0:
-                n_pts = max(2, int(round(days * steps_per_day)) + 1)
-                sim = np.asarray(r_adapt.simulate(t_cur, t_cur + days, n_pts), dtype=float)
-                blocks.append(sim[1:, :])
-                last_vals = sim[-1, 1:]
-                t_cur += days
-        else:
-            sess_per_day = a_swk / 7.0
-            r_adapt.session_min = a_dur
-            r_adapt.sessions_per_day = sess_per_day
-
-            rem = days
-            cadence = float(session_update_days)
-            if cadence <= 0.0:
-                raise ValueError("session_update_days must be positive")
-            while rem > 1e-9:
-                step_d = min(cadence, rem)
-                reference = "P_struct_modality_W" if phase.progressive_overload else "P_ref_modality_W"
-                p_tot_w = float(phase.power_watts) if has_power else a_int * float(r_adapt[reference])
-                if fast is None:
-                    fast = load_session_model()
-                    r_adapt._session_model = fast
-                session_inputs = _session_inputs(r_adapt, fast, phase, p_tot_w)
-                r_adapt.setValues(list(session_inputs), list(session_inputs.values()))
-                for seg in SEGMENTS:
-                    r_adapt[f"P_{seg}"] = float(shares.get(seg, 0.0)) * p_tot_w
-                n_pts = max(2, int(round(step_d * steps_per_day)) + 1)
-                sim = np.asarray(r_adapt.simulate(t_cur, t_cur + step_d, n_pts), dtype=float)
-                blocks.append(sim[1:, :])
-                last_vals = sim[-1, 1:]
-                t_cur += step_d
-                rem -= step_d
-
-        if include_snapshots:
-            snap = {k: float(last_vals[idx]) for idx, k in enumerate(keys_tuple)}
-            snap["phase_name"] = phase.name
-            snap["time_days"] = t_cur
-            snap["time_weeks"] = t_cur / 7.0
+    active_phases = [ph for ph in program.phases if ph.duration_days > 0]
+    t_cum_days = 0.0
+    if include_snapshots:
+        for ph, raw_snap in zip(active_phases, ev_res["phase_snapshots"]):
+            t_cum_days += float(ph.duration_days)
+            v_ph = float(measure_acute_vo2max(model=m_eval, shares=eval_shares, state=raw_snap, use_fick=True)["vo2_max_l_min"])
+            p_ph = float(measure_sustainable_power(model=m_eval, shares=eval_shares, state=raw_snap, use_fick=True)["sustainable_power_w"])
+            snap = _augment_main_state_compat(
+                raw_snap, vo2_l_min=v_ph, sust_p_w=p_ph, base_p_w=base_p, base_ffm_kg=base_ffm, eval_shares=eval_shares
+            )
+            snap["phase_name"] = ph.name
+            snap["time_days"] = t_cum_days
+            snap["time_weeks"] = t_cum_days / 7.0
             phase_snapshots.append(snap)
+        final_state = dict(phase_snapshots[-1]) if phase_snapshots else dict(init_snapshot)
+    else:
+        raw_fin = ev_res["final_state"]
+        v_fin = float(measure_acute_vo2max(model=m_eval, shares=eval_shares, state=raw_fin, use_fick=True)["vo2_max_l_min"])
+        p_fin = float(measure_sustainable_power(model=m_eval, shares=eval_shares, state=raw_fin, use_fick=True)["sustainable_power_w"])
+        final_state = _augment_main_state_compat(
+            raw_fin, vo2_l_min=v_fin, sust_p_w=p_fin, base_p_w=base_p, base_ffm_kg=base_ffm, eval_shares=eval_shares
+        )
+        t_cum_days = sum(float(ph.duration_days) for ph in active_phases)
 
-    mat = np.vstack(blocks) if len(blocks) > 1 else init_row
-    t_arr = mat[:, 0]
-    init_snapshot = {k: float(init_vals[idx]) for idx, k in enumerate(keys_tuple)}
-    final_state = {k: float(last_vals[idx]) for idx, k in enumerate(keys_tuple)}
-    fold_changes = {
-        k: float(last_vals[idx]) / max(float(init_vals[idx]), 1e-9)
-        for idx, k in enumerate(keys_tuple)
+    keys_tuple = tuple(tracked_keys) if tracked_keys is not None else tuple(init_snapshot.keys())
+    fold_changes: Dict[str, float] = {}
+    for k in keys_tuple:
+        if k in init_snapshot and k in final_state and isinstance(init_snapshot[k], (int, float)):
+            fold_changes[k] = float(final_state[k]) / max(float(init_snapshot[k]), 1e-9)
+
+    # Compact phase-boundary trajectory arrays for compatibility with plotting callers
+    traj_snaps = [init_snapshot, *(phase_snapshots if phase_snapshots else [final_state])]
+    t_arr = np.array([0.0] + [float(s.get("time_days", t_cum_days)) for s in traj_snaps[1:]], dtype=float)
+    trajectory = {
+        k: np.array([float(s.get(k, 0.0)) for s in traj_snaps], dtype=float)
+        for k in keys_tuple
+        if isinstance(init_snapshot.get(k, 0.0), (int, float))
     }
+
     return {
         "program_name": program.name,
         "cohort": cohort or (_athlete_attr(athlete, "fitness_cohort") if athlete is not None else "untrained") or "untrained",
         "initial_state": init_snapshot,
         "time_days": t_arr,
         "time_weeks": t_arr / 7.0,
-        "trajectory": {k: mat[:, idx + 1] for idx, k in enumerate(keys_tuple)},
+        "trajectory": trajectory,
         "final_state": final_state,
         "fold_changes": fold_changes,
         "phase_snapshots": phase_snapshots,
@@ -674,16 +622,39 @@ def _tissue_keys(seg):
 
 def sample_adaptation_parameter_overrides(
     rng: np.random.Generator,
-    base_defaults: Dict[str, float],
+    base_defaults: Optional[Dict[str, float]] = None,
     cv_spec: Optional[Dict[str, float]] = None,
     sample_alpha_slow: bool = True,
 ) -> Dict[str, float]:
-    """Draw one random set of ``models/adaptation.ant`` rate constants from log-normal
+    """Draw one random set of ``models/main.ant`` turnover rate constants from log-normal
     priors centered on the nominal model parameters.
     """
     cvs = dict(ADAPTATION_PARAM_UNCERTAINTY_CV)
     if cv_spec:
         cvs.update(cv_spec)
+
+    if base_defaults is None:
+        r = load_global_model()
+        base_defaults = {}
+        for k in ("H_k_sv_syn_act_day", "H_k_sv_deg_day", "B_k_pv_syn_day", "B_k_rbc_crit_day"):
+            try:
+                base_defaults[k] = float(r[k])
+            except Exception:
+                pass
+        for seg in SEGMENTS:
+            for k in (f"M_{seg}_alpha_slow", f"M_{seg}_k_cap_syn_act_day", f"M_{seg}_k_cap_deg_day",
+                      f"M_{seg}_k_neural_syn_act_day", f"M_{seg}_k_neural_deg_day"):
+                try:
+                    base_defaults[k] = float(r[k])
+                except Exception:
+                    pass
+            for pool in MUSCLE_POOLS:
+                for attr in ("k_mito_syn_act_day", "k_mito_deg_day", "k_csa_syn_act_day", "k_csa_deg_day"):
+                    k = f"M_{seg}_{pool}_{attr}"
+                    try:
+                        base_defaults[k] = float(r[k])
+                    except Exception:
+                        pass
 
     def _lognormal_mult(cv: float) -> float:
         if cv <= 0.0:
@@ -692,7 +663,6 @@ def sample_adaptation_parameter_overrides(
         mu = -0.5 * sigma * sigma
         return float(rng.lognormal(mean=mu, sigma=sigma))
 
-    # Draw systemic multipliers + muscle-shared kinetic multipliers
     m_mito_syn = _lognormal_mult(cvs["k_mito_syn"])
     m_mito_dec = _lognormal_mult(cvs["k_mito_decay"])
     m_csa_syn = _lognormal_mult(cvs["k_csa_syn"])
@@ -701,32 +671,40 @@ def sample_adaptation_parameter_overrides(
     m_cap_dec = _lognormal_mult(cvs["k_cap_decay"])
     m_neur_syn = _lognormal_mult(cvs["k_neural_syn"])
     m_neur_dec = _lognormal_mult(cvs["k_neural_decay"])
-    m_aero_neur = _lognormal_mult(cvs["k_aero_neural"])
     m_vo2_syn = _lognormal_mult(cvs["k_vo2_syn"])
     m_vo2_dec = _lognormal_mult(cvs["k_vo2_decay"])
-    m_ffm = _lognormal_mult(cvs["f_muscle_FFM"])
 
-    sampled: Dict[str, float] = {
-        "k_vo2_syn": base_defaults["k_vo2_syn"] * m_vo2_syn,
-        "k_vo2_decay": base_defaults["k_vo2_decay"] * m_vo2_dec,
-        "f_muscle_FFM": float(np.clip(base_defaults["f_muscle_FFM"] * m_ffm, 0.14, 0.38)),
-    }
-    if "k_vo2_stretch" in base_defaults:
-        sampled["k_vo2_stretch"] = base_defaults["k_vo2_stretch"] * m_vo2_syn
+    sampled: Dict[str, float] = {}
+    for k, mult in (
+        ("H_k_sv_syn_act_day", m_vo2_syn),
+        ("H_k_sv_deg_day", m_vo2_dec),
+        ("B_k_pv_syn_day", m_vo2_syn),
+        ("B_k_rbc_crit_day", m_vo2_syn),
+    ):
+        if k in base_defaults:
+            sampled[k] = base_defaults[k] * mult
 
     for seg in SEGMENTS:
         for pool in MUSCLE_POOLS:
-            for tissue, syn, decay in (("mito", m_mito_syn, m_mito_dec), ("csa", m_csa_syn, m_csa_dec)):
-                prefix = f"M_{seg}_{pool}_k_{tissue}_"
-                key = prefix + "syn"
-                sampled[key] = base_defaults[key] * syn
-                sampled[prefix + "decay"] = base_defaults[prefix + "decay"] * decay
-        sampled[f"M_{seg}_k_cap_syn"] = base_defaults[f"M_{seg}_k_cap_syn"] * m_cap_syn
-        sampled[f"M_{seg}_k_cap_decay"] = base_defaults[f"M_{seg}_k_cap_decay"] * m_cap_dec
-        sampled[f"M_{seg}_k_neural_syn"] = base_defaults[f"M_{seg}_k_neural_syn"] * m_neur_syn
-        sampled[f"M_{seg}_k_neural_decay"] = base_defaults[f"M_{seg}_k_neural_decay"] * m_neur_dec
-        sampled[f"M_{seg}_k_aero_neural"] = base_defaults[f"M_{seg}_k_aero_neural"] * m_aero_neur
-        if sample_alpha_slow:
+            for attr, mult in (
+                ("k_mito_syn_act_day", m_mito_syn),
+                ("k_mito_deg_day", m_mito_dec),
+                ("k_csa_syn_act_day", m_csa_syn),
+                ("k_csa_deg_day", m_csa_dec),
+            ):
+                k = f"M_{seg}_{pool}_{attr}"
+                if k in base_defaults:
+                    sampled[k] = base_defaults[k] * mult
+        for attr, mult in (
+            ("k_cap_syn_act_day", m_cap_syn),
+            ("k_cap_deg_day", m_cap_dec),
+            ("k_neural_syn_act_day", m_neur_syn),
+            ("k_neural_deg_day", m_neur_dec),
+        ):
+            k = f"M_{seg}_{attr}"
+            if k in base_defaults:
+                sampled[k] = base_defaults[k] * mult
+        if sample_alpha_slow and f"M_{seg}_alpha_slow" in base_defaults:
             base_a = base_defaults[f"M_{seg}_alpha_slow"]
             a_draw = rng.normal(loc=base_a, scale=base_a * cvs["alpha_slow"])
             sampled[f"M_{seg}_alpha_slow"] = float(np.clip(a_draw, 0.25, 0.80))
@@ -810,33 +788,37 @@ def simulate_training_program_mc(
     Returns the nominal result dict augmented with ``mc_fold_ci`` mapping each tracked
     readout key to ``{"mean", "median", "std", "ci95_lo", "ci95_hi", "ci68_lo", "ci68_hi", "samples"}``.
     """
-    if r_adapt is None:
-        r_adapt = load_adaptation_model()
-
-    # 1. Run nominal point-estimate simulation
+    # 1. Run nominal point-estimate simulation directly on main.ant
     nominal = simulate_training_program(
         program,
-        r_adapt=r_adapt,
         cohort=cohort,
         athlete=athlete,
         initial_state=initial_state,
         steps_per_day=steps_per_day,
     )
 
-    # Record nominal default kinetic parameters once
-    _reset_roadrunner_pristine(r_adapt)
-    param_keys = ["k_vo2_syn", "k_vo2_stretch", "k_vo2_decay", "f_muscle_FFM"]
+    # Record nominal default turnover parameters from main.ant once
+    r_base = load_global_model()
+    base_defaults: Dict[str, float] = {}
+    for k in ("H_k_sv_syn_act_day", "H_k_sv_deg_day", "B_k_pv_syn_day", "B_k_rbc_crit_day"):
+        try:
+            base_defaults[k] = float(r_base[k])
+        except Exception:
+            pass
     for seg in SEGMENTS:
-        param_keys.extend([
-            f"M_{seg}_alpha_slow",
-                        *_tissue_keys(seg),
-            f"M_{seg}_k_cap_syn",
-            f"M_{seg}_k_cap_decay",
-            f"M_{seg}_k_neural_syn",
-            f"M_{seg}_k_neural_decay",
-            f"M_{seg}_k_aero_neural",
-        ])
-    base_defaults = {k: float(r_adapt[k]) for k in param_keys}
+        for k in (f"M_{seg}_alpha_slow", f"M_{seg}_k_cap_syn_act_day", f"M_{seg}_k_cap_deg_day",
+                  f"M_{seg}_k_neural_syn_act_day", f"M_{seg}_k_neural_deg_day"):
+            try:
+                base_defaults[k] = float(r_base[k])
+            except Exception:
+                pass
+        for pool in MUSCLE_POOLS:
+            for attr in ("k_mito_syn_act_day", "k_mito_deg_day", "k_csa_syn_act_day", "k_csa_deg_day"):
+                k = f"M_{seg}_{pool}_{attr}"
+                try:
+                    base_defaults[k] = float(r_base[k])
+                except Exception:
+                    pass
 
     # Don't overwrite alpha_slow if caller explicitly passed it in initial_state
     caller_sets_alpha = bool(

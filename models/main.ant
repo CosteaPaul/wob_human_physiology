@@ -59,10 +59,10 @@ model BrooksLactateShuttle()
     var P_arms       = 18.0;
 
     M.Power            := GlobalPower;
-    M_legs.Power       := piecewise(P_legs,       UseSegmentPowers > 0.5, 0.48 * GlobalPower);
-    M_lower_back.Power := piecewise(P_lower_back, UseSegmentPowers > 0.5, 0.22 * GlobalPower);
-    M_upper_back.Power := piecewise(P_upper_back, UseSegmentPowers > 0.5, 0.18 * GlobalPower);
-    M_arms.Power       := piecewise(P_arms,       UseSegmentPowers > 0.5, 0.12 * GlobalPower);
+    M_legs.Power       := piecewise(P_legs,       UseSegmentPowers > 0.5, water_legs * GlobalPower);
+    M_lower_back.Power := piecewise(P_lower_back, UseSegmentPowers > 0.5, water_lower_back * GlobalPower);
+    M_upper_back.Power := piecewise(P_upper_back, UseSegmentPowers > 0.5, water_upper_back * GlobalPower);
+    M_arms.Power       := piecewise(P_arms,       UseSegmentPowers > 0.5, water_arms * GlobalPower);
 
     // Expose segment freshness factors & Heart Rate for MuJoCo force-ceiling modulation
     F            is M.F_fatigue;
@@ -143,7 +143,7 @@ model BrooksLactateShuttle()
     VO2_somatic_rest = 0.30;  // Non-muscle organ resting O2 consumption (L/min)
     O2_sat_normox    = 0.80;  // Normoxic tissue O2 saturation relative to hyperoxic Vmax
     var FiO2_mod     = 1.0;   // Inspired O2 perturbation factor (1.0 = normoxia)
-    c_atp_to_vo2     = 0.44;  // Effective whole-body muscle ATP-to-VO2 scale
+    c_atp_to_vo2     = 0.38;  // Effective whole-body muscle ATP-to-VO2 scale
     var UseEnergyBudget = 0;
     muscle_water_L = 22;
     ATP_J_per_mmol = 55;
@@ -239,7 +239,7 @@ model BrooksLactateShuttle()
     J_out_lower_back: M_lower_back.lactate -> ; (k_mct4 / M_lower_back.f_interstitial) * (M_lower_back.lactate - B.lactate);
     J_out_upper_back: M_upper_back.lactate -> ; (k_mct4 / M_upper_back.f_interstitial) * (M_upper_back.lactate - B.lactate);
     J_out_arms:       M_arms.lactate       -> ; (k_mct4 / M_arms.f_interstitial)       * (M_arms.lactate       - B.lactate);
-    J_in_blood:       -> B.lactate; (k_mct4 / f_blood_to_musc) * (0.48 * (M_legs.lactate - B.lactate) + 0.22 * (M_lower_back.lactate - B.lactate) + 0.18 * (M_upper_back.lactate - B.lactate) + 0.12 * (M_arms.lactate - B.lactate));
+    J_in_blood:       -> B.lactate; (k_mct4 / f_blood_to_musc) * (water_legs * (M_legs.lactate - B.lactate) + water_lower_back * (M_lower_back.lactate - B.lactate) + water_upper_back * (M_upper_back.lactate - B.lactate) + water_arms * (M_arms.lactate - B.lactate));
     J_import:         B.lactate -> H.lactate; H_lac_mult * k_mct1 * B.lactate / (1.0 + B.lactate / Km_sys_lac);
 
     // 6. Per-Segment Bone & Tendon Mechanical Load-Bearing Modules

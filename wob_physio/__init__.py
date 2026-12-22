@@ -30,7 +30,7 @@ from wob_physio.events import (
     simulate_event_schedule_mc,
     simulate_training_events,
 )
-from wob_physio.model import SEGMENTS, get_models_dir, load_adaptation_model, load_global_model
+from wob_physio.model import SEGMENTS, get_models_dir, load_global_model
 from wob_physio.session import (
     BED_REST_STEPS,
     HABITUAL_DAILY_STEPS,
@@ -127,7 +127,6 @@ __all__ = [
     "infer_fitness_z_from_vo2max",
     "quantile_to_fitness_z",
     "integrate_session",
-    "load_adaptation_model",
     "load_global_model",
     "load_model_priors",
     "load_session_model",

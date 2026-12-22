@@ -327,7 +327,7 @@ model MuscleModule()
     var O2_sys           = 0.80;
     Cap_per_fiber_ref    = 1.90;    // capillaries / fiber: untrained human vastus lateralis reference
     Cap_per_fiber        = 1.90;
-    Cap_per_mm2_ref      = 422.22;  // cap / mm^2 = 1e6 * 1.90 / 4500 um^2
+    var Cap_per_mm2_ref  := 1.0e6 * Cap_per_fiber_ref / 4500.0;  // cap / mm^2 = 1e6 * 1.90 / 4500 um^2
     var Cap_per_mm2      := 1.0e6 * Cap_per_fiber / max(500.0, Fiber_CSA_um2);
     var T_muscle_C       = 37.0;
     var antioxidant_supp = 0.0;

@@ -19,7 +19,7 @@ def _():
     if str(_root) not in sys.path:
         sys.path.insert(0, str(_root))
 
-    from wob_physio.model import load_adaptation_model
+    from wob_physio.model import load_global_model
     from wob_physio.planner import (
         AthleteProfileInput,
         build_initial_state_from_priors,
@@ -37,7 +37,7 @@ def _():
         TrainingProgram,
         alt,
         build_initial_state_from_priors,
-        load_adaptation_model,
+        load_global_model,
         mo,
         np,
         pd,
@@ -71,7 +71,7 @@ def _(
     TrainingPhase,
     TrainingProgram,
     build_initial_state_from_priors,
-    load_adaptation_model,
+    load_global_model,
     np,
     pd,
     resolve_generic_athlete_priors,
@@ -243,7 +243,7 @@ def _(
             }
         )
 
-    _r_adapt = load_adaptation_model()
+    _r_adapt = load_global_model()
     _ath = AthleteProfileInput(sex="male", age_yr=22.0, fitness_z=1.3, hr_max_bpm=HR_MAX)
     _resolved = resolve_generic_athlete_priors(_ath)
     _init = build_initial_state_from_priors(_resolved, vo2_rel=55.0, hr_rest=HR_REST, alpha_slow_vl=0.50)

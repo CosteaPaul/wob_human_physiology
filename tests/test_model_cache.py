@@ -6,7 +6,6 @@ import pytest
 from wob_physio.model import (
     clear_model_cache,
     get_models_dir,
-    load_adaptation_model,
     load_global_model,
     models_content_hash,
 )
@@ -43,30 +42,30 @@ def test_disk_cache_roundtrip_and_invalidation(tmp_path, monkeypatch):
     """Editing an .ant file changes the SHA-256 digest and invalidates the snapshot cache."""
     models_copy = tmp_path / "models"
     models_copy.mkdir()
-    adapt_src = get_models_dir() / "adaptation.ant"
-    adapt_dst = models_copy / "adaptation.ant"
-    shutil.copy2(adapt_src, adapt_dst)
+    for src in sorted(get_models_dir().glob("*.ant")):
+        shutil.copy2(src, models_copy / src.name)
+    muscle_dst = models_copy / "muscle.ant"
 
     cache_dir = tmp_path / "cache"
     monkeypatch.setenv("WOB_PHYSIO_CACHE_DIR", str(cache_dir))
     monkeypatch.delenv("WOB_PHYSIO_NO_CACHE", raising=False)
     clear_model_cache(disk=False)
 
-    h1 = models_content_hash(models_copy, files=("adaptation.ant",))
-    r1 = load_adaptation_model(models_dir=str(models_copy), sync_from_muscle=False)
-    cached_files = list(cache_dir.glob("adaptation_*.rr"))
+    h1 = models_content_hash(models_copy)
+    r1 = load_global_model(models_dir=str(models_copy))
+    cached_files = list(cache_dir.glob("main_*.rr"))
     assert len(cached_files) == 1
 
     # Simulate a fresh process (clear in-memory cache, keep disk cache)
     clear_model_cache(disk=False)
-    r2 = load_adaptation_model(models_dir=str(models_copy), sync_from_muscle=False)
-    assert float(r2["base_VO2_max"]) == pytest.approx(float(r1["base_VO2_max"]))
+    r2 = load_global_model(models_dir=str(models_copy))
+    assert float(r2["H_SV_max_mL"]) == pytest.approx(float(r1["H_SV_max_mL"]))
 
-    # Mutate adaptation.ant content -> must change digest and miss old snapshot
-    adapt_dst.write_text(adapt_dst.read_text(encoding="utf-8") + "\n// cache bust\n", encoding="utf-8")
-    h2 = models_content_hash(models_copy, files=("adaptation.ant",))
+    # Mutate muscle.ant content -> must change digest and miss old snapshot
+    muscle_dst.write_text(muscle_dst.read_text(encoding="utf-8") + "\n// cache bust\n", encoding="utf-8")
+    h2 = models_content_hash(models_copy)
     assert h2 != h1
 
     clear_model_cache(disk=False)
-    load_adaptation_model(models_dir=str(models_copy), sync_from_muscle=False)
-    assert len(list(cache_dir.glob("adaptation_*.rr"))) == 2
+    load_global_model(models_dir=str(models_copy))
+    assert len(list(cache_dir.glob("main_*.rr"))) == 2

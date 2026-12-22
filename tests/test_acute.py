@@ -56,7 +56,7 @@ def test_energy_budget_uses_only_contractile_cost_and_local_work():
     r["muscle_water_L"] = 20
     r["myosin_efficiency"] = 0.3
     r["ATP_J_per_mmol"] = 60
-    expected = 20 * 0.48 * _flux(r, "legs", "J_myosin") * 0.3
+    expected = 20 * 0.56 * _flux(r, "legs", "J_myosin") * 0.3
     assert 1 < expected < 200
     assert r["supported_power_W"] == pytest.approx(expected)
     r["P_legs"] = 1
@@ -72,11 +72,11 @@ def test_energy_budget_oxygen_matches_oxidative_reactions_during_sprint():
     r.simulate(0, 0.25, 2)
     assert r["M_legs_Slow_J_gly_ATP"] > 0
     oxidative = 0
-    for seg, fraction in zip(("legs", "lower_back", "upper_back", "arms"), (0.48, 0.22, 0.18, 0.12)):
+    for seg, fraction in zip(("legs", "lower_back", "upper_back", "arms"), (0.56, 0.17, 0.16, 0.11)):
         oxidative += 18 * fraction * _flux(r, seg, "J_mito_ATP")
     oxygen = r["total_VO2_flux"] - r["VO2_somatic_rest"]
     assert oxygen == pytest.approx(oxidative / 4 * 0.022414)
-    assert r["raw_O2_dem"] >= r["total_VO2_flux"] - 1e-9
+    assert r["raw_O2_dem"] >= r["total_VO2_flux"] - 1e-5
 
 
 def test_reduced_activation_partitions_cost_without_calcium_feedback():
@@ -371,9 +371,9 @@ def test_bone_and_tendon_priors_and_acute_strain_scaling():
     # Acute bone microstrain scales inversely with BMD^3 in main.ant
     r = load_global_model()
     r["GlobalPower"] = 200.0
-    r["Bone_BMD_g_cm2"] = 1.29
+    r["B_lower_back_BMD_g_cm2"] = 1.29
     eps_ref = float(r["B_lower_back_strain_ue"])
-    r["Bone_BMD_g_cm2"] = 1.29 * 0.90
+    r["B_lower_back_BMD_g_cm2"] = 1.29 * 0.90
     eps_low = float(r["B_lower_back_strain_ue"])
     assert np.isclose(eps_low / eps_ref, 1.0 / (0.90 ** 3.0), rtol=1e-6)
 

@@ -2,10 +2,10 @@
 
 import pandas as pd
 
-from wob_physio.model import load_adaptation_model, MUSCLE_POOLS
+from wob_physio.model import load_global_model, MUSCLE_POOLS
 from wob_physio.session import integrate_session, load_session_model
 from wob_physio.training import (
-    TrainingPhase, TrainingProgram, _prepare_session, simulate_training_program,
+    TrainingPhase, TrainingProgram, simulate_training_program,
 )
 
 
@@ -51,14 +51,11 @@ def diagnostic_battery(cohort: str = "recreationally_active", modality: str = "c
     shares = phase.modality_shares()
     if not sum(shares.values()):
         raise ValueError("Diagnostic battery requires an active modality")
-    slow = load_adaptation_model()
     pools = MUSCLE_POOLS
     outputs = ("B_lactate", "sys_O2_sat", "M_legs_EffectiveMaxPower", "supported_power_W",
                *(f"M_legs_{pool}_{key}" for pool in pools for key in _CELL_OUTPUTS))
     fast = load_session_model(outputs, energy_budget=energy_budget)
-    slow._session_model = fast
-    simulate_training_program(TrainingProgram("baseline", [phase]), r_adapt=slow, cohort=cohort)
-    reference = float(slow["P_ref_modality_W"]) if reference_watts is None else reference_watts
+    reference = 200.0 if reference_watts is None else float(reference_watts)
     if not 0 < reference < float("inf"):
         raise ValueError("Reference watts must be finite and positive")
     summaries = []
@@ -72,7 +69,7 @@ def diagnostic_battery(cohort: str = "recreationally_active", modality: str = "c
         ("8x20s 170%", 1.70, dict(work_sec=20, rest_sec=10, reps=8)),
     ):
         phase = TrainingPhase(modality=modality, **spec)
-        _prepare_session(slow, fast, phase)
+        fast.resetAll()
         power = reference * intensity
         trace = []
         net = integrate_session(fast, phase.session_steps(power), shares,
@@ -111,12 +108,11 @@ def diagnostic_battery(cohort: str = "recreationally_active", modality: str = "c
                 "remodel_net": net[prefix + "S_cell_q_remodel"],
             })
 
-    keys = ["legs_Q_mito", "legs_ros_excess", "M_legs_ros_hormetic",
-            "Overtraining_load", "VO2_max_scale", "P_legs"]
+    keys = ["legs_Q_mito", "Overtraining_load", "VO2_max_scale"]
     phase = TrainingPhase(modality=modality, weeks=1, aerobic_sessions_per_week=4,
                           aerobic_intensity=0.65, progressive_overload=False,
                           power_watts=reference * 0.65 if reference_watts is not None else None)
-    run = simulate_training_program(TrainingProgram("fixed", [phase]), r_adapt=slow,
+    run = simulate_training_program(TrainingProgram("fixed", [phase]),
                                     cohort=cohort, tracked_keys=keys, steps_per_day=1)
     days = pd.DataFrame(run["trajectory"]).assign(day=run["time_days"])
     return pd.DataFrame(summaries), days
