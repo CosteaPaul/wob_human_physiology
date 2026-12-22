@@ -278,6 +278,10 @@ def _apply_vo2_state(model, state: Mapping[str, float]) -> None:
         model.H_SV_ref_mL = float(state["H_SV_ref_mL"])
     if "H_HR_max" in state:
         model.H_HR_max = float(state["H_HR_max"])
+    if "Overtraining_load" in state:
+        model.Overtraining_load = float(state["Overtraining_load"])
+    if "cho_intake_g_kg_day" in state:
+        model.cho_intake_g_kg_day = float(state["cho_intake_g_kg_day"])
     if "Hb_conc" in state:
         model.Hb_conc = float(state["Hb_conc"])
     if "BV_scale" in state:
@@ -372,6 +376,7 @@ def measure_acute_vo2max(
     # Snapshot all configured parameters so each sweep step runs from an identical rested state
     keep_keys = [
         "VO2_max_cap", "H_SV_max_mL", "H_SV_ref_mL", "H_HR_max", "FiO2_mod",
+        "Overtraining_load", "cho_intake_g_kg_day",
         "UseFickVO2max", "Hb_conc", "SaO2_base", "E_O2_max",
         "BV_scale", "B_PV_scale", "B_RBCV_scale", "posture_upright", "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",
         *(f"M_{s}_dT_C" for s in SEGMENTS),
@@ -470,6 +475,7 @@ def measure_sustainable_power(
 
     keep_keys = [
         "VO2_max_cap", "H_SV_max_mL", "H_SV_ref_mL", "H_HR_max", "FiO2_mod",
+        "Overtraining_load", "cho_intake_g_kg_day",
         "UseFickVO2max", "Hb_conc", "SaO2_base", "E_O2_max",
         "BV_scale", "B_PV_scale", "B_RBCV_scale", "posture_upright",
         "T_core_C", "T_skin_C", "T_muscle_C", "athlete_mito_scale",

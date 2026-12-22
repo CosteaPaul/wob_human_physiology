@@ -106,6 +106,8 @@ model BrooksLactateShuttle()
     H_HR_rest     is H.HR_rest;
     H_S_sv_stretch is H.S_sv_stretch;
     H_f_bv        is H.f_bv;
+    H_f_adr_inotrop is H.f_adr_inotrop;
+    H_symp_drive  is H.symp_drive;
     H_HR_max      is H.HR_max;
     H_HR_max_eff  is H.HR_max_eff;
     M_legs_u_mech is M_legs.u_mech;
@@ -194,9 +196,9 @@ model BrooksLactateShuttle()
     var T_cap_C      := T_muscle_C + water_legs * M_legs_dT_C + water_lower_back * M_lower_back_dT_C + water_upper_back * M_upper_back_dT_C + water_arms * M_arms_dT_C;
     var f_p50_temp   := 10.0^(k_p50_temp * (T_cap_C - 37.0));
     var Hb_eff       := Hb_conc * B_Hb_ratio;
-    var Q_max_rel    := (H_SV_max_mL / max(30.0, H_SV_ref_mL)) * H_f_bv * (H_HR_max_eff / max(1.0, H_HR_max));
+    var Q_max_rel    := (H_SV_max_mL / max(30.0, H_SV_ref_mL)) * H_f_adr_inotrop * H_f_bv * (H_HR_max_eff / max(1.0, H_HR_max));
     var E_O2_bohr    := 1.0 - ((1.0 - E_O2_max)^((Cap_wb * f_p50_temp) / max(0.25, Q_max_rel)));
-    var VO2_max_fick := (H_SV_max_mL * H_f_bv) * H_HR_max_eff * (0.0134 * Hb_eff * SaO2_base) * E_O2_bohr / 1000.0;
+    var VO2_max_fick := (H_SV_max_mL * H_f_adr_inotrop * H_f_bv) * H_HR_max_eff * (0.0134 * Hb_eff * SaO2_base) * E_O2_bohr / 1000.0;
 
     // Hemoglobin saturation caps arterial CaO2 gain in hyperoxia (~+10.5% at FiO2_mod=1.25 from
     // full SaO2 + dissolved plasma O2), while hypoxia tracks the steeper oxyhemoglobin slope.
@@ -331,14 +333,26 @@ model BrooksLactateShuttle()
     var Body_Glycogen_mmol_kg_dw := water_legs * M_legs_Glycogen_mmol_kg_dw + water_lower_back * M_lower_back_Glycogen_mmol_kg_dw + water_upper_back * M_upper_back_Glycogen_mmol_kg_dw + water_arms * M_arms_Glycogen_mmol_kg_dw;
     var Body_ROS_excess          := water_legs * M_legs_ROS_excess + water_lower_back * M_lower_back_ROS_excess + water_upper_back * M_upper_back_ROS_excess + water_arms * M_arms_ROS_excess;
 
-    k_ot_acc_day      = 0.85;   // day^-1: overreaching accumulation from chronic glycogen deficit & ROS
-    k_ot_clear_day    = 0.25;   // day^-1: recovery clearance (t1/2 ~ 2.8 d)
+    // Dietary carbohydrate intake (g/kg/day; 7.0 = reference athletic intake) scales muscle glycogen resynthesis
+    var cho_intake_g_kg_day = 7.0;
+    var cho_refill_scale    := min(1.35, max(0.35, cho_intake_g_kg_day / 7.0));
+    M_legs.cho_refill_scale       := cho_refill_scale;
+    M_lower_back.cho_refill_scale := cho_refill_scale;
+    M_upper_back.cho_refill_scale := cho_refill_scale;
+    M_arms.cho_refill_scale       := cho_refill_scale;
+
+    // Chronic sympathetic/cardiac strain + glycogen deficit + metabolic scope excess drive
+    // cardiac adrenergic fatigue (Overtraining_load), suppressing HR_max, inotropy, and remodeling.
+    k_ot_acc_day      = 0.85;   // day^-1: overreaching accumulation rate
+    k_ot_clear_day    = 0.35;   // day^-1: recovery clearance (t1/2 ~ 2.0 d; full clearance in 1-2 wk taper)
+    k_symp_ot         = 0.55;   // chronic high-sympathetic cardiac-load weighting
     k_ros_ot          = 2.0;    // unscavenged ROS weighting into recovery debt
-    k_ot_eff_suppress = 1.60;   // anabolic suppression under elevated Overtraining_load
+    k_ot_eff_suppress = 2.80;   // anabolic suppression under elevated Overtraining_load
     Overtraining_load = 0.0;
     var legs_glyc_def := max(0.0, 1.0 - M_legs_Glycogen_mmol_kg_dw / 450.0);
     var body_glyc_def := max(0.0, 1.0 - Body_Glycogen_mmol_kg_dw / 450.0);
     var glyc_stress   := 0.5 * (legs_glyc_def^3 + body_glyc_def^3);
+    var symp_strain   := k_symp_ot * (H_symp_drive^3);
 
     // 9. Whole-Body Mass Conservation, Alimentary Sustained Metabolic Scope (SusMS), & Adipose Balance
     f_muscle_FFM         = 0.25;   // Active locomotor muscle share of whole-body fat-free mass
@@ -387,8 +401,11 @@ model BrooksLactateShuttle()
     var Body_Mass_kg   := FFM_kg + Fat_Mass_kg;
     var BF_pct         := 100.0 * Fat_Mass_kg / max(1.0, Body_Mass_kg);
 
-    Overtraining_load' = (k_ot_acc_day * (daily_scope_excess + glyc_stress + k_ros_ot * Body_ROS_excess) - k_ot_clear_day * Overtraining_load) / 1440.0;
+    Overtraining_load' = (k_ot_acc_day * (daily_scope_excess + glyc_stress + symp_strain + k_ros_ot * Body_ROS_excess) - k_ot_clear_day * Overtraining_load) / 1440.0;
+    H.adrenergic_fatigue := min(0.80, max(0.0, Overtraining_load));
     var Systemic_Adaptation_Eff := 1.0 / (1.0 + k_ot_eff_suppress * (Overtraining_load^1.8));
+    H.sys_eff            := Systemic_Adaptation_Eff;
+    B.sys_eff            := Systemic_Adaptation_Eff;
     M_legs.sys_eff       := Systemic_Adaptation_Eff;
     M_lower_back.sys_eff := Systemic_Adaptation_Eff;
     M_upper_back.sys_eff := Systemic_Adaptation_Eff;

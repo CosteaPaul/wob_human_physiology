@@ -604,7 +604,10 @@ def resolve_event_initial_state(
     if "SV_scale" in cb:
         init["H_SV_max_mL"] = 110.0 * float(cb["SV_scale"])
     elif "VO2_max_scale" in cb:
-        init["H_SV_max_mL"] = 110.0 * float(cb["VO2_max_scale"])
+        v_sc = float(cb["VO2_max_scale"])
+        init["H_SV_max_mL"] = 110.0 * v_sc
+        init["B_PV_scale"] = float(np.clip(1.0 + 0.50 * (v_sc - 1.0), 0.85, 1.35))
+        init["B_RBCV_scale"] = float(np.clip(1.0 + 0.42 * (v_sc - 1.0), 0.85, 1.30))
     if "HR_rest" in cb:
         init["H_HR_rest"] = float(cb["HR_rest"])
     if overrides:

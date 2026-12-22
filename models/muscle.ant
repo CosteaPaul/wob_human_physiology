@@ -117,6 +117,7 @@ model MuscleCell()
     Glycogen_ref_mmol_kg_dw = 450.0;
     Glycogen_mmol_kg_dw     = 450.0;
     k_glyc_refill_day       = 0.72;   // day^-1: ~23 h half-life of post-exercise glycogen resynthesis
+    var cho_refill_scale    = 1.0;    // dietary carbohydrate intake scaling (1.0 at ~7.0 g CHO/kg/day)
     c_vgly_to_mmol_kg_dw    = 1.65;   // (mmol glucosyl / kg dw) per (mM/min) glycolytic flux
     var gly_frac            := max(0.0, Glycogen_mmol_kg_dw / max(50.0, Glycogen_ref_mmol_kg_dw));
     var gly_substrate       := min(1.0, gly_frac * (495.0 / (45.0 + max(0.0, Glycogen_mmol_kg_dw))));
@@ -126,7 +127,7 @@ model MuscleCell()
     J_lac_ox:   lactate -> ;     j_pyruvate * O2_sat * N_mito * (k_lac_ox * f_q10) * (lactate / (lactate + 2.0));
 
     var J_glyc_burn_min   := c_vgly_to_mmol_kg_dw * v_gly;
-    var J_glyc_refill_min := (k_glyc_refill_day * max(0.0, Glycogen_ref_mmol_kg_dw - Glycogen_mmol_kg_dw)) / 1440.0;
+    var J_glyc_refill_min := (k_glyc_refill_day * max(0.25, cho_refill_scale) * max(0.0, Glycogen_ref_mmol_kg_dw - Glycogen_mmol_kg_dw)) / 1440.0;
     Glycogen_mmol_kg_dw'   = J_glyc_refill_min - J_glyc_burn_min;
 
     // 7. Cellular Adaptation Signaling & Mitohormetic ROS
@@ -277,9 +278,12 @@ model MuscleModule()
     Fast_Glycogen_mmol_kg_dw is Fast.Glycogen_mmol_kg_dw;
     Slow_J_ROS_excess        is Slow.J_ROS_excess;
     Fast_J_ROS_excess        is Fast.J_ROS_excess;
-    var sys_eff        = 1.0;
-    Slow.sys_eff       := sys_eff;
-    Fast.sys_eff       := sys_eff;
+    var sys_eff          = 1.0;
+    var cho_refill_scale = 1.0;
+    Slow.sys_eff          := sys_eff;
+    Fast.sys_eff          := sys_eff;
+    Slow.cho_refill_scale := cho_refill_scale;
+    Fast.cho_refill_scale := cho_refill_scale;
 
     // Untrained human vastus lateralis TEM baselines:
     // Type I ~6.10% (274.5 um^2 / 4500 um^2), Type II ~2.50% (112.5 um^2 / 4500 um^2) -> 50/50 mixed 4.30%
