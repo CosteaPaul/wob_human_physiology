@@ -22,10 +22,48 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
         for pool in MUSCLE_POOLS
         for attr in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Q_mito")
     ),
-    *(f"M_{seg}_{attr}" for seg in SEGMENTS for attr in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Vv_mito_CS_pct", "Cap_per_fiber", "Cap_per_mm2", "Glycogen_mmol_kg_dw")),
+    *(
+        f"M_{seg}_{attr}"
+        for seg in SEGMENTS
+        for attr in (
+            "V_mito_um2",
+            "Fiber_CSA_um2",
+            "Vv_mito_pct",
+            "Vv_mito_CS_pct",
+            "Cap_per_fiber",
+            "Cap_per_mm2",
+            "Glycogen_mmol_kg_dw",
+            "Neural_drive",
+            "Strength_1RM_scale",
+            "MyoPS_FSR_pct_h",
+            "Muscle_collagen_FSR_pct_h",
+        )
+    ),
+    *(
+        f"T_{seg}_{attr}"
+        for seg in SEGMENTS
+        for attr in ("Tendon_stiffness_N_mm", "Tendon_CSA_mm2", "strain_pct", "Tendon_collagen_FSR_pct_h")
+    ),
+    *(
+        f"B_{seg}_{attr}"
+        for seg in SEGMENTS
+        for attr in ("BMD_g_cm2", "Bone_damage", "strain_ue")
+    ),
+    "Max_Bone_Damage",
+    "Max_Bone_Strain_ue",
     "Body_Glycogen_mmol_kg_dw",
     "Overtraining_load",
     "Systemic_Adaptation_Eff",
+    "FFM_kg",
+    "Fat_Mass_kg",
+    "Body_Mass_kg",
+    "BF_pct",
+    "BMR_kcal_day",
+    "Additive_Scope",
+    "SusMS",
+    "SusMS_chronic",
+    "SusMS_ceiling",
+    "TDEE_kcal_day",
     "B_PV_scale",
     "B_RBCV_scale",
     "B_BV_dyn",
@@ -524,18 +562,6 @@ def _apply_initial(r, initial_state: Optional[Mapping[str, float]], use_fick: bo
                 r[k] = float(v)
             except Exception:
                 continue
-        # Sync individual constitutive setpoints when physical baselines are explicitly initialized
-        for seg in SEGMENTS:
-            cap_k = f"M_{seg}_Cap_per_fiber"
-            if cap_k in initial_state and f"{cap_k}_ref" not in initial_state:
-                r[f"{cap_k}_ref"] = float(initial_state[cap_k])
-            for pool in MUSCLE_POOLS:
-                vm_k = f"M_{seg}_{pool}_V_mito_um2"
-                if vm_k in initial_state and f"M_{seg}_{pool}_V_mito_ref_um2" not in initial_state:
-                    r[f"M_{seg}_{pool}_V_mito_ref_um2"] = float(initial_state[vm_k])
-                csa_k = f"M_{seg}_{pool}_Fiber_CSA_um2"
-                if csa_k in initial_state and f"M_{seg}_{pool}_Fiber_CSA_ref_um2" not in initial_state:
-                    r[f"M_{seg}_{pool}_Fiber_CSA_ref_um2"] = float(initial_state[csa_k])
     # Anchor closed-loop progressive-overload reference denominators at t = 0
     if "__ev_vo2_0" in r.getGlobalParameterIds():
         r["__ev_vo2_0"] = max(0.3, float(r["eff_VO2_cap"]))
@@ -566,17 +592,41 @@ def resolve_event_initial_state(
         for seg in SEGMENTS:
             init[f"M_{seg}_Slow_V_mito_um2"] = 274.5 * v_scale
             init[f"M_{seg}_Fast_V_mito_um2"] = 112.5 * v_scale
+    if "A_CSA" in cb:
+        a_scale = float(cb["A_CSA"])
+        for seg in SEGMENTS:
+            init[f"M_{seg}_Slow_Fiber_CSA_um2"] = 4500.0 * a_scale
+            init[f"M_{seg}_Fast_Fiber_CSA_um2"] = 4500.0 * a_scale
     if "Cap_ratio" in cb:
         cap_scale = float(cb["Cap_ratio"])
         for seg in SEGMENTS:
             init[f"M_{seg}_Cap_per_fiber"] = 1.90 * cap_scale
     if "SV_scale" in cb:
         init["H_SV_scale"] = float(cb["SV_scale"])
+    elif "VO2_max_scale" in cb:
+        init["H_SV_scale"] = float(cb["VO2_max_scale"])
     if "HR_rest" in cb:
         init["H_HR_rest"] = float(cb["HR_rest"])
     if overrides:
         for k, v in overrides.items():
-            init[str(k)] = float(v)
+            key = str(k)
+            val = float(v)
+            if key == "VO2_max_scale":
+                init["H_SV_scale"] = val
+                continue
+            init[key] = val
+            # Sync constitutive setpoints when explicit untrained physical baselines are overridden
+            if cohort in (None, "untrained", "sedentary", "individual_reported"):
+                if key.endswith("_Cap_per_fiber") and f"{key}_ref" not in overrides:
+                    init[f"{key}_ref"] = val
+                elif key.endswith("_V_mito_um2"):
+                    ref_k = key.replace("_V_mito_um2", "_V_mito_ref_um2")
+                    if ref_k not in overrides:
+                        init[ref_k] = val
+                elif key.endswith("_Fiber_CSA_um2"):
+                    ref_k = key.replace("_Fiber_CSA_um2", "_Fiber_CSA_ref_um2")
+                    if ref_k not in overrides:
+                        init[ref_k] = val
     return init
 
 

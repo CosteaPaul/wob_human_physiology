@@ -261,15 +261,22 @@ model BrooksLactateShuttle()
     var Tendon_stiffness_N_mm  = 23.2;
     var Stroke_cadence_hz      = 0.333;
 
-    B_legs.BMD_g_cm2       := Bone_BMD_g_cm2;  B_legs.Bone_CSA_scale       := Bone_CSA_scale;  B_legs.cadence_hz       := Stroke_cadence_hz;
-    B_lower_back.BMD_g_cm2 := Bone_BMD_g_cm2;  B_lower_back.Bone_CSA_scale := Bone_CSA_scale;  B_lower_back.cadence_hz := Stroke_cadence_hz;
-    B_upper_back.BMD_g_cm2 := Bone_BMD_g_cm2;  B_upper_back.Bone_CSA_scale := Bone_CSA_scale;  B_upper_back.cadence_hz := Stroke_cadence_hz;
-    B_arms.BMD_g_cm2       := Bone_BMD_g_cm2;  B_arms.Bone_CSA_scale       := Bone_CSA_scale;  B_arms.cadence_hz       := Stroke_cadence_hz;
+    B_legs.Bone_CSA_scale       := Bone_CSA_scale;  B_legs.cadence_hz       := Stroke_cadence_hz;
+    B_lower_back.Bone_CSA_scale := Bone_CSA_scale;  B_lower_back.cadence_hz := Stroke_cadence_hz;
+    B_upper_back.Bone_CSA_scale := Bone_CSA_scale;  B_upper_back.cadence_hz := Stroke_cadence_hz;
+    B_arms.Bone_CSA_scale       := Bone_CSA_scale;  B_arms.cadence_hz       := Stroke_cadence_hz;
 
-    T_legs.Tendon_CSA_mm2       := Tendon_CSA_mm2;  T_legs.Tendon_stiffness_N_mm       := Tendon_stiffness_N_mm;  T_legs.cadence_hz       := Stroke_cadence_hz;
-    T_lower_back.Tendon_CSA_mm2 := Tendon_CSA_mm2;  T_lower_back.Tendon_stiffness_N_mm := Tendon_stiffness_N_mm;  T_lower_back.cadence_hz := Stroke_cadence_hz;
-    T_upper_back.Tendon_CSA_mm2 := Tendon_CSA_mm2;  T_upper_back.Tendon_stiffness_N_mm := Tendon_stiffness_N_mm;  T_upper_back.cadence_hz := Stroke_cadence_hz;
-    T_arms.Tendon_CSA_mm2       := Tendon_CSA_mm2;  T_arms.Tendon_stiffness_N_mm       := Tendon_stiffness_N_mm;  T_arms.cadence_hz       := Stroke_cadence_hz;
+    T_legs.cadence_hz       := Stroke_cadence_hz;
+    T_lower_back.cadence_hz := Stroke_cadence_hz;
+    T_upper_back.cadence_hz := Stroke_cadence_hz;
+    T_arms.cadence_hz       := Stroke_cadence_hz;
+
+    B_legs_Bone_damage       is B_legs.Bone_damage;        B_legs_strain_ue       is B_legs.strain_ue;
+    B_lower_back_Bone_damage is B_lower_back.Bone_damage;  B_lower_back_strain_ue is B_lower_back.strain_ue;
+    B_upper_back_Bone_damage is B_upper_back.Bone_damage;  B_upper_back_strain_ue is B_upper_back.strain_ue;
+    B_arms_Bone_damage       is B_arms.Bone_damage;        B_arms_strain_ue       is B_arms.strain_ue;
+    var Max_Bone_Damage    := max(max(B_legs_Bone_damage, B_lower_back_Bone_damage), max(B_upper_back_Bone_damage, B_arms_Bone_damage));
+    var Max_Bone_Strain_ue := max(max(B_legs_strain_ue, B_lower_back_strain_ue), max(B_upper_back_strain_ue, B_arms_strain_ue));
 
     // Lumbar spine & ribcage experience higher passive shear amplification under cyclic trunk loading
     B_lower_back.eps_base_peak_ue = 3100.0;
@@ -333,7 +340,55 @@ model BrooksLactateShuttle()
     var legs_glyc_def := max(0.0, 1.0 - M_legs_Glycogen_mmol_kg_dw / 450.0);
     var body_glyc_def := max(0.0, 1.0 - Body_Glycogen_mmol_kg_dw / 450.0);
     var glyc_stress   := 0.5 * (legs_glyc_def^3 + body_glyc_def^3);
-    Overtraining_load' = (k_ot_acc_day * (glyc_stress + k_ros_ot * Body_ROS_excess) - k_ot_clear_day * Overtraining_load) / 1440.0;
+
+    // 9. Whole-Body Mass Conservation, Alimentary Sustained Metabolic Scope (SusMS), & Adipose Balance
+    f_muscle_FFM         = 0.25;   // Active locomotor muscle share of whole-body fat-free mass
+    FFM_0_kg             = 61.5;   // Reference young adult male fat-free mass (kg)
+    Fat_Mass_kg          = 13.5;   // Reference adipose tissue mass (kg)
+    Fat_Mass_min_kg      = 3.0;    // Essential adipose floor (kg)
+    kcal_per_kg_fat      = 7700.0;
+    bmr_per_kg_ffm       = 22.0;
+    bmr_intercept        = 370.0;
+    kcal_per_l_o2        = 4.86;
+    var energy_intake_delta_kcal = 0.0;
+
+    M_legs_Fiber_CSA_um2       is M_legs.Fiber_CSA_um2;
+    M_lower_back_Fiber_CSA_um2 is M_lower_back.Fiber_CSA_um2;
+    M_upper_back_Fiber_CSA_um2 is M_upper_back.Fiber_CSA_um2;
+    M_arms_Fiber_CSA_um2       is M_arms.Fiber_CSA_um2;
+    var WholeBody_Muscle_CSA_scale := (water_legs * M_legs_Fiber_CSA_um2 + water_lower_back * M_lower_back_Fiber_CSA_um2 + water_upper_back * M_upper_back_Fiber_CSA_um2 + water_arms * M_arms_Fiber_CSA_um2) / 4500.0;
+    var FFM_kg       := FFM_0_kg * ((1.0 - f_muscle_FFM) + f_muscle_FFM * WholeBody_Muscle_CSA_scale);
+    var BMR_kcal_day := bmr_intercept + bmr_per_kg_ffm * FFM_kg;
+
+    SusMS_base_rest      = 1.60;   // Habitual daily non-exercise scope (x BMR)
+    SusMS_ceil_untrained = 2.50;   // Alimentary sustained metabolic scope ceiling (x BMR)
+    k_SusMS_train        = 1.85;   // Alimentary/metabolic ceiling expansion with endurance conditioning
+    SusMS_comp_max       = 0.36;   // Constrained-TDEE non-exercise compensation ceiling (x BMR)
+    Km_SusMS_comp        = 0.40;
+    k_susms_tau_day      = 0.07;   // day^-1: ~14-day chronic metabolic scope integration
+
+    var E_ex_inst          := max(0.0, total_VO2_flux - VO2_rest) * kcal_per_l_o2 * 1440.0 / max(500.0, BMR_kcal_day);
+    var Additive_Scope_inst := SusMS_base_rest + E_ex_inst;
+    Additive_Scope          = 1.60;
+    Additive_Scope'         = (Additive_Scope_inst - Additive_Scope) / 1440.0;
+    SusMS_chronic           = 1.60;
+    SusMS_chronic'          = (k_susms_tau_day * (Additive_Scope_inst - SusMS_chronic)) / 1440.0;
+
+    var E_ex_chronic           := max(0.0, SusMS_chronic - SusMS_base_rest);
+    var Metabolic_Compensation := SusMS_comp_max * (E_ex_chronic^2) / (Km_SusMS_comp^2 + E_ex_chronic^2);
+    var SusMS                  := SusMS_chronic - Metabolic_Compensation;
+    var TDEE_kcal_day          := BMR_kcal_day * SusMS;
+    var SusMS_ceiling          := SusMS_ceil_untrained + k_SusMS_train * max(0.0, H_SV_scale - 1.0);
+    var daily_scope_excess     := max(0.0, SusMS_chronic - SusMS_ceiling);
+
+    var fat_pos        := max(0.0, Fat_Mass_kg - Fat_Mass_min_kg);
+    var fat_avail_fac  := fat_pos / (0.25 + fat_pos);
+    var fat_delta_kcal := max(0.0, energy_intake_delta_kcal) - max(0.0, -energy_intake_delta_kcal) * fat_avail_fac;
+    Fat_Mass_kg'        = (fat_delta_kcal / kcal_per_kg_fat) / 1440.0;
+    var Body_Mass_kg   := FFM_kg + Fat_Mass_kg;
+    var BF_pct         := 100.0 * Fat_Mass_kg / max(1.0, Body_Mass_kg);
+
+    Overtraining_load' = (k_ot_acc_day * (daily_scope_excess + glyc_stress + k_ros_ot * Body_ROS_excess) - k_ot_clear_day * Overtraining_load) / 1440.0;
     var Systemic_Adaptation_Eff := 1.0 / (1.0 + k_ot_eff_suppress * (Overtraining_load^1.8));
     M_legs.sys_eff       := Systemic_Adaptation_Eff;
     M_lower_back.sys_eff := Systemic_Adaptation_Eff;

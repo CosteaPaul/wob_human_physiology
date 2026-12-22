@@ -15,7 +15,7 @@ model TendonModule()
 
     // Strain mechanics and tensional homeostasis set-point
     strain_max_ref_pct   = 5.0;    // Reference tendon strain (%) at 100% reference MVC
-    strain_thresh_pct    = 3.8;    // Mechanotransduction set-point strain (%) for stiffness adaptation
+    strain_thresh_pct    = 3.65;   // Mechanotransduction set-point strain (%) for stiffness adaptation
     strain_dmg_pct       = 5.5;    // High-strain collagen fibril micro-rupture onset (%)
 
     // Mechanical loading inputs (wired from segment muscle force or MuJoCo)
@@ -36,4 +36,22 @@ model TendonModule()
     // Collagen microdamage flux above high-strain onset
     var d_over           := 0.5 * ((strain_pct - strain_dmg_pct) + sqrt((strain_pct - strain_dmg_pct)^2 + 0.25^2));
     var J_tendon_dmg     := 60.0 * max(0.0, cadence_hz) * 1.0e-5 * (d_over^4);
+
+    // Slow tenocyte mechanotransduction remodeling of stiffness (N/mm) & CSA (mm^2)
+    tau_tendon_on            = 1.0;    // min: rapid integrin mechanotransduction activation
+    tau_tendon_off           = 360.0;  // min: ~6 h post-loading TGF-beta / collagen signaling tail
+    S_tendon_sig             = 0.0;
+    var d_tendon             := S_tendon_remodel - S_tendon_sig;
+    var tau_tendon_eff       := tau_tendon_off + (tau_tendon_on - tau_tendon_off) * (0.5 + 0.5 * d_tendon / sqrt(d_tendon^2 + 1e-6));
+    S_tendon_sig'             = d_tendon / tau_tendon_eff;
+
+    k_tendon_deg_day         = 0.015;  // day^-1: tendon stiffness turnover
+    f_tendon_bedrest         = 0.85;   // constitutive stiffness fraction under zero high-strain loading
+    k_tendon_syn_act_day     = 0.48;   // mechanotransduction-driven stiffness synthesis gain
+    k_tendon_csa_deg_day     = 0.010;  // day^-1: slower morphological CSA turnover
+    k_tendon_csa_syn_act_day = 0.055;  // slower CSA hypertrophy gain
+
+    Tendon_stiffness_N_mm'   = (k_tendon_deg_day * f_tendon_bedrest * Tendon_stiffness_ref + k_tendon_syn_act_day * Tendon_stiffness_ref * (S_tendon_sig / (max(0.5, stiffness_rel)^1.5)) - k_tendon_deg_day * Tendon_stiffness_N_mm) / 1440.0;
+    Tendon_CSA_mm2'          = (k_tendon_csa_deg_day * f_tendon_bedrest * Tendon_CSA_ref + k_tendon_csa_syn_act_day * Tendon_CSA_ref * (S_tendon_sig / (max(0.5, csa_rel)^1.8)) - k_tendon_csa_deg_day * Tendon_CSA_mm2) / 1440.0;
+    var Tendon_collagen_FSR_pct_h := 0.025 + 0.055 * min(1.5, S_tendon_sig);
 end

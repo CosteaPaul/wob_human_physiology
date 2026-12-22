@@ -50,4 +50,16 @@ model BoneModule()
     // Acute cyclic microdamage rate (per minute) and sub-threshold osteogenic remodeling drive
     var J_bone_dmg     := cycles_min * k_dmg_scale * (over_crit * (strain_ratio^(m_tensile - 1.0)));
     var S_bone_remodel := cycles_min * (strain_ratio^m_sub) / (1.0 + (strain_ratio / 1.25)^4);
+
+    // Slow cortical microdamage repair & osteogenic mineral density remodeling (g/cm^2)
+    Bone_damage        = 0.0;
+    V_bone_repair_day  = 0.028;  // day^-1: targeted osteoclast-osteoblast BMU repair capacity
+    Km_bone_repair     = 0.08;
+    k_bmd_deg_day      = 0.0015; // day^-1: slow cortical bone resorption turnover
+    f_bmd_bedrest      = 0.90;   // constitutive mineral density fraction under zero mechanical load
+    k_bmd_syn_act_day  = 0.0004; // osteogenic mineral accretion gain
+
+    var J_bone_repair_min := (V_bone_repair_day * Bone_damage / (Km_bone_repair + Bone_damage)) / 1440.0;
+    Bone_damage'           = J_bone_dmg - J_bone_repair_min;
+    BMD_g_cm2'             = (k_bmd_deg_day * f_bmd_bedrest * BMD_ref + k_bmd_syn_act_day * BMD_ref * (S_bone_remodel / 20.0) - k_bmd_deg_day * BMD_g_cm2) / 1440.0;
 end

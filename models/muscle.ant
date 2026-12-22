@@ -271,6 +271,8 @@ model MuscleModule()
     Fast_Vv_mito_pct   is Fast.Vv_mito_pct;
     Slow_Q_mito        is Slow.Q_mito;
     Fast_Q_mito        is Fast.Q_mito;
+    Slow_S_cell_mtor         is Slow.S_cell_mtor;
+    Fast_S_cell_mtor         is Fast.S_cell_mtor;
     Slow_Glycogen_mmol_kg_dw is Slow.Glycogen_mmol_kg_dw;
     Fast_Glycogen_mmol_kg_dw is Fast.Glycogen_mmol_kg_dw;
     Slow_J_ROS_excess        is Slow.J_ROS_excess;
@@ -410,4 +412,27 @@ model MuscleModule()
     var J_cap_syn_min := (k_cap_deg_day * f_cap_bedrest * Cap_per_fiber_ref + k_cap_syn_act_day * Cap_per_fiber_ref * S_cap_inst * sys_eff) / 1440.0;
     var J_cap_deg_min := (k_cap_deg_day * Cap_per_fiber) / 1440.0;
     Cap_per_fiber'     = J_cap_syn_min - J_cap_deg_min;
+
+    // Neuromuscular motor-unit recruitment & rate-coding adaptation (fast early strength gains)
+    Neural_drive_ref     = 1.0;
+    Neural_drive         = 1.0;
+    k_neural_deg_day     = 0.015;  // day^-1: ~46 d detraining half-life
+    f_neural_bedrest     = 0.85;   // constitutive neuromuscular drive under zero heavy loading
+    k_neural_syn_act_day = 0.14;   // high-force corticospinal excitability & rate-coding gain
+    gamma_neural_dim     = 2.50;   // diminishing returns as neural drive approaches ceiling
+    tau_neural_on        = 1.0;    // min: rapid high-force motor-unit synchronization
+    tau_neural_off       = 180.0;  // min: post-bout corticospinal facilitation tail
+    var S_neural_inst    := (u_mech^2.0) * (slow_area_fraction * Slow_u_drive + (1.0 - slow_area_fraction) * Fast_u_drive);
+    S_neural_sig          = 0.0;
+    var d_neural         := S_neural_inst - S_neural_sig;
+    var tau_neural_eff   := tau_neural_off + (tau_neural_on - tau_neural_off) * (0.5 + 0.5 * d_neural / sqrt(d_neural^2 + 1e-6));
+    S_neural_sig'         = d_neural / tau_neural_eff;
+    var J_neural_syn_min := (k_neural_deg_day * f_neural_bedrest * Neural_drive_ref + k_neural_syn_act_day * Neural_drive_ref * (S_neural_sig / (max(0.75, Neural_drive)^gamma_neural_dim)) * sys_eff) / 1440.0;
+    var J_neural_deg_min := (k_neural_deg_day * Neural_drive) / 1440.0;
+    Neural_drive'         = J_neural_syn_min - J_neural_deg_min;
+
+    var Strength_1RM_scale       := (Fiber_CSA_um2 / Fiber_CSA_ref_um2) * Neural_drive;
+    var S_mtor_total             := slow_area_fraction * Slow_S_cell_mtor + (1.0 - slow_area_fraction) * Fast_S_cell_mtor;
+    var MyoPS_FSR_pct_h          := 0.045 + 0.085 * min(1.5, S_mtor_total) * sys_eff;
+    var Muscle_collagen_FSR_pct_h := 0.025 + 0.045 * min(1.5, S_mtor_total) * sys_eff;
 end
