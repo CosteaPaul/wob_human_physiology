@@ -342,18 +342,13 @@ def test_core_structural_priors_sex_and_fitness_coverage():
         return False
 
     missing = []
-    for param in ("csa_mhc1_um2", "csa_mhc2_um2"):
+    for param in ("csa_mhc1_um2", "csa_mhc2_um2", "alpha_slow_vl", "cap_per_fiber"):
         for sex in ("M", "F"):
-            for z in (0.0, 1.0, 2.0):
+            for z in (0.0, 1.0, 2.0, 3.0):
                 if not _has_exact_cell(param, sex, z, allow_sex_all=False):
                     missing.append(f"{param}(sex={sex}, z={z:+.1f})")
 
-    for sex in ("M", "F"):
-        for z in (0.0, 1.0, 2.0, 3.0):
-            if not _has_exact_cell("alpha_slow_vl", sex, z, allow_sex_all=False):
-                missing.append(f"alpha_slow_vl(sex={sex}, z={z:+.1f})")
-
-    for param in ("cap_per_fiber", "mitovd_pct", "muscle_glycogen_mmol_kg_dw"):
+    for param in ("mitovd_pct", "muscle_glycogen_mmol_kg_dw"):
         for z in (0.0, 1.0, 2.0, 3.0):
             if not _has_exact_cell(param, "M", z, allow_sex_all=True):
                 missing.append(f"{param}(z={z:+.1f})")
@@ -361,12 +356,19 @@ def test_core_structural_priors_sex_and_fitness_coverage():
     assert not missing, f"Missing required primitive leaf cells in models/priors.yaml: {missing}"
 
     # Established sex dimorphism checks
-    for z in (0.0, 1.0, 2.0):
+    for z in (0.0, 1.0, 2.0, 3.0):
         m_c2 = resolve_prior("csa_mhc2_um2", sex="M", fitness_z=z)
         f_c2 = resolve_prior("csa_mhc2_um2", sex="F", fitness_z=z)
         assert m_c2 is not None and f_c2 is not None
         assert m_c2.mean > f_c2.mean + 500.0, (
             f"Expected male Type II fiber CSA > female by >500 um^2 at z={z}: M={m_c2.mean}, F={f_c2.mean}"
+        )
+
+        m_cf = resolve_prior("cap_per_fiber", sex="M", fitness_z=z)
+        f_cf = resolve_prior("cap_per_fiber", sex="F", fitness_z=z)
+        assert m_cf is not None and f_cf is not None
+        assert m_cf.mean > f_cf.mean + 0.35, (
+            f"Expected male cap_per_fiber > female by >0.35 at z={z}: M={m_cf.mean}, F={f_cf.mean}"
         )
 
     for z in (0.0, 1.0, 2.0, 3.0):
@@ -382,7 +384,7 @@ def test_fiber_csa_derived_from_mhc1_mhc2_and_alpha_slow():
     """fiber_csa_um2 must resolve consistently from alpha_slow_vl, csa_mhc1_um2, and csa_mhc2_um2,
     preserving sex dimorphism (M > F) across fitness levels.
     """
-    for z in (0.0, 1.0, 2.0):
+    for z in (0.0, 1.0, 2.0, 3.0):
         means_by_sex = {}
         for sex in ("M", "F"):
             p_csa = resolve_prior("fiber_csa_um2", sex=sex, fitness_z=z)

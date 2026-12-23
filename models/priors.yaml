@@ -74,28 +74,29 @@ parameters:
     unit: fraction
     leaf_priors:
     # Vastus lateralis Type I (MHC-I) fiber fraction.
-    # Constrained by Moesgaard 2026, Duey 1997, Andersen 1977, Luthi 1986, Zoladz 2005,
-    # Roepstorff 2006, Almquist 2022, Coyle 1988, Ortenblad 2018, and Nuzzo 2024.
+    # Constrained by Moesgaard 2026, Dalgaard 2019, Staron 2000, Duey 1997, Andersen 1977,
+    # Luthi 1986, Zoladz 2005, Roepstorff 2006, Almquist 2022, Coyle 1988, Nygaard 1981,
+    # Methenitis 2025, Ortenblad 2018, and Nuzzo 2024.
     - sex: F
       fitness_z: 0.0
-      mean: 0.56
-      sd: 0.14
-      interval_95: [0.2856, 0.8344]
+      mean: 0.52
+      sd: 0.13
+      interval_95: [0.2652, 0.7748]
     - sex: F
       fitness_z: 1.0
-      mean: 0.62
+      mean: 0.58
       sd: 0.12
-      interval_95: [0.3848, 0.8552]
+      interval_95: [0.3448, 0.8152]
     - sex: F
       fitness_z: 2.0
-      mean: 0.65
+      mean: 0.61
       sd: 0.11
-      interval_95: [0.4344, 0.8656]
+      interval_95: [0.3944, 0.8256]
     - sex: F
       fitness_z: 3.0
-      mean: 0.67
+      mean: 0.64
       sd: 0.11
-      interval_95: [0.4544, 0.8856]
+      interval_95: [0.4244, 0.8556]
     - sex: M
       fitness_z: 0.0
       mean: 0.47
@@ -108,26 +109,26 @@ parameters:
       interval_95: [0.3148, 0.7852]
     - sex: M
       fitness_z: 2.0
-      mean: 0.63
+      mean: 0.62
       sd: 0.11
-      interval_95: [0.4144, 0.8456]
+      interval_95: [0.4044, 0.8356]
     - sex: M
       fitness_z: 3.0
-      mean: 0.65
-      sd: 0.11
-      interval_95: [0.4344, 0.8656]
+      mean: 0.63
+      sd: 0.10
+      interval_95: [0.434, 0.826]
   csa_mhc1_um2:
     unit: um^2
     leaf_priors:
     # Vastus lateralis Type I (MHC-I) fiber cross-sectional area.
-    # Constrained by Moesgaard 2026, Zoladz 2005, Andersen 1977, Luthi 1986,
-    # Roepstorff 2006, Almquist 2022, Ortenblad 2018, and Nuzzo 2024.
-    # Note: F z=2.0 is sex-ratio bridged from M z=2.0 pending direct young-adult F cohorts.
+    # Constrained by Dalgaard 2019, Staron 2000, Moesgaard 2026, Zoladz 2005, Andersen 1977,
+    # Luthi 1986, Roepstorff 2006, Almquist 2022, Methenitis 2025, Ortenblad 2018, and Nuzzo 2024.
+    # Note: F z=2.0/3.0 are wide-SD sex-ratio bridged pending direct young-adult F endurance PDFs.
     - sex: F
       fitness_z: 0.0
-      mean: 4300.0
-      sd: 890.0
-      interval_95: [2555.632, 6044.368]
+      mean: 4080.0
+      sd: 860.0
+      interval_95: [2394.431, 5765.569]
     - sex: F
       fitness_z: 1.0
       mean: 4270.0
@@ -135,9 +136,14 @@ parameters:
       interval_95: [2996.0234, 5543.9766]
     - sex: F
       fitness_z: 2.0
-      mean: 4050.0
-      sd: 700.0
-      interval_95: [2678.0252, 5421.9748]
+      mean: 4150.0
+      sd: 950.0
+      interval_95: [2288.0342, 6011.9658]
+    - sex: F
+      fitness_z: 3.0
+      mean: 4300.0
+      sd: 1000.0
+      interval_95: [2340.036, 6259.964]
     - sex: M
       fitness_z: 0.0
       mean: 4290.0
@@ -155,21 +161,21 @@ parameters:
       interval_95: [3044.0261, 5885.9739]
     - sex: M
       fitness_z: 3.0
-      mean: 5420.0
-      sd: 860.0
-      interval_95: [3734.431, 7105.569]
+      mean: 4750.0
+      sd: 900.0
+      interval_95: [2986.0324, 6513.9676]
   csa_mhc2_um2:
     unit: um^2
     leaf_priors:
     # Vastus lateralis Type II (MHC-II combined) fiber cross-sectional area.
-    # Constrained by Moesgaard 2026, Zoladz 2005, Andersen 1977, Luthi 1986,
-    # Roepstorff 2006, Almquist 2022, Ortenblad 2018, and Nuzzo 2024 (M > F by ~25-35%).
-    # Note: F z=2.0 is sex-ratio bridged from M z=2.0 pending direct young-adult F cohorts.
+    # Constrained by Dalgaard 2019, Moesgaard 2026, Zoladz 2005, Andersen 1977, Luthi 1986,
+    # Roepstorff 2006, Almquist 2022, Methenitis 2025, Ortenblad 2018, and Nuzzo 2024 (M > F by ~25-35%).
+    # Note: F z=2.0/3.0 are wide-SD sex-ratio bridged pending direct young-adult F endurance PDFs.
     - sex: F
       fitness_z: 0.0
-      mean: 3580.0
-      sd: 750.0
-      interval_95: [2110.027, 5049.973]
+      mean: 3450.0
+      sd: 820.0
+      interval_95: [1842.8295, 5057.1705]
     - sex: F
       fitness_z: 1.0
       mean: 4385.0
@@ -177,9 +183,14 @@ parameters:
       interval_95: [2719.0306, 6050.9694]
     - sex: F
       fitness_z: 2.0
+      mean: 3500.0
+      sd: 950.0
+      interval_95: [1638.0342, 5361.9658]
+    - sex: F
+      fitness_z: 3.0
       mean: 3650.0
-      sd: 750.0
-      interval_95: [2180.027, 5119.973]
+      sd: 1000.0
+      interval_95: [1690.036, 5609.964]
     - sex: M
       fitness_z: 0.0
       mean: 4815.0
@@ -197,9 +208,9 @@ parameters:
       interval_95: [3275.027, 6214.973]
     - sex: M
       fitness_z: 3.0
-      mean: 6810.0
-      sd: 940.0
-      interval_95: [4967.6338, 8652.3662]
+      mean: 5560.0
+      sd: 1350.0
+      interval_95: [2914.0486, 8205.9514]
   mitovd_pct:
     unit: '%'
     leaf_priors:
@@ -229,10 +240,10 @@ parameters:
   cap_per_fiber:
     unit: cap/fiber
     leaf_priors:
-    # Vastus lateralis capillaries per fiber (C/F), sex-stratified (~25-32% lower in F
-    # due to smaller fiber CSA). Constrained by Brodal 1977, Ingjer & Brodal 1978,
+    # Vastus lateralis capillaries per fiber (C/F), sex-stratified (~26% lower in F
+    # due to smaller fiber CSA; Skattebo 2025). Constrained by Brodal 1977, Ingjer & Brodal 1978,
     # Andersen 1977, Ingjer 1979, Zumstein 1983, Hoppeler 1985, Luthi 1986, Qu 1997,
-    # Zoladz 2005, Jeppesen 2006, Barnouin 2017, Ortenblad 2018, and Liu 2022 meta-analysis.
+    # Zoladz 2005, Roepstorff 2006, Jeppesen 2006, Barnouin 2017, Ortenblad 2018, Liu 2022.
     - sex: F
       fitness_z: 0.0
       mean: 1.32
@@ -245,14 +256,14 @@ parameters:
       interval_95: [0.914, 2.286]
     - sex: F
       fitness_z: 2.0
-      mean: 1.8
+      mean: 1.9
       sd: 0.35
-      interval_95: [1.114, 2.486]
+      interval_95: [1.214, 2.586]
     - sex: F
       fitness_z: 3.0
-      mean: 2.05
+      mean: 2.1
       sd: 0.4
-      interval_95: [1.266, 2.834]
+      interval_95: [1.316, 2.884]
     - sex: M
       fitness_z: 0.0
       mean: 1.8

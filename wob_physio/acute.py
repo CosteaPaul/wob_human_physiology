@@ -225,7 +225,7 @@ def sample_fick_population_prior(
     age_excess = max(0.0, float(age_yr) - 30.0)
     bf_age_shift = (0.0020 if z_val <= 0.25 else 0.0008) * age_excess
     hr_max = np.clip(rng.normal(208.0 - 0.7 * float(age_yr), 7.0, size=n), 110.0, 225.0)
-    hr_rest = np.clip(rng.normal(hr_rest_base, 6.0, size=n), 38.0, hr_max - 30.0)
+    hr_rest = np.clip(rng.normal(hr_rest_base + np.where(is_male, -2.0, 2.0), 8.5, size=n), 38.0, hr_max - 30.0)
     hb = np.clip(rng.normal(np.where(is_male, 15.0, 13.4), 0.65, size=n), 10.0, 18.5)
     ffm_frac = np.clip(1.0 - rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03, size=n), 0.45, 0.95)
 
@@ -388,7 +388,7 @@ def resolve_derived_prior(
         age_excess = np.maximum(0.0, sub_ages - 30.0)
         bf_age_shift = (0.0020 if z_val <= 0.25 else 0.0008) * age_excess
         hr_max = np.clip(c_rng.normal(208.0 - 0.7 * sub_ages, 7.0), 110.0, 225.0)
-        hr_rest = np.clip(c_rng.normal(hr_rest_base, 6.0, size=per_c), 38.0, hr_max - 30.0)
+        hr_rest = np.clip(c_rng.normal(hr_rest_base + np.where(is_male, -2.0, 2.0), 8.5, size=per_c), 38.0, hr_max - 30.0)
         hb = np.clip(c_rng.normal(np.where(is_male, 15.0, 13.4), 0.65), 10.0, 18.5)
         ffm_frac = np.clip(1.0 - c_rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03), 0.45, 0.95)
         if body_mass_kg is not None:
