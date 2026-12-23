@@ -1,13 +1,165 @@
 schema_version: 3.1.0
 # Standalone primitive physiological priors for wob_human_physiology.
-# Composite/derived observables (VO2max_rel, VO2max_abs, body_mass_kg, body_fat_pct,
-# lean_mass_kg, lbm_legs_kg, HR_max, HR_rest, HR_50W, sv_max_mL, state3_resp, MaxPower_rowing,
-# lp_1rm_kg, leg_press_1rm_rel, and fiber_csa_um2) are intentionally omitted here and
-# forward-composed in wob_physio.acute / wob_physio.priors from underlying primitives.
+# Composite/derived observables (VO2max_rel, VO2max_abs, lean_mass_kg, lbm_legs_kg,
+# HR_max, HR_rest, HR_50W, sv_max_mL, state3_resp, MaxPower_rowing, lp_1rm_kg,
+# leg_press_1rm_rel, and fiber_csa_um2) are intentionally omitted here and
+# forward-composed in wob_physio.acute / wob_physio.priors from these primitives.
 # Shared biophysical transporter/enzyme constants (e.g. Km_sys_lac, Km_MCT1) live in
 # wob_physio.acute._BIOPHYSICAL_SPECS rather than sex/fitness-stratified athlete priors.
 # Raw cap_per_mm2 is also omitted due to histological area-denominator artifacts.
 parameters:
+  body_mass_kg:
+    unit: kg
+    leaf_priors:
+    # Adult body mass (18-40 yr), sex- and fitness-stratified (endurance athletes leaner/lighter).
+    - sex: F
+      fitness_z: -1.0
+      mean: 65.0
+      sd: 8.5
+      interval_95: [48.3403, 81.6597]
+    - sex: F
+      fitness_z: 0.0
+      mean: 62.0
+      sd: 7.0
+      interval_95: [48.2803, 75.7197]
+    - sex: F
+      fitness_z: 1.0
+      mean: 60.0
+      sd: 6.5
+      interval_95: [47.2602, 72.7398]
+    - sex: F
+      fitness_z: 2.0
+      mean: 58.0
+      sd: 6.0
+      interval_95: [46.2402, 69.7598]
+    - sex: F
+      fitness_z: 3.0
+      mean: 56.5
+      sd: 5.5
+      interval_95: [45.7202, 67.2798]
+    - sex: M
+      fitness_z: -1.0
+      mean: 78.0
+      sd: 9.5
+      interval_95: [59.3803, 96.6197]
+    - sex: M
+      fitness_z: 0.0
+      mean: 75.0
+      sd: 8.0
+      interval_95: [59.3203, 90.6797]
+    - sex: M
+      fitness_z: 1.0
+      mean: 73.0
+      sd: 7.5
+      interval_95: [58.3003, 87.6997]
+    - sex: M
+      fitness_z: 2.0
+      mean: 71.0
+      sd: 7.0
+      interval_95: [57.2803, 84.7197]
+    - sex: M
+      fitness_z: 3.0
+      mean: 69.0
+      sd: 6.5
+      interval_95: [56.2602, 81.7398]
+  body_fat_pct:
+    unit: '%'
+    leaf_priors:
+    # Young-adult reference body fat percentage (<=30 yr; acute.py adds age-drift post-30).
+    - sex: F
+      fitness_z: -1.0
+      mean: 30.3
+      sd: 3.5
+      interval_95: [23.4401, 37.1599]
+    - sex: F
+      fitness_z: 0.0
+      mean: 27.0
+      sd: 3.0
+      interval_95: [21.1201, 32.8799]
+    - sex: F
+      fitness_z: 1.0
+      mean: 23.7
+      sd: 3.0
+      interval_95: [17.8201, 29.5799]
+    - sex: F
+      fitness_z: 2.0
+      mean: 20.4
+      sd: 2.5
+      interval_95: [15.5001, 25.2999]
+    - sex: F
+      fitness_z: 3.0
+      mean: 17.1
+      sd: 2.2
+      interval_95: [12.7881, 21.4119]
+    - sex: M
+      fitness_z: -1.0
+      mean: 21.0
+      sd: 3.5
+      interval_95: [14.1401, 27.8599]
+    - sex: M
+      fitness_z: 0.0
+      mean: 18.0
+      sd: 3.0
+      interval_95: [12.1201, 23.8799]
+    - sex: M
+      fitness_z: 1.0
+      mean: 15.0
+      sd: 3.0
+      interval_95: [9.1201, 20.8799]
+    - sex: M
+      fitness_z: 2.0
+      mean: 12.0
+      sd: 2.5
+      interval_95: [7.1001, 16.8999]
+    - sex: M
+      fitness_z: 3.0
+      mean: 9.0
+      sd: 2.0
+      interval_95: [5.0801, 12.9199]
+  hb_g_dl:
+    unit: g/dL
+    leaf_priors:
+    # Adult arterial hemoglobin concentration (standard hematology reference norms).
+    - sex: F
+      fitness_z: all
+      mean: 13.4
+      sd: 0.85
+      interval_95: [11.734, 15.066]
+    - sex: M
+      fitness_z: all
+      mean: 15.0
+      sd: 0.9
+      interval_95: [13.236, 16.764]
+  sv_per_ffm_mL_kg:
+    unit: mL/kg_FFM
+    leaf_priors:
+    # Maximal exercise stroke volume per kg fat-free mass (sex-invariant per Skattebo 2025,
+    # Agostoni 2017, Sullivan 1991; young-adult reference <=30 yr).
+    - sex: all
+      fitness_z: -1.0
+      mean: 1.67
+      sd: 0.16
+      interval_95: [1.3564, 1.9836]
+    - sex: all
+      fitness_z: 0.0
+      mean: 1.9
+      sd: 0.18
+      interval_95: [1.5472, 2.2528]
+    - sex: all
+      fitness_z: 1.0
+      mean: 2.13
+      sd: 0.2
+      interval_95: [1.738, 2.522]
+    - sex: all
+      fitness_z: 2.0
+      mean: 2.36
+      sd: 0.23
+      interval_95: [1.9092, 2.8108]
+    - sex: all
+      fitness_z: 3.0
+      mean: 2.59
+      sd: 0.25
+      interval_95: [2.1, 3.08]
   alpha_slow_vl:
     unit: fraction
     leaf_priors:

@@ -103,10 +103,16 @@ def _interp_primitive_prior(param: str, sex: str, z: float) -> Tuple[float, floa
     leaves = load_model_priors().get(param, [])
     sx = sex.strip().upper()
     pts = []
+    any_z_pts = []
     for lp in leaves:
         tags = dict(kv.split("=", 1) for kv in lp.stratum_label.split(", ") if "=" in kv)
-        if tags.get("sex") in (sx, "all") and tags.get("z") not in (None, "all"):
-            pts.append((float(tags["z"]), float(lp.mean), float(lp.sd_individual)))
+        if tags.get("sex") in (sx, "all"):
+            if tags.get("z") in (None, "all"):
+                any_z_pts.append((float(lp.mean), float(lp.sd_individual)))
+            else:
+                pts.append((float(tags["z"]), float(lp.mean), float(lp.sd_individual)))
+    if not pts and any_z_pts:
+        return any_z_pts[0]
     if not pts:
         raise ValueError(f"No leaf priors found for ({param}, sex={sex}) in models/priors.yaml")
     pts.sort(key=lambda t: t[0])
@@ -139,9 +145,12 @@ def _interp_primitive_prior(param: str, sex: str, z: float) -> Tuple[float, floa
 def fitness_z_to_fick_latents(z: float) -> Tuple[float, float, float, float, float]:
     """Map continuous fitness z-score to (sv_per_ffm [mL/kg_FFM], bf_male, bf_female, mito_scale, hr_rest)."""
     zf = float(np.clip(z, -2.5, 4.0))
-    sv_per_ffm = float(np.clip(1.90 + 0.23 * zf, 1.25, 3.05))
-    bf_m = float(np.clip(0.18 - 0.030 * zf, 0.06, 0.35))
-    bf_f = float(np.clip(0.27 - 0.033 * zf, 0.12, 0.42))
+    sv_mu, _ = _interp_primitive_prior("sv_per_ffm_mL_kg", "all", zf)
+    sv_per_ffm = float(np.clip(sv_mu, 1.25, 3.05))
+    bf_m_pct, _ = _interp_primitive_prior("body_fat_pct", "M", zf)
+    bf_f_pct, _ = _interp_primitive_prior("body_fat_pct", "F", zf)
+    bf_m = float(np.clip(bf_m_pct / 100.0, 0.06, 0.35))
+    bf_f = float(np.clip(bf_f_pct / 100.0, 0.12, 0.42))
     mito_ref, _ = _interp_primitive_prior("mitovd_pct", "all", 0.0)
     mito_val, _ = _interp_primitive_prior("mitovd_pct", "all", zf)
     mito_scale = float(np.clip(mito_val / max(1e-6, mito_ref), 0.55, 2.40))
@@ -293,17 +302,33 @@ def sample_fick_population_prior(
     age_excess = max(0.0, float(age_yr) - 30.0)
     bf_age_shift = (0.0020 if z_val <= 0.25 else 0.0008) * age_excess
     hr_max = np.clip(rng.normal(208.0 - 0.7 * float(age_yr), 7.0, size=n), 110.0, 225.0)
-    hb = np.clip(rng.normal(np.where(is_male, 15.0, 13.4), 0.65, size=n), 10.0, 18.5)
-    ffm_frac = np.clip(1.0 - rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03, size=n), 0.45, 0.95)
+    hb_m_mu, hb_m_sd = _interp_primitive_prior("hb_g_dl", "M", z_val)
+    hb_f_mu, hb_f_sd = _interp_primitive_prior("hb_g_dl", "F", z_val)
+    hb = np.clip(
+        rng.normal(np.where(is_male, hb_m_mu, hb_f_mu), np.where(is_male, hb_m_sd, hb_f_sd), size=n),
+        10.0,
+        18.5,
+    )
+    _, bf_m_sd_pct = _interp_primitive_prior("body_fat_pct", "M", z_val)
+    _, bf_f_sd_pct = _interp_primitive_prior("body_fat_pct", "F", z_val)
+    bf_sd = np.where(is_male, bf_m_sd_pct / 100.0, bf_f_sd_pct / 100.0)
+    ffm_frac = np.clip(1.0 - rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, bf_sd, size=n), 0.45, 0.95)
 
     if body_mass_kg is not None:
         mass = np.full(n, float(body_mass_kg), dtype=float)
     else:
-        mass = np.clip(rng.normal(np.where(is_male, 75.0, 62.0), np.where(is_male, 8.0, 7.0), size=n), 42.0, 120.0)
+        mass_m_mu, mass_m_sd = _interp_primitive_prior("body_mass_kg", "M", z_val)
+        mass_f_mu, mass_f_sd = _interp_primitive_prior("body_mass_kg", "F", z_val)
+        mass = np.clip(
+            rng.normal(np.where(is_male, mass_m_mu, mass_f_mu), np.where(is_male, mass_m_sd, mass_f_sd), size=n),
+            42.0,
+            120.0,
+        )
     ffm_kg = mass * ffm_frac
 
     age_sv_factor = 1.0 - 0.0025 * age_excess
-    sv_per_ffm = np.clip(rng.normal(sv_base * age_sv_factor, _FICK_SV_WITHIN_CV * sv_base, size=n), 0.7, 4.0)
+    _, sv_sd_base = _interp_primitive_prior("sv_per_ffm_mL_kg", "all", z_val)
+    sv_per_ffm = np.clip(rng.normal(sv_base * age_sv_factor, sv_sd_base * age_sv_factor, size=n), 0.7, 4.0)
     sv_max_ml = sv_per_ffm * ffm_kg
     sv_scale = sv_max_ml / 110.0
     hr_rest = _derive_hr_rest_fick(ffm_kg, sv_max_ml, hb, hr_max, rng)
@@ -381,8 +406,6 @@ def sample_fick_population_prior(
 DERIVED_BIOLOGICAL_PRIORS = (
     "VO2max_rel",
     "VO2max_abs",
-    "body_mass_kg",
-    "body_fat_pct",
     "lean_mass_kg",
     "lbm_legs_kg",
     "HR_max",
@@ -398,8 +421,6 @@ DERIVED_BIOLOGICAL_PRIORS = (
 _DERIVED_UNITS = {
     "VO2max_rel": "mL/kg/min",
     "VO2max_abs": "L/min",
-    "body_mass_kg": "kg",
-    "body_fat_pct": "%",
     "lean_mass_kg": "kg",
     "lbm_legs_kg": "kg",
     "HR_max": "bpm",
@@ -466,15 +487,32 @@ def resolve_derived_prior(
         age_excess = np.maximum(0.0, sub_ages - 30.0)
         bf_age_shift = (0.0020 if z_val <= 0.25 else 0.0008) * age_excess
         hr_max = np.clip(c_rng.normal(208.0 - 0.7 * sub_ages, 7.0), 110.0, 225.0)
-        hb = np.clip(c_rng.normal(np.where(is_male, 15.0, 13.4), 0.65), 10.0, 18.5)
-        ffm_frac = np.clip(1.0 - c_rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03), 0.45, 0.95)
+        hb_m_mu, hb_m_sd = _interp_primitive_prior("hb_g_dl", "M", z_val)
+        hb_f_mu, hb_f_sd = _interp_primitive_prior("hb_g_dl", "F", z_val)
+        hb = np.clip(
+            c_rng.normal(np.where(is_male, hb_m_mu, hb_f_mu), np.where(is_male, hb_m_sd, hb_f_sd)),
+            10.0,
+            18.5,
+        )
+        _, bf_m_sd_pct = _interp_primitive_prior("body_fat_pct", "M", z_val)
+        _, bf_f_sd_pct = _interp_primitive_prior("body_fat_pct", "F", z_val)
+        bf_sd = np.where(is_male, bf_m_sd_pct / 100.0, bf_f_sd_pct / 100.0)
+        ffm_frac = np.clip(1.0 - c_rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, bf_sd), 0.45, 0.95)
         if body_mass_kg is not None:
             mass = np.full(per_c, float(body_mass_kg), dtype=float)
         else:
-            mass = np.clip(c_rng.normal(np.where(is_male, 75.0, 62.0), np.where(is_male, 8.0, 7.0), size=per_c), 42.0, 120.0)
+            mass_m_mu, mass_m_sd = _interp_primitive_prior("body_mass_kg", "M", z_val)
+            mass_f_mu, mass_f_sd = _interp_primitive_prior("body_mass_kg", "F", z_val)
+            mass = np.clip(
+                c_rng.normal(np.where(is_male, mass_m_mu, mass_f_mu), np.where(is_male, mass_m_sd, mass_f_sd), size=per_c),
+                42.0,
+                120.0,
+            )
         ffm_kg = mass * ffm_frac
+        _, sv_sd_base = _interp_primitive_prior("sv_per_ffm_mL_kg", "all", z_val)
+        age_sv_f = 1.0 - 0.0025 * age_excess
         sv_per_ffm = np.clip(
-            c_rng.normal(sv_base * (1.0 - 0.0025 * age_excess), _FICK_SV_WITHIN_CV * sv_base, size=per_c),
+            c_rng.normal(sv_base * age_sv_f, sv_sd_base * age_sv_f, size=per_c),
             0.7,
             4.0,
         )

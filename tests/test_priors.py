@@ -415,8 +415,8 @@ def test_fiber_csa_derived_from_mhc1_mhc2_and_alpha_slow():
 
 
 def test_acute_fick_draws_unified_with_priors_yaml():
-    """acute.py Fick population draws for alpha_slow and mito_scale must come directly
-    from alpha_slow_vl and mitovd_pct in models/priors.yaml (no split-brain constants).
+    """acute.py Fick population draws for alpha_slow, mito_scale, body_mass_kg, hb_g_dl,
+    and sv_per_ffm_mL_kg must come directly from models/priors.yaml (no split-brain constants).
     """
     from wob_physio.acute import sample_fick_population_prior
 
@@ -426,15 +426,30 @@ def test_acute_fick_draws_unified_with_priors_yaml():
             draws = sample_fick_population_prior(4000, sex=sex, age_yr=25, fitness_z=z, seed=42)
             p_alpha = resolve_prior("alpha_slow_vl", sex=sex, fitness_z=z)
             p_mito = resolve_prior("mitovd_pct", sex="all", fitness_z=z)
+            p_mass = resolve_prior("body_mass_kg", sex=sex, fitness_z=z)
+            p_hb = resolve_prior("hb_g_dl", sex=sex, fitness_z=z)
+            p_svf = resolve_prior("sv_per_ffm_mL_kg", sex="all", fitness_z=z)
 
             drawn_alpha = float(draws["parameter_samples"]["M_legs_alpha_slow"].mean())
             drawn_mito = float(draws["parameter_samples"]["M_legs_mito_scale"].mean())
+            drawn_mass = float(draws["derived"]["body_mass_kg"].mean())
+            drawn_hb = float(draws["parameter_samples"]["Hb_conc"].mean())
+            drawn_svf = float(draws["derived"]["sv_per_ffm_mL_kg"].mean())
 
             assert math.isclose(drawn_alpha, p_alpha.mean, abs_tol=0.02), (
                 f"acute.py alpha_slow ({sex}, z={z})={drawn_alpha:.3f} != priors.yaml {p_alpha.mean:.3f}"
             )
             assert math.isclose(drawn_mito, p_mito.mean / mito_ref, rel_tol=0.04), (
                 f"acute.py mito_scale ({sex}, z={z})={drawn_mito:.3f} != mitovd_pct/ref={p_mito.mean/mito_ref:.3f}"
+            )
+            assert math.isclose(drawn_mass, p_mass.mean, abs_tol=0.6), (
+                f"acute.py body_mass_kg ({sex}, z={z})={drawn_mass:.2f} != priors.yaml {p_mass.mean:.2f}"
+            )
+            assert math.isclose(drawn_hb, p_hb.mean, abs_tol=0.15), (
+                f"acute.py Hb ({sex}, z={z})={drawn_hb:.2f} != priors.yaml {p_hb.mean:.2f}"
+            )
+            assert math.isclose(drawn_svf, p_svf.mean, abs_tol=0.05), (
+                f"acute.py sv_per_ffm ({sex}, z={z})={drawn_svf:.2f} != priors.yaml {p_svf.mean:.2f}"
             )
 
 
