@@ -157,7 +157,7 @@ def test_model_priors_standalone_and_valid(tmp_path):
     assert "schema_version" in doc and "parameters" in doc
 
     loaded = load_model_priors(PRIORS_ARTIFACT_PATH)
-    assert len(loaded) >= 8
+    assert len(loaded) >= 7
     for param, leaves in loaded.items():
         assert len(leaves) > 0, f"Empty leaf_priors for {param}"
         for lp in leaves:

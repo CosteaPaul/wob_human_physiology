@@ -1,67 +1,11 @@
 schema_version: 3.1.0
 # Standalone primitive physiological priors for wob_human_physiology.
 # Composite/derived observables (VO2max_rel, VO2max_abs, body_mass_kg, body_fat_pct,
-# lean_mass_kg, lbm_legs_kg, HR_max, HR_50W, sv_max_mL, state3_resp, MaxPower_rowing,
+# lean_mass_kg, lbm_legs_kg, HR_max, HR_rest, HR_50W, sv_max_mL, state3_resp, MaxPower_rowing,
 # lp_1rm_kg, leg_press_1rm_rel, and fiber_csa_um2) are intentionally omitted here and
 # forward-composed in wob_physio.acute / wob_physio.priors from underlying primitives.
 # Raw cap_per_mm2 is also omitted due to histological area-denominator artifacts.
 parameters:
-  HR_rest:
-    unit: bpm
-    leaf_priors:
-    # Standardized supine/semirecumbent resting HR (healthy adults ~18-40 yr).
-    # Constrained by HERITAGE (Wilmore 2001), NHANES (Ostchega 2011, posture-adjusted),
-    # Fenland (Gonzales 2023), Morrison 2025, and Ausland 2026.
-    - sex: F
-      fitness_z: -1.0
-      mean: 68.5
-      sd: 9.0
-      interval_95: [50.8603, 86.1397]
-    - sex: F
-      fitness_z: 0.0
-      mean: 66.5
-      sd: 9.5
-      interval_95: [47.8803, 85.1197]
-    - sex: F
-      fitness_z: 1.0
-      mean: 61.5
-      sd: 9.0
-      interval_95: [43.8603, 79.1397]
-    - sex: F
-      fitness_z: 2.0
-      mean: 56.0
-      sd: 8.0
-      interval_95: [40.3203, 71.6797]
-    - sex: F
-      fitness_z: 3.0
-      mean: 50.0
-      sd: 6.5
-      interval_95: [37.2602, 62.7398]
-    - sex: M
-      fitness_z: -1.0
-      mean: 63.0
-      sd: 9.0
-      interval_95: [45.3603, 80.6397]
-    - sex: M
-      fitness_z: 0.0
-      mean: 61.5
-      sd: 9.5
-      interval_95: [42.8803, 80.1197]
-    - sex: M
-      fitness_z: 1.0
-      mean: 57.5
-      sd: 9.0
-      interval_95: [39.8603, 75.1397]
-    - sex: M
-      fitness_z: 2.0
-      mean: 53.0
-      sd: 8.0
-      interval_95: [37.3203, 68.6797]
-    - sex: M
-      fitness_z: 3.0
-      mean: 47.0
-      sd: 6.0
-      interval_95: [35.2402, 58.7598]
   Km_sys_lac:
     unit: mmol/L
     leaf_priors:

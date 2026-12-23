@@ -192,6 +192,31 @@ def sample_biophysical_prior(
     return draws
 
 
+def _derive_hr_rest_fick(
+    ffm_kg: np.ndarray,
+    sv_max_ml: np.ndarray,
+    hb: np.ndarray,
+    hr_max: np.ndarray,
+    rng: np.random.Generator,
+) -> np.ndarray:
+    """Derive supine resting HR from Fick conservation (Q_rest / SV_rest) matching heart.ant.
+
+    Resting VO2 (~4.0 mL/min/kg_FFM) divided by (CaO2 * resting O2 extraction) gives resting
+    cardiac output; dividing by supine resting SV (~68% of SV_max) yields HR_rest, so the
+    female > male offset (~5-6 bpm via lower Hb), fitness_z bradycardia (via higher sv_per_ffm),
+    and realistic inter-individual SD (~9-11 bpm at z=0 narrowing to ~6.5-8 bpm at z=3) all
+    emerge without hardcoded HR_rest lookup tables.
+    """
+    n = len(ffm_kg)
+    vo2_rest = (0.0040 * ffm_kg) * np.clip(rng.normal(1.0, 0.07, size=n), 0.75, 1.30)
+    e_o2_rest = np.clip(rng.normal(0.265, 0.020, size=n), 0.18, 0.36)
+    cao2 = 0.0134 * hb * 0.97
+    q_rest_l_min = vo2_rest / (cao2 * e_o2_rest)
+    f_sv_rest = np.clip(rng.normal(0.68, 0.041, size=n), 0.50, 0.90)
+    sv_rest_ml = np.maximum(20.0, sv_max_ml * f_sv_rest)
+    return np.clip(1000.0 * q_rest_l_min / sv_rest_ml, 35.0, hr_max - 30.0)
+
+
 def sample_fick_population_prior(
     n: int,
     sex: str = "all",
@@ -225,7 +250,6 @@ def sample_fick_population_prior(
     age_excess = max(0.0, float(age_yr) - 30.0)
     bf_age_shift = (0.0020 if z_val <= 0.25 else 0.0008) * age_excess
     hr_max = np.clip(rng.normal(208.0 - 0.7 * float(age_yr), 7.0, size=n), 110.0, 225.0)
-    hr_rest = np.clip(rng.normal(hr_rest_base + np.where(is_male, -2.0, 2.0), 8.5, size=n), 38.0, hr_max - 30.0)
     hb = np.clip(rng.normal(np.where(is_male, 15.0, 13.4), 0.65, size=n), 10.0, 18.5)
     ffm_frac = np.clip(1.0 - rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03, size=n), 0.45, 0.95)
 
@@ -239,6 +263,7 @@ def sample_fick_population_prior(
     sv_per_ffm = np.clip(rng.normal(sv_base * age_sv_factor, _FICK_SV_WITHIN_CV * sv_base, size=n), 0.7, 4.0)
     sv_max_ml = sv_per_ffm * ffm_kg
     sv_scale = sv_max_ml / 110.0
+    hr_rest = _derive_hr_rest_fick(ffm_kg, sv_max_ml, hb, hr_max, rng)
 
     alpha_slow = np.clip(rng.normal(0.50, 0.08, size=n), 0.22, 0.82)
     mito_scale = np.clip(rng.normal(mito_base, 0.12 * mito_base, size=n), 0.50, 2.60)
@@ -310,6 +335,7 @@ DERIVED_BIOLOGICAL_PRIORS = (
     "lean_mass_kg",
     "lbm_legs_kg",
     "HR_max",
+    "HR_rest",
     "HR_50W",
     "sv_max_mL",
     "state3_resp",
@@ -326,6 +352,7 @@ _DERIVED_UNITS = {
     "lean_mass_kg": "kg",
     "lbm_legs_kg": "kg",
     "HR_max": "bpm",
+    "HR_rest": "bpm",
     "HR_50W": "bpm",
     "sv_max_mL": "mL/beat",
     "state3_resp": "pmol/s/mg",
@@ -388,7 +415,6 @@ def resolve_derived_prior(
         age_excess = np.maximum(0.0, sub_ages - 30.0)
         bf_age_shift = (0.0020 if z_val <= 0.25 else 0.0008) * age_excess
         hr_max = np.clip(c_rng.normal(208.0 - 0.7 * sub_ages, 7.0), 110.0, 225.0)
-        hr_rest = np.clip(c_rng.normal(hr_rest_base + np.where(is_male, -2.0, 2.0), 8.5, size=per_c), 38.0, hr_max - 30.0)
         hb = np.clip(c_rng.normal(np.where(is_male, 15.0, 13.4), 0.65), 10.0, 18.5)
         ffm_frac = np.clip(1.0 - c_rng.normal(np.where(is_male, bf_m, bf_f) + bf_age_shift, 0.03), 0.45, 0.95)
         if body_mass_kg is not None:
@@ -402,6 +428,7 @@ def resolve_derived_prior(
             4.0,
         )
         sv_max_ml = sv_per_ffm * ffm_kg
+        hr_rest = _derive_hr_rest_fick(ffm_kg, sv_max_ml, hb, hr_max, c_rng)
         alpha_slow = np.clip(c_rng.normal(0.50, 0.08, size=per_c), 0.22, 0.82)
         mito = np.clip(c_rng.normal(mito_base, 0.12 * mito_base, size=per_c), 0.50, 2.60)
         e_o2 = _mito_to_e_o2(mito)
@@ -421,6 +448,8 @@ def resolve_derived_prior(
             vals_c = ffm_kg * np.clip(c_rng.normal(0.352, 0.022, size=per_c), 0.28, 0.42)
         elif param == "HR_max":
             vals_c = hr_max
+        elif param == "HR_rest":
+            vals_c = hr_rest
         elif param == "sv_max_mL":
             vals_c = sv_max_ml
         elif param == "HR_50W":
