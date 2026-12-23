@@ -12,7 +12,7 @@ import numpy as np
 from scipy.stats import norm
 
 from wob_physio.model import load_global_model
-from wob_physio.priors import PooledPrior
+from wob_physio.priors import PooledPrior, load_model_priors
 
 
 def contraction_atp_rate(*, tension_cost_w: float, positive_work_w: float,
@@ -94,6 +94,46 @@ def _resolve_z(
     return None
 
 
+def _interp_primitive_prior(param: str, sex: str, z: float) -> Tuple[float, float]:
+    """Smoothly interpolate (mean, sd) from models/priors.yaml leaves for continuous fitness_z.
+
+    Uses piecewise-linear interpolation over the parameter's (z, mean/sd) nodes in priors.yaml,
+    with gentle linear extrapolation at the endpoints so brentq inversions stay smooth and monotonic.
+    """
+    leaves = load_model_priors().get(param, [])
+    sx = sex.strip().upper()
+    pts = []
+    for lp in leaves:
+        tags = dict(kv.split("=", 1) for kv in lp.stratum_label.split(", ") if "=" in kv)
+        if tags.get("sex") in (sx, "all") and tags.get("z") not in (None, "all"):
+            pts.append((float(tags["z"]), float(lp.mean), float(lp.sd_individual)))
+    if not pts:
+        raise ValueError(f"No leaf priors found for ({param}, sex={sex}) in models/priors.yaml")
+    pts.sort(key=lambda t: t[0])
+    zs = np.array([p[0] for p in pts], dtype=float)
+    ms = np.array([p[1] for p in pts], dtype=float)
+    sds = np.array([p[2] for p in pts], dtype=float)
+    zf = float(z)
+    if zf <= zs[0]:
+        if len(zs) >= 2:
+            slope = (ms[1] - ms[0]) / max(1e-9, zs[1] - zs[0])
+            mu = float(ms[0] + slope * (zf - zs[0]))
+        else:
+            mu = float(ms[0])
+        sd = float(sds[0])
+    elif zf >= zs[-1]:
+        if len(zs) >= 2:
+            slope = (ms[-1] - ms[-2]) / max(1e-9, zs[-1] - zs[-2])
+            mu = float(ms[-1] + slope * (zf - zs[-1]))
+        else:
+            mu = float(ms[-1])
+        sd = float(sds[-1])
+    else:
+        mu = float(np.interp(zf, zs, ms))
+        sd = float(np.interp(zf, zs, sds))
+    return mu, sd
+
+
 # Continuous latent biological curve parameterized by standardized fitness z-score z in [-2.5, +4.0]
 # (z=-1 -> p16, z=0 -> p50, z=+1 -> p84, z=+2 -> p98, z=+3 -> p99.9).
 def fitness_z_to_fick_latents(z: float) -> Tuple[float, float, float, float, float]:
@@ -102,7 +142,9 @@ def fitness_z_to_fick_latents(z: float) -> Tuple[float, float, float, float, flo
     sv_per_ffm = float(np.clip(1.90 + 0.23 * zf, 1.25, 3.05))
     bf_m = float(np.clip(0.18 - 0.030 * zf, 0.06, 0.35))
     bf_f = float(np.clip(0.27 - 0.033 * zf, 0.12, 0.42))
-    mito_scale = float(np.clip(np.exp(0.175 * zf), 0.65, 2.20))
+    mito_ref, _ = _interp_primitive_prior("mitovd_pct", "all", 0.0)
+    mito_val, _ = _interp_primitive_prior("mitovd_pct", "all", zf)
+    mito_scale = float(np.clip(mito_val / max(1e-6, mito_ref), 0.55, 2.40))
     hr_rest = float(np.clip(64.0 - 6.0 * zf, 38.0, 88.0))
     return (sv_per_ffm, bf_m, bf_f, mito_scale, hr_rest)
 
@@ -266,8 +308,16 @@ def sample_fick_population_prior(
     sv_scale = sv_max_ml / 110.0
     hr_rest = _derive_hr_rest_fick(ffm_kg, sv_max_ml, hb, hr_max, rng)
 
-    alpha_slow = np.clip(rng.normal(0.50, 0.08, size=n), 0.22, 0.82)
-    mito_scale = np.clip(rng.normal(mito_base, 0.12 * mito_base, size=n), 0.50, 2.60)
+    alpha_m_mu, alpha_m_sd = _interp_primitive_prior("alpha_slow_vl", "M", z_val)
+    alpha_f_mu, alpha_f_sd = _interp_primitive_prior("alpha_slow_vl", "F", z_val)
+    alpha_slow = np.clip(
+        rng.normal(np.where(is_male, alpha_m_mu, alpha_f_mu), np.where(is_male, alpha_m_sd, alpha_f_sd), size=n),
+        0.15,
+        0.88,
+    )
+    mito_ref, _ = _interp_primitive_prior("mitovd_pct", "all", 0.0)
+    _, mito_sd_pct = _interp_primitive_prior("mitovd_pct", "all", z_val)
+    mito_scale = np.clip(rng.normal(mito_base, mito_sd_pct / max(1e-6, mito_ref), size=n), 0.45, 2.80)
     e_o2 = _mito_to_e_o2(mito_scale)
 
     sao2 = 0.97
@@ -430,8 +480,20 @@ def resolve_derived_prior(
         )
         sv_max_ml = sv_per_ffm * ffm_kg
         hr_rest = _derive_hr_rest_fick(ffm_kg, sv_max_ml, hb, hr_max, c_rng)
-        alpha_slow = np.clip(c_rng.normal(0.50, 0.08, size=per_c), 0.22, 0.82)
-        mito = np.clip(c_rng.normal(mito_base, 0.12 * mito_base, size=per_c), 0.50, 2.60)
+        alpha_m_mu, alpha_m_sd = _interp_primitive_prior("alpha_slow_vl", "M", z_val)
+        alpha_f_mu, alpha_f_sd = _interp_primitive_prior("alpha_slow_vl", "F", z_val)
+        alpha_slow = np.clip(
+            c_rng.normal(
+                np.where(is_male, alpha_m_mu, alpha_f_mu),
+                np.where(is_male, alpha_m_sd, alpha_f_sd),
+                size=per_c,
+            ),
+            0.15,
+            0.88,
+        )
+        mito_ref, _ = _interp_primitive_prior("mitovd_pct", "all", 0.0)
+        _, mito_sd_pct = _interp_primitive_prior("mitovd_pct", "all", z_val)
+        mito = np.clip(c_rng.normal(mito_base, mito_sd_pct / max(1e-6, mito_ref), size=per_c), 0.45, 2.80)
         e_o2 = _mito_to_e_o2(mito)
         vo2_abs = sv_max_ml * hr_max * (0.0134 * hb * 0.97) * e_o2 / 1000.0
 

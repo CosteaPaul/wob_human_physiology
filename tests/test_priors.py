@@ -414,6 +414,30 @@ def test_fiber_csa_derived_from_mhc1_mhc2_and_alpha_slow():
         )
 
 
+def test_acute_fick_draws_unified_with_priors_yaml():
+    """acute.py Fick population draws for alpha_slow and mito_scale must come directly
+    from alpha_slow_vl and mitovd_pct in models/priors.yaml (no split-brain constants).
+    """
+    from wob_physio.acute import sample_fick_population_prior
+
+    mito_ref = resolve_prior("mitovd_pct", sex="all", fitness_z=0.0).mean
+    for sex in ("M", "F"):
+        for z in (0.0, 2.0):
+            draws = sample_fick_population_prior(4000, sex=sex, age_yr=25, fitness_z=z, seed=42)
+            p_alpha = resolve_prior("alpha_slow_vl", sex=sex, fitness_z=z)
+            p_mito = resolve_prior("mitovd_pct", sex="all", fitness_z=z)
+
+            drawn_alpha = float(draws["parameter_samples"]["M_legs_alpha_slow"].mean())
+            drawn_mito = float(draws["parameter_samples"]["M_legs_mito_scale"].mean())
+
+            assert math.isclose(drawn_alpha, p_alpha.mean, abs_tol=0.02), (
+                f"acute.py alpha_slow ({sex}, z={z})={drawn_alpha:.3f} != priors.yaml {p_alpha.mean:.3f}"
+            )
+            assert math.isclose(drawn_mito, p_mito.mean / mito_ref, rel_tol=0.04), (
+                f"acute.py mito_scale ({sex}, z={z})={drawn_mito:.3f} != mitovd_pct/ref={p_mito.mean/mito_ref:.3f}"
+            )
+
+
 
 
 
