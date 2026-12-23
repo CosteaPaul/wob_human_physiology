@@ -311,6 +311,7 @@ DERIVED_BIOLOGICAL_PRIORS = (
     "lbm_legs_kg",
     "HR_max",
     "HR_50W",
+    "sv_max_mL",
     "state3_resp",
     "MaxPower_rowing",
     "lp_1rm_kg",
@@ -326,6 +327,7 @@ _DERIVED_UNITS = {
     "lbm_legs_kg": "kg",
     "HR_max": "bpm",
     "HR_50W": "bpm",
+    "sv_max_mL": "mL/beat",
     "state3_resp": "pmol/s/mg",
     "MaxPower_rowing": "W",
     "lp_1rm_kg": "kg",
@@ -419,6 +421,8 @@ def resolve_derived_prior(
             vals_c = ffm_kg * np.clip(c_rng.normal(0.352, 0.022, size=per_c), 0.28, 0.42)
         elif param == "HR_max":
             vals_c = hr_max
+        elif param == "sv_max_mL":
+            vals_c = sv_max_ml
         elif param == "HR_50W":
             vo2_rest = 0.0035 * mass
             vo2_50w = vo2_rest + 0.18 + 0.0105 * 50.0

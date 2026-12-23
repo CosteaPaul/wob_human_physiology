@@ -1,69 +1,67 @@
-schema_version: 3.0.0
+schema_version: 3.1.0
+# Standalone primitive physiological priors for wob_human_physiology.
+# Composite/derived observables (VO2max_rel, VO2max_abs, body_mass_kg, body_fat_pct,
+# lean_mass_kg, lbm_legs_kg, HR_max, HR_50W, sv_max_mL, state3_resp, MaxPower_rowing,
+# lp_1rm_kg, leg_press_1rm_rel, and fiber_csa_um2) are intentionally omitted here and
+# forward-composed in wob_physio.acute / wob_physio.priors from underlying primitives.
+# Raw cap_per_mm2 is also omitted due to histological area-denominator artifacts.
 parameters:
-  HR_50W:
-    unit: bpm
-    leaf_priors:
-    - sex: F
-      fitness_z: -1.0
-      mean: 130.1
-      sd: 16.3
-      interval_95: [98.1526, 162.0474]
-    - sex: M
-      fitness_z: -1.0
-      mean: 106.7
-      sd: 12.1
-      interval_95: [82.9844, 130.4156]
-  HR_max:
-    unit: bpm
-    leaf_priors:
-    - sex: F
-      fitness_z: -1.0
-      mean: 180.9166
-      sd: 14.7441
-      interval_95: [152.0186, 209.8145]
-    - sex: M
-      fitness_z: 2.0
-      mean: 170.0
-      sd: 2.0
-      interval_95: [166.0801, 173.9199]
-    - sex: M
-      fitness_z: -1.0
-      mean: 182.6579
-      sd: 15.552
-      interval_95: [152.1765, 213.1392]
-    - sex: all
-      fitness_z: 1.0
-      mean: 179.0
-      sd: 12.7
-      interval_95: [154.1085, 203.8915]
   HR_rest:
     unit: bpm
     leaf_priors:
-    - sex: F
-      fitness_z: 2.0
-      mean: 57.0
-      sd: 8.0
-      interval_95: [41.3203, 72.6797]
+    # Standardized supine/semirecumbent resting HR (healthy adults ~18-40 yr).
+    # Constrained by HERITAGE (Wilmore 2001), NHANES (Ostchega 2011, posture-adjusted),
+    # Fenland (Gonzales 2023), Morrison 2025, and Ausland 2026.
     - sex: F
       fitness_z: -1.0
-      mean: 68.1994
-      sd: 8.3803
-      interval_95: [51.7743, 84.6244]
-    - sex: M
-      fitness_z: 2.0
-      mean: 55.0
+      mean: 68.5
       sd: 9.0
-      interval_95: [37.3603, 72.6397]
+      interval_95: [50.8603, 86.1397]
+    - sex: F
+      fitness_z: 0.0
+      mean: 66.5
+      sd: 9.5
+      interval_95: [47.8803, 85.1197]
+    - sex: F
+      fitness_z: 1.0
+      mean: 61.5
+      sd: 9.0
+      interval_95: [43.8603, 79.1397]
+    - sex: F
+      fitness_z: 2.0
+      mean: 56.0
+      sd: 8.0
+      interval_95: [40.3203, 71.6797]
+    - sex: F
+      fitness_z: 3.0
+      mean: 50.0
+      sd: 6.5
+      interval_95: [37.2602, 62.7398]
     - sex: M
       fitness_z: -1.0
-      mean: 61.9644
-      sd: 8.2251
-      interval_95: [45.8435, 78.0853]
-    - sex: all
+      mean: 63.0
+      sd: 9.0
+      interval_95: [45.3603, 80.6397]
+    - sex: M
+      fitness_z: 0.0
+      mean: 61.5
+      sd: 9.5
+      interval_95: [42.8803, 80.1197]
+    - sex: M
       fitness_z: 1.0
-      mean: 70.0
-      sd: 11.0
-      interval_95: [48.4404, 91.5596]
+      mean: 57.5
+      sd: 9.0
+      interval_95: [39.8603, 75.1397]
+    - sex: M
+      fitness_z: 2.0
+      mean: 53.0
+      sd: 8.0
+      interval_95: [37.3203, 68.6797]
+    - sex: M
+      fitness_z: 3.0
+      mean: 47.0
+      sd: 6.0
+      interval_95: [35.2402, 58.7598]
   Km_sys_lac:
     unit: mmol/L
     leaf_priors:
@@ -72,291 +70,232 @@ parameters:
       mean: 3.1
       sd: 0.5
       interval_95: [2.12, 4.08]
-  MaxPower_rowing:
-    unit: W
-    leaf_priors:
-    - sex: M
-      fitness_z: 2.0
-      mean: 416.8
-      sd: 46.2
-      interval_95: [326.2497, 507.3503]
-  VO2max_rel:
-    unit: mL/kg/min
-    leaf_priors:
-    - sex: F
-      fitness_z: 0.0
-      mean: 26.9
-      sd: 6.6
-      interval_95: [13.9642, 39.8358]
-    - sex: F
-      fitness_z: 1.0
-      mean: 42.14
-      sd: 5.14
-      interval_95: [32.0658, 52.2142]
-    - sex: F
-      fitness_z: 2.0
-      mean: 49.457
-      sd: 5.1371
-      interval_95: [39.3886, 59.5255]
-    - sex: F
-      fitness_z: 3.0
-      mean: 58.5525
-      sd: 7.017
-      interval_95: [44.7994, 72.3056]
-    - sex: F
-      fitness_z: -1.0
-      mean: 30.1435
-      sd: 4.6365
-      interval_95: [21.0561, 39.2308]
-    - sex: M
-      fitness_z: 0.0
-      mean: 39.3597
-      sd: 12.1237
-      interval_95: [15.5978, 63.1216]
-    - sex: M
-      fitness_z: 1.0
-      mean: 53.6071
-      sd: 7.6874
-      interval_95: [38.5401, 68.6741]
-    - sex: M
-      fitness_z: 2.0
-      mean: 61.2366
-      sd: 8.5109
-      interval_95: [44.5555, 77.9176]
-    - sex: M
-      fitness_z: 3.0
-      mean: 70.8218
-      sd: 5.1152
-      interval_95: [60.7962, 80.8475]
-    - sex: M
-      fitness_z: -1.0
-      mean: 32.6445
-      sd: 10.0639
-      interval_95: [12.9196, 52.3695]
   alpha_slow_vl:
     unit: fraction
     leaf_priors:
+    # Vastus lateralis Type I (MHC-I) fiber fraction.
+    # Constrained by Moesgaard 2026, Duey 1997, Andersen 1977, Luthi 1986, Zoladz 2005,
+    # Roepstorff 2006, Almquist 2022, Coyle 1988, Ortenblad 2018, and Nuzzo 2024.
     - sex: F
       fitness_z: 0.0
-      mean: 0.561
-      sd: 0.144
-      interval_95: [0.2788, 0.8432]
+      mean: 0.56
+      sd: 0.14
+      interval_95: [0.2856, 0.8344]
+    - sex: F
+      fitness_z: 1.0
+      mean: 0.62
+      sd: 0.12
+      interval_95: [0.3848, 0.8552]
+    - sex: F
+      fitness_z: 2.0
+      mean: 0.65
+      sd: 0.11
+      interval_95: [0.4344, 0.8656]
+    - sex: F
+      fitness_z: 3.0
+      mean: 0.67
+      sd: 0.11
+      interval_95: [0.4544, 0.8856]
     - sex: M
       fitness_z: 0.0
-      mean: 0.512
-      sd: 0.193
-      interval_95: [0.1337, 0.8903]
+      mean: 0.47
+      sd: 0.15
+      interval_95: [0.176, 0.764]
+    - sex: M
+      fitness_z: 1.0
+      mean: 0.55
+      sd: 0.12
+      interval_95: [0.3148, 0.7852]
+    - sex: M
+      fitness_z: 2.0
+      mean: 0.63
+      sd: 0.11
+      interval_95: [0.4144, 0.8456]
+    - sex: M
+      fitness_z: 3.0
+      mean: 0.65
+      sd: 0.11
+      interval_95: [0.4344, 0.8656]
   csa_mhc1_um2:
     unit: um^2
     leaf_priors:
+    # Vastus lateralis Type I (MHC-I) fiber cross-sectional area.
+    # Constrained by Moesgaard 2026, Zoladz 2005, Andersen 1977, Luthi 1986,
+    # Roepstorff 2006, Almquist 2022, Ortenblad 2018, and Nuzzo 2024.
+    # Note: F z=2.0 is sex-ratio bridged from M z=2.0 pending direct young-adult F cohorts.
     - sex: F
       fitness_z: 0.0
-      mean: 4302.5
-      sd: 889.8
-      interval_95: [2558.524, 6046.476]
+      mean: 4300.0
+      sd: 890.0
+      interval_95: [2555.632, 6044.368]
+    - sex: F
+      fitness_z: 1.0
+      mean: 4270.0
+      sd: 650.0
+      interval_95: [2996.0234, 5543.9766]
+    - sex: F
+      fitness_z: 2.0
+      mean: 4050.0
+      sd: 700.0
+      interval_95: [2678.0252, 5421.9748]
     - sex: M
       fitness_z: 0.0
-      mean: 4501.6
-      sd: 912.1
-      interval_95: [2713.9168, 6289.2832]
+      mean: 4290.0
+      sd: 830.0
+      interval_95: [2663.2299, 5916.7701]
+    - sex: M
+      fitness_z: 1.0
+      mean: 4550.0
+      sd: 650.0
+      interval_95: [3276.0234, 5823.9766]
+    - sex: M
+      fitness_z: 2.0
+      mean: 4465.0
+      sd: 725.0
+      interval_95: [3044.0261, 5885.9739]
+    - sex: M
+      fitness_z: 3.0
+      mean: 5420.0
+      sd: 860.0
+      interval_95: [3734.431, 7105.569]
   csa_mhc2_um2:
     unit: um^2
     leaf_priors:
+    # Vastus lateralis Type II (MHC-II combined) fiber cross-sectional area.
+    # Constrained by Moesgaard 2026, Zoladz 2005, Andersen 1977, Luthi 1986,
+    # Roepstorff 2006, Almquist 2022, Ortenblad 2018, and Nuzzo 2024 (M > F by ~25-35%).
+    # Note: F z=2.0 is sex-ratio bridged from M z=2.0 pending direct young-adult F cohorts.
     - sex: F
       fitness_z: 0.0
-      mean: 3582.9
-      sd: 748.3
-      interval_95: [2116.259, 5049.541]
-    - sex: M
-      fitness_z: 0.0
-      mean: 5212.5
-      sd: 1605.1
-      interval_95: [2066.5618, 8358.4382]
-  lbm_legs_kg:
-    unit: kg
-    leaf_priors:
+      mean: 3580.0
+      sd: 750.0
+      interval_95: [2110.027, 5049.973]
     - sex: F
-      fitness_z: 0.0
-      mean: 14.8
-      sd: 1.2
-      interval_95: [12.448, 17.152]
-    - sex: M
-      fitness_z: 0.0
-      mean: 20.6
-      sd: 2.17
-      interval_95: [16.3469, 24.8531]
-  lean_mass_kg:
-    unit: kg
-    leaf_priors:
+      fitness_z: 1.0
+      mean: 4385.0
+      sd: 850.0
+      interval_95: [2719.0306, 6050.9694]
     - sex: F
-      fitness_z: 0.0
-      mean: 42.56
-      sd: 2.81
-      interval_95: [37.0525, 48.0675]
-    - sex: F
-      fitness_z: -1.0
-      mean: 41.21
-      sd: 5.77
-      interval_95: [29.901, 52.519]
+      fitness_z: 2.0
+      mean: 3650.0
+      sd: 750.0
+      interval_95: [2180.027, 5119.973]
     - sex: M
       fitness_z: 0.0
-      mean: 57.88
-      sd: 5.73
-      interval_95: [46.6494, 69.1106]
+      mean: 4815.0
+      sd: 1465.0
+      interval_95: [1943.6527, 7686.3473]
     - sex: M
-      fitness_z: -1.0
-      mean: 57.74
-      sd: 3.97
-      interval_95: [49.9589, 65.5211]
-  leg_press_1rm_rel:
-    unit: lb/kg_ffm
-    leaf_priors:
-    - sex: F
-      fitness_z: -1.0
-      mean: 12.93
-      sd: 3.29
-      interval_95: [6.4817, 19.3783]
+      fitness_z: 1.0
+      mean: 5505.0
+      sd: 950.0
+      interval_95: [3643.0342, 7366.9658]
     - sex: M
-      fitness_z: -1.0
-      mean: 16.53
-      sd: 2.91
-      interval_95: [10.8265, 22.2335]
-  lp_1rm_kg:
-    unit: kg
-    leaf_priors:
-    - sex: F
-      fitness_z: 0.0
-      mean: 118.33
-      sd: 25.5
-      interval_95: [68.3509, 168.3091]
+      fitness_z: 2.0
+      mean: 4745.0
+      sd: 750.0
+      interval_95: [3275.027, 6214.973]
     - sex: M
-      fitness_z: 0.0
-      mean: 194.17
-      sd: 61.64
-      interval_95: [73.3578, 314.9822]
+      fitness_z: 3.0
+      mean: 6810.0
+      sd: 940.0
+      interval_95: [4967.6338, 8652.3662]
   mitovd_pct:
     unit: '%'
     leaf_priors:
+    # Vastus lateralis TEM mitochondrial volume density (% fiber volume; sex-invariant).
+    # Constrained by Hoppeler 1973/1985, Luthi 1986, Botella 2025 (individual PIT),
+    # Montero 2018, Meinild Lundby 2018, and Ortenblad 2018.
     - sex: all
       fitness_z: 0.0
-      mean: 4.33
-      sd: 0.822
-      interval_95: [2.7189, 5.9411]
-    - sex: M
+      mean: 4.6
+      sd: 1.0
+      interval_95: [2.64, 6.56]
+    - sex: all
       fitness_z: 1.0
-      mean: 5.263
-      sd: 1.263
-      interval_95: [2.7876, 7.7384]
+      mean: 5.3
+      sd: 1.26
+      interval_95: [2.8304, 7.7696]
     - sex: all
       fitness_z: 2.0
-      mean: 6.28
-      sd: 1.15
-      interval_95: [4.026, 8.534]
+      mean: 6.75
+      sd: 1.35
+      interval_95: [4.104, 9.396]
     - sex: all
       fitness_z: 3.0
-      mean: 7.25
-      sd: 1.25
-      interval_95: [4.8, 9.7]
+      mean: 8.15
+      sd: 1.45
+      interval_95: [5.308, 10.992]
   cap_per_fiber:
     unit: cap/fiber
     leaf_priors:
-    - sex: all
+    # Vastus lateralis capillaries per fiber (C/F), sex-stratified (~25-32% lower in F
+    # due to smaller fiber CSA). Constrained by Brodal 1977, Ingjer & Brodal 1978,
+    # Andersen 1977, Ingjer 1979, Zumstein 1983, Hoppeler 1985, Luthi 1986, Qu 1997,
+    # Zoladz 2005, Jeppesen 2006, Barnouin 2017, Ortenblad 2018, and Liu 2022 meta-analysis.
+    - sex: F
       fitness_z: 0.0
-      mean: 1.90
-      sd: 0.45
-      interval_95: [1.018, 2.782]
-    - sex: all
+      mean: 1.32
+      sd: 0.35
+      interval_95: [0.634, 2.006]
+    - sex: F
+      fitness_z: 1.0
+      mean: 1.6
+      sd: 0.35
+      interval_95: [0.914, 2.286]
+    - sex: F
+      fitness_z: 2.0
+      mean: 1.8
+      sd: 0.35
+      interval_95: [1.114, 2.486]
+    - sex: F
+      fitness_z: 3.0
+      mean: 2.05
+      sd: 0.4
+      interval_95: [1.266, 2.834]
+    - sex: M
+      fitness_z: 0.0
+      mean: 1.8
+      sd: 0.38
+      interval_95: [1.0552, 2.5448]
+    - sex: M
       fitness_z: 1.0
       mean: 2.25
-      sd: 0.45
-      interval_95: [1.368, 3.132]
-    - sex: all
+      sd: 0.38
+      interval_95: [1.5052, 2.9948]
+    - sex: M
       fitness_z: 2.0
-      mean: 2.65
-      sd: 0.50
-      interval_95: [1.67, 3.63]
-    - sex: all
+      mean: 2.55
+      sd: 0.4
+      interval_95: [1.766, 3.334]
+    - sex: M
       fitness_z: 3.0
-      mean: 3.05
-      sd: 0.55
-      interval_95: [1.972, 4.128]
-  cap_per_mm2:
-    unit: cap/mm^2
-    leaf_priors:
-    - sex: all
-      fitness_z: 0.0
-      mean: 430.0
-      sd: 70.0
-      interval_95: [292.8, 567.2]
-    - sex: all
-      fitness_z: 1.0
-      mean: 485.0
-      sd: 75.0
-      interval_95: [338.0, 632.0]
-    - sex: all
-      fitness_z: 2.0
-      mean: 550.0
-      sd: 80.0
-      interval_95: [393.2, 706.8]
-  fiber_csa_um2:
-    unit: um^2
-    leaf_priors:
-    - sex: all
-      fitness_z: 0.0
-      mean: 4500.0
-      sd: 850.0
-      interval_95: [2834.0, 6166.0]
-    - sex: all
-      fitness_z: 1.0
-      mean: 4700.0
-      sd: 900.0
-      interval_95: [2936.0, 6464.0]
+      mean: 2.85
+      sd: 0.4
+      interval_95: [2.066, 3.634]
   muscle_glycogen_mmol_kg_dw:
     unit: mmol/kg dw
     leaf_priors:
+    # Vastus lateralis resting glycogen on normal habitual mixed diet (dry weight).
+    # Anchored by Areta & Hopkins 2018 (181-study meta-analysis) + Kraniou 2006,
+    # Bergstrom 1967, Hoeg 2011, Burgomaster 2005, and Roepstorff 2006.
     - sex: all
       fitness_z: 0.0
-      mean: 450.0
-      sd: 80.0
-      interval_95: [293.2, 606.8]
+      mean: 410.0
+      sd: 110.0
+      interval_95: [194.404, 625.596]
+    - sex: all
+      fitness_z: 1.0
+      mean: 470.0
+      sd: 115.0
+      interval_95: [244.6041, 695.3959]
     - sex: all
       fitness_z: 2.0
-      mean: 560.0
-      sd: 85.0
-      interval_95: [393.4, 726.6]
-  sv_max_mL:
-    unit: mL/beat
-    leaf_priors:
-    - sex: F
-      fitness_z: 0.0
-      mean: 85.0
-      sd: 12.0
-      interval_95: [61.5, 108.5]
-    - sex: M
-      fitness_z: 0.0
-      mean: 110.0
-      sd: 14.0
-      interval_95: [82.6, 137.4]
-    - sex: M
-      fitness_z: 2.0
-      mean: 150.0
-      sd: 18.0
-      interval_95: [114.7, 185.3]
-    - sex: M
+      mean: 535.0
+      sd: 120.0
+      interval_95: [299.8043, 770.1957]
+    - sex: all
       fitness_z: 3.0
-      mean: 180.0
-      sd: 20.0
-      interval_95: [140.8, 219.2]
-  state3_resp:
-    unit: pmol/s/mg
-    leaf_priors:
-    - sex: F
-      fitness_z: -1.0
-      mean: 492.38
-      sd: 87.6
-      interval_95: [320.6872, 664.0728]
-    - sex: M
-      fitness_z: -1.0
-      mean: 624.4
-      sd: 157.08
-      interval_95: [316.5289, 932.2711]
+      mean: 600.0
+      sd: 125.0
+      interval_95: [355.0045, 844.9955]

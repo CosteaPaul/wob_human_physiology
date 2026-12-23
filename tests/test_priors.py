@@ -157,7 +157,7 @@ def test_model_priors_standalone_and_valid(tmp_path):
     assert "schema_version" in doc and "parameters" in doc
 
     loaded = load_model_priors(PRIORS_ARTIFACT_PATH)
-    assert len(loaded) >= 15
+    assert len(loaded) >= 8
     for param, leaves in loaded.items():
         assert len(leaves) > 0, f"Empty leaf_priors for {param}"
         for lp in leaves:
@@ -243,6 +243,168 @@ def test_continuous_fitness_z_monotonic_inversion_and_narrowing():
     assert pr_z is not None and pr_all is not None
     assert math.isclose(pr_z.mean, 68.0, abs_tol=1.0)
     assert pr_z.sd_individual < pr_all.sd_individual
+
+
+def test_no_derived_priors_duplicated_in_yaml():
+    """models/priors.yaml must only hold primitive priors — never parameters already
+    computed continuously in DERIVED_BIOLOGICAL_PRIORS or directly derived from other priors.
+    """
+    from wob_physio.acute import DERIVED_BIOLOGICAL_PRIORS
+
+    doc = yaml.safe_load(PRIORS_ARTIFACT_PATH.read_text(encoding="utf-8")) or {}
+    yaml_params = set((doc.get("parameters") or {}).keys())
+
+    shadowed = sorted(yaml_params & set(DERIVED_BIOLOGICAL_PRIORS))
+    assert not shadowed, (
+        f"Derived biological priors are duplicated in models/priors.yaml (shadowed by acute.py): {shadowed}"
+    )
+
+    # fiber_csa_um2 is fully derived from alpha_slow_vl * csa_mhc1_um2 + (1 - alpha_slow_vl) * csa_mhc2_um2
+    assert "fiber_csa_um2" not in yaml_params, (
+        "fiber_csa_um2 is derived from alpha_slow_vl, csa_mhc1_um2, and csa_mhc2_um2 "
+        "and should not be stored as an independent leaf prior in models/priors.yaml"
+    )
+
+
+def test_leaf_priors_spread_and_bounds():
+    """Every leaf prior in models/priors.yaml must have a plausible population CV
+    (no single-study degenerate SDs) and physically valid 95% intervals.
+    """
+    loaded = load_model_priors(PRIORS_ARTIFACT_PATH)
+    bad_cv = []
+    bad_bounds = []
+    fraction_params = {"alpha_slow_vl"}
+
+    for param, leaves in loaded.items():
+        for lp in leaves:
+            cv = lp.sd_individual / abs(lp.mean)
+            if not (0.05 <= cv <= 0.50):
+                bad_cv.append(f"{param} ({lp.stratum_label}): mean={lp.mean}, sd={lp.sd_individual}, cv={cv:.3f}")
+            if lp.ci95_lo < 0.0:
+                bad_bounds.append(f"{param} ({lp.stratum_label}): ci95_lo={lp.ci95_lo:.3f} < 0")
+            if param in fraction_params and lp.ci95_hi > 1.0:
+                bad_bounds.append(f"{param} ({lp.stratum_label}): ci95_hi={lp.ci95_hi:.3f} > 1.0")
+
+    assert not bad_cv, f"Implausible population CVs (expected 0.05 <= CV <= 0.50): {bad_cv}"
+    assert not bad_bounds, f"Physically invalid 95% bounds: {bad_bounds}"
+
+
+def test_priors_monotonicity_across_fitness_z():
+    """Core physiological priors must vary monotonically with fitness_z."""
+    z_full = [-1.0, 0.0, 1.0, 2.0, 3.0]
+    z_pos = [0.0, 1.0, 2.0, 3.0]
+
+    for sex in ("M", "F"):
+        hr_rest = [resolve_prior("HR_rest", sex=sex, fitness_z=z) for z in z_full]
+        assert all(p is not None for p in hr_rest), f"Missing HR_rest prior for sex={sex}"
+        hr_means = [p.mean for p in hr_rest]
+        assert all(a > b for a, b in zip(hr_means, hr_means[1:])), (
+            f"HR_rest must strictly decrease with fitness_z for {sex}: {list(zip(z_full, hr_means))}"
+        )
+
+        sv = [resolve_prior("sv_max_mL", sex=sex, age_yr=25, fitness_z=z) for z in z_pos]
+        assert all(p is not None for p in sv), f"Missing sv_max_mL prior for sex={sex}"
+        sv_means = [p.mean for p in sv]
+        assert all(a < b for a, b in zip(sv_means, sv_means[1:])), (
+            f"sv_max_mL must strictly increase with fitness_z for {sex}: {list(zip(z_pos, sv_means))}"
+        )
+
+        alpha = [resolve_prior("alpha_slow_vl", sex=sex, fitness_z=z) for z in z_pos]
+        assert all(p is not None for p in alpha), f"Missing alpha_slow_vl prior for sex={sex}"
+        assert alpha[-1].mean > alpha[0].mean + 0.05, (
+            f"alpha_slow_vl should be higher in elite endurance (z=3) than untrained (z=0) for {sex}: "
+            f"z=0 -> {alpha[0].mean:.3f}, z=3 -> {alpha[-1].mean:.3f}"
+        )
+
+    for param in ("mitovd_pct", "cap_per_fiber", "muscle_glycogen_mmol_kg_dw"):
+        priors = [resolve_prior(param, sex="M", fitness_z=z) for z in z_pos]
+        assert all(p is not None for p in priors), f"Missing {param} prior"
+        means = [p.mean for p in priors]
+        assert all(a < b for a, b in zip(means, means[1:])), (
+            f"{param} must strictly increase with fitness_z: {list(zip(z_pos, means))}"
+        )
+
+
+def test_core_structural_priors_sex_and_fitness_coverage():
+    """Core structural tissue priors must explicitly cover required (sex, fitness_z) cells
+    without silently falling back to another fitness_z or collapsing established sex differences.
+    """
+    loaded = load_model_priors(PRIORS_ARTIFACT_PATH)
+
+    def _has_exact_cell(param: str, sex: str, z: float, allow_sex_all: bool = False) -> bool:
+        leaves = loaded.get(param, [])
+        z_str = f"{float(z):+.1f}"
+        for lp in leaves:
+            tags = dict(kv.split("=", 1) for kv in lp.stratum_label.split(", ") if "=" in kv)
+            sex_ok = tags.get("sex") == sex or (allow_sex_all and tags.get("sex") == "all")
+            if sex_ok and tags.get("z") == z_str:
+                return True
+        return False
+
+    missing = []
+    for param in ("csa_mhc1_um2", "csa_mhc2_um2"):
+        for sex in ("M", "F"):
+            for z in (0.0, 1.0, 2.0):
+                if not _has_exact_cell(param, sex, z, allow_sex_all=False):
+                    missing.append(f"{param}(sex={sex}, z={z:+.1f})")
+
+    for sex in ("M", "F"):
+        for z in (0.0, 1.0, 2.0, 3.0):
+            if not _has_exact_cell("alpha_slow_vl", sex, z, allow_sex_all=False):
+                missing.append(f"alpha_slow_vl(sex={sex}, z={z:+.1f})")
+
+    for param in ("cap_per_fiber", "mitovd_pct", "muscle_glycogen_mmol_kg_dw"):
+        for z in (0.0, 1.0, 2.0, 3.0):
+            if not _has_exact_cell(param, "M", z, allow_sex_all=True):
+                missing.append(f"{param}(z={z:+.1f})")
+
+    assert not missing, f"Missing required primitive leaf cells in models/priors.yaml: {missing}"
+
+    # Established sex dimorphism checks
+    for z in (0.0, 1.0, 2.0):
+        m_c2 = resolve_prior("csa_mhc2_um2", sex="M", fitness_z=z)
+        f_c2 = resolve_prior("csa_mhc2_um2", sex="F", fitness_z=z)
+        assert m_c2 is not None and f_c2 is not None
+        assert m_c2.mean > f_c2.mean + 500.0, (
+            f"Expected male Type II fiber CSA > female by >500 um^2 at z={z}: M={m_c2.mean}, F={f_c2.mean}"
+        )
+
+    for z in (0.0, 1.0, 2.0, 3.0):
+        m_sv = resolve_prior("sv_max_mL", sex="M", age_yr=25, fitness_z=z)
+        f_sv = resolve_prior("sv_max_mL", sex="F", age_yr=25, fitness_z=z)
+        assert m_sv is not None and f_sv is not None
+        assert m_sv.mean > f_sv.mean + 15.0, (
+            f"Expected male sv_max_mL > female by >15 mL at z={z}: M={m_sv.mean}, F={f_sv.mean}"
+        )
+
+
+def test_fiber_csa_derived_from_mhc1_mhc2_and_alpha_slow():
+    """fiber_csa_um2 must resolve consistently from alpha_slow_vl, csa_mhc1_um2, and csa_mhc2_um2,
+    preserving sex dimorphism (M > F) across fitness levels.
+    """
+    for z in (0.0, 1.0, 2.0):
+        means_by_sex = {}
+        for sex in ("M", "F"):
+            p_csa = resolve_prior("fiber_csa_um2", sex=sex, fitness_z=z)
+            p_alpha = resolve_prior("alpha_slow_vl", sex=sex, fitness_z=z)
+            p_c1 = resolve_prior("csa_mhc1_um2", sex=sex, fitness_z=z)
+            p_c2 = resolve_prior("csa_mhc2_um2", sex=sex, fitness_z=z)
+            assert all(p is not None for p in (p_csa, p_alpha, p_c1, p_c2))
+
+            expected_mean = p_alpha.mean * p_c1.mean + (1.0 - p_alpha.mean) * p_c2.mean
+            rel_err = abs(p_csa.mean - expected_mean) / expected_mean
+            assert rel_err <= 0.05, (
+                f"fiber_csa_um2 ({sex}, z={z})={p_csa.mean:.1f} disagrees with "
+                f"alpha*CSA1 + (1-alpha)*CSA2 = {expected_mean:.1f} (rel_err={rel_err:.1%})"
+            )
+            assert p_csa.sd_individual > 0.0
+            assert p_csa.ci95_lo < p_csa.mean < p_csa.ci95_hi
+            means_by_sex[sex] = p_csa.mean
+
+        assert means_by_sex["M"] > means_by_sex["F"] + 250.0, (
+            f"Expected male mean fiber_csa_um2 > female by >250 um^2 at z={z}: {means_by_sex}"
+        )
+
 
 
 

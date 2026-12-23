@@ -337,6 +337,46 @@ def _combine_leaves_as_prior(
     )
 
 
+def _resolve_derived_fiber_csa(
+    sex: Optional[str],
+    fitness_z: Optional[float],
+    priors_path: Path,
+    n_mc: int = 4000,
+    seed: int = 42,
+) -> Optional[PooledPrior]:
+    """Forward-compose mean VL fiber CSA from primitive alpha_slow_vl, csa_mhc1_um2, and csa_mhc2_um2."""
+    p_alpha = resolve_prior("alpha_slow_vl", sex=sex, fitness_z=fitness_z, priors_path=priors_path)
+    p_c1 = resolve_prior("csa_mhc1_um2", sex=sex, fitness_z=fitness_z, priors_path=priors_path)
+    p_c2 = resolve_prior("csa_mhc2_um2", sex=sex, fitness_z=fitness_z, priors_path=priors_path)
+    if p_alpha is None or p_c1 is None or p_c2 is None:
+        return None
+
+    rng = np.random.default_rng(seed)
+    # Within-subject Type I / Type II fiber CSA correlation (r ~ 0.5) preserves realistic individual spread
+    z1 = rng.standard_normal(n_mc)
+    z2 = 0.5 * z1 + math.sqrt(1.0 - 0.5 ** 2) * rng.standard_normal(n_mc)
+    c1 = np.clip(p_c1.mean + p_c1.sd_individual * z1, 1000.0, 14000.0)
+    c2 = np.clip(p_c2.mean + p_c2.sd_individual * z2, 1000.0, 16000.0)
+    alpha = np.clip(rng.normal(p_alpha.mean, p_alpha.sd_individual, size=n_mc), 0.05, 0.95)
+
+    vals = alpha * c1 + (1.0 - alpha) * c2
+    mean = float(np.mean(vals))
+    sd_ind = float(np.std(vals))
+    lo = max(0.0, float(np.quantile(vals, 0.025)))
+    hi = float(np.quantile(vals, 0.975))
+    z_lbl = f"{fitness_z:+.1f}" if fitness_z is not None else "all"
+    return PooledPrior(
+        param="fiber_csa_um2",
+        unit="um^2",
+        stratum_label=f"derived(sex={sex or 'all'}, z={z_lbl})",
+        mean=mean,
+        sd_individual=sd_ind,
+        n_studies=max(p_alpha.n_studies, p_c1.n_studies, p_c2.n_studies),
+        n_total=max(p_alpha.n_total, p_c1.n_total, p_c2.n_total),
+        interval_95=(lo, hi),
+    )
+
+
 def resolve_prior(
     param: str,
     sex: Optional[str] = None,
@@ -393,6 +433,12 @@ def resolve_prior(
         ckey = (str(resolved_path), mtime_ns, param, q_sex, None, z_key)
         if ckey in _RESOLVED_PRIOR_CACHE:
             return _RESOLVED_PRIOR_CACHE[ckey]
+
+        if param == "fiber_csa_um2":
+            derived_csa = _resolve_derived_fiber_csa(q_sex, q_z, priors_path=priors_path)
+            if derived_csa is not None:
+                _RESOLVED_PRIOR_CACHE[ckey] = derived_csa
+                return derived_csa
 
         leaves = build_leaf_priors(param, priors_path=priors_path)
         if not leaves:
@@ -573,6 +619,27 @@ def build_leaf_priors(
     sequence is passed for in-memory meta-analytic pooling.
     """
     if observations is None:
+        if priors_path == PRIORS_ARTIFACT_PATH:
+            from wob_physio.acute import DERIVED_BIOLOGICAL_PRIORS, resolve_derived_prior
+
+            if param in DERIVED_BIOLOGICAL_PRIORS:
+                synth: List[PooledPrior] = []
+                for sx in ("F", "M"):
+                    for z_v in (-1.0, 0.0, 1.0, 2.0, 3.0):
+                        dp = resolve_derived_prior(param, sex=sx, fitness_z=z_v)
+                        synth.append(
+                            PooledPrior(
+                                param=dp.param,
+                                unit=dp.unit,
+                                stratum_label=f"sex={sx}, z={z_v:+.1f}",
+                                mean=dp.mean,
+                                sd_individual=dp.sd_individual,
+                                n_studies=1,
+                                n_total=1,
+                                interval_95=dp.interval_95,
+                            )
+                        )
+                return synth
         if not priors_path.exists():
             return []
         compiled = load_model_priors(priors_path)
