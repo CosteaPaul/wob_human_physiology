@@ -157,7 +157,7 @@ def test_model_priors_standalone_and_valid(tmp_path):
     assert "schema_version" in doc and "parameters" in doc
 
     loaded = load_model_priors(PRIORS_ARTIFACT_PATH)
-    assert len(loaded) >= 7
+    assert len(loaded) >= 6
     for param, leaves in loaded.items():
         assert len(leaves) > 0, f"Empty leaf_priors for {param}"
         for lp in leaves:
@@ -263,6 +263,12 @@ def test_no_derived_priors_duplicated_in_yaml():
     assert "fiber_csa_um2" not in yaml_params, (
         "fiber_csa_um2 is derived from alpha_slow_vl, csa_mhc1_um2, and csa_mhc2_um2 "
         "and should not be stored as an independent leaf prior in models/priors.yaml"
+    )
+    # Shared biophysical constants live in acute._BIOPHYSICAL_SPECS, not athlete priors.yaml
+    from wob_physio.acute import _BIOPHYSICAL_SPECS
+    biophys_overlap = sorted(yaml_params & {spec[0] for spec in _BIOPHYSICAL_SPECS})
+    assert not biophys_overlap, (
+        f"Biophysical constants belong in acute._BIOPHYSICAL_SPECS, not models/priors.yaml: {biophys_overlap}"
     )
 
 

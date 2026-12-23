@@ -58,6 +58,7 @@ _BIOPHYSICAL_SPECS = (
     ("f_interstitial", tuple(f"{m}_f_interstitial" for m in _ALL_MUSCLE_MODULES), 0.16, 0.16, 0.025),
     ("k_mct4", ("k_mct4",), 0.40, 0.25, 0.08),
     ("k_mct1", ("k_mct1",), 0.55, 0.35, 0.10),
+    ("Km_sys_lac", ("Km_sys_lac",), 4.0, 4.4, 0.6),
     ("H_k_clear", ("H_k_clear",), 0.35, 0.30, 0.08),
     ("O2_sat_normox", ("O2_sat_normox",), 0.80, 0.80, 0.06),
 )

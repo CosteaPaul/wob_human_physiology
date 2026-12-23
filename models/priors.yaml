@@ -4,16 +4,10 @@ schema_version: 3.1.0
 # lean_mass_kg, lbm_legs_kg, HR_max, HR_rest, HR_50W, sv_max_mL, state3_resp, MaxPower_rowing,
 # lp_1rm_kg, leg_press_1rm_rel, and fiber_csa_um2) are intentionally omitted here and
 # forward-composed in wob_physio.acute / wob_physio.priors from underlying primitives.
+# Shared biophysical transporter/enzyme constants (e.g. Km_sys_lac, Km_MCT1) live in
+# wob_physio.acute._BIOPHYSICAL_SPECS rather than sex/fitness-stratified athlete priors.
 # Raw cap_per_mm2 is also omitted due to histological area-denominator artifacts.
 parameters:
-  Km_sys_lac:
-    unit: mmol/L
-    leaf_priors:
-    - sex: M
-      fitness_z: 2.0
-      mean: 3.1
-      sd: 0.5
-      interval_95: [2.12, 4.08]
   alpha_slow_vl:
     unit: fraction
     leaf_priors:
