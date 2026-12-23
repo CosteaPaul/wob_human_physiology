@@ -143,7 +143,8 @@ model BrooksLactateShuttle()
     VO2_somatic_rest = 0.30;  // Non-muscle organ resting O2 consumption (L/min)
     O2_sat_normox    = 0.80;  // Normoxic tissue O2 saturation relative to hyperoxic Vmax
     var FiO2_mod     = 1.0;   // Inspired O2 perturbation factor (1.0 = normoxia)
-    c_atp_to_vo2     = 0.38;  // Effective whole-body muscle ATP-to-VO2 scale
+    // Exact physical ATP-to-O2 stoichiometry: muscle_water_L * 0.022414 / ATP_per_O2 = 22 * 0.022414 / 5 = 0.09862
+    c_atp_to_vo2     = 0.0986216;  // Exact whole-body muscle ATP-to-VO2 scale (L O2/min per mM ATP/min)
     var UseEnergyBudget = 0;
     muscle_water_L = 22;
     ATP_J_per_mmol = 55;
@@ -176,10 +177,12 @@ model BrooksLactateShuttle()
     M_lower_back_Cap_per_fiber is M_lower_back.Cap_per_fiber;
     M_upper_back_Cap_per_fiber is M_upper_back.Cap_per_fiber;
     M_arms_Cap_per_fiber       is M_arms.Cap_per_fiber;
-    M_legs_Cap_per_mm2         is M_legs.Cap_per_mm2;
-    M_lower_back_Cap_per_mm2   is M_lower_back.Cap_per_mm2;
-    M_upper_back_Cap_per_mm2   is M_upper_back.Cap_per_mm2;
-    M_arms_Cap_per_mm2         is M_arms.Cap_per_mm2;
+    // Raw cap/mm^2 readouts dropped: too noisy across studies due to histological
+    // area-denominator and shrinkage/swelling artifacts.
+    M_legs_cap_geom_ratio       is M_legs.cap_geom_ratio;
+    M_lower_back_cap_geom_ratio is M_lower_back.cap_geom_ratio;
+    M_upper_back_cap_geom_ratio is M_upper_back.cap_geom_ratio;
+    M_arms_cap_geom_ratio       is M_arms.cap_geom_ratio;
 
     // Optional Fick convective O2 delivery law with Bohr capillary transit-time O2 extraction:
     // E_O2_bohr = 1 - (1 - E_O2_max)^(Cap_wb * f_p50_temp / Q_max_rel); lower Q_max lengthens
@@ -191,8 +194,7 @@ model BrooksLactateShuttle()
     SaO2_base         = 0.97;  // Arterial O2 saturation fraction
     E_O2_max          = 0.80;  // Reference maximal systemic a-v O2 extraction at Cap_wb = Q_max_rel = 1
     k_p50_temp        = 0.024; // Oxyhemoglobin log10(P50) thermal sensitivity (per degC)
-    Cap_per_mm2_wb_ref = 422.22; // Reference whole-body capillary density (cap/mm^2)
-    var Cap_wb       := (water_legs * M_legs_Cap_per_mm2 + water_lower_back * M_lower_back_Cap_per_mm2 + water_upper_back * M_upper_back_Cap_per_mm2 + water_arms * M_arms_Cap_per_mm2) / Cap_per_mm2_wb_ref;
+    var Cap_wb       := water_legs * M_legs_cap_geom_ratio + water_lower_back * M_lower_back_cap_geom_ratio + water_upper_back * M_upper_back_cap_geom_ratio + water_arms * M_arms_cap_geom_ratio;
     var T_cap_C      := T_muscle_C + water_legs * M_legs_dT_C + water_lower_back * M_lower_back_dT_C + water_upper_back * M_upper_back_dT_C + water_arms * M_arms_dT_C;
     var f_p50_temp   := 10.0^(k_p50_temp * (T_cap_C - 37.0));
     var Hb_eff       := Hb_conc * B_Hb_ratio;

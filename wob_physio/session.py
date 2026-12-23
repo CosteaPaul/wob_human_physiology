@@ -56,7 +56,7 @@ _READOUT_EXTRA_KEYS: Tuple[str, ...] = (
     *(
         f"M_{seg}_{field}"
         for seg in SEGMENTS
-        for field in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Vv_mito_CS_pct", "Cap_per_mm2")
+        for field in ("V_mito_um2", "Fiber_CSA_um2", "Vv_mito_pct", "Vv_mito_CS_pct")
     ),
     "B_BV_dyn",
     "B_Hb_ratio",
@@ -413,7 +413,7 @@ def measure_acute_vo2max(
             eff_cap = float(sim[idx, 3])
             vo2_rest = float(sim[idx, 4])
             ds_ratio = act_dem / max(0.3, eff_cap - vo2_rest)
-            if ds_ratio > 1.30:
+            if ds_ratio > 1.10:
                 bottleneck = "central_delivery"
             elif ds_ratio < 0.85:
                 bottleneck = "peripheral_mitochondrial"

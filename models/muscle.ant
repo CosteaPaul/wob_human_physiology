@@ -77,7 +77,7 @@ model MuscleCell()
     J_CK: PCr + ADP -> Cr + ATP; k_ck_f * PCr * ADP - k_ck_r * Cr * ATP;
 
     // 5. Mitochondrial Oxidative Phosphorylation (second-order [ADP] + PDH acetyl-CoA inertia)1.08 ± 0.01 
-    v_mito_unit = 14.0;
+    v_mito_unit = 32.0;
     Km_ADP      = 0.030;
     Km_Pi       = 2.0;
     n_H_ADP     = 2.0;
@@ -132,7 +132,7 @@ model MuscleCell()
 
     // 7. Cellular Adaptation Signaling & Mitohormetic ROS
     K_AK            = 1.05;
-    Km_AMP_cell     = 0.0005;
+    Km_AMP_cell     = 0.0025;
     var AMP_cell    := K_AK * (ADP^2) / max(0.1, ATP);
     var S_cell_AMPK := AMP_cell / (Km_AMP_cell + AMP_cell);
 
@@ -311,8 +311,8 @@ model MuscleModule()
 
     Slow_N_mito := global_mito_scale * mito_scale * base_Slow_N_mito * (Slow_Vv_mito_pct / base_Slow_Vv_pct);
     Fast_N_mito := global_mito_scale * mito_scale * base_Fast_N_mito * (Fast_Vv_mito_pct / base_Fast_Vv_pct);
-    Slow.k_ATPase = 11.5;
-    Fast.k_ATPase = 44.0;
+    Slow.k_ATPase = 55.0;
+    Fast.k_ATPase = 155.0;
 
     var EffectiveMaxPower := MaxPower * (Fiber_CSA_um2 / Fiber_CSA_ref_um2);
     var Power             = 150.0;
@@ -327,15 +327,17 @@ model MuscleModule()
     var O2_sys           = 0.80;
     Cap_per_fiber_ref    = 1.90;    // capillaries / fiber: untrained human vastus lateralis reference
     Cap_per_fiber        = 1.90;
-    var Cap_per_mm2_ref  := 1.0e6 * Cap_per_fiber_ref / 4500.0;  // cap / mm^2 = 1e6 * 1.90 / 4500 um^2
-    var Cap_per_mm2      := 1.0e6 * Cap_per_fiber / max(500.0, Fiber_CSA_um2);
+    // Raw cap/mm^2 biopsy readouts are omitted because histological area-denominator and
+    // shrinkage/swelling artifacts make them too noisy across studies. O2 diffusion uses the
+    // dimensionless structural ratio (Cap_per_fiber / Fiber_CSA_um2) / (Cap_per_fiber_ref / Fiber_CSA_ref_um2).
+    var cap_geom_ratio   := (Cap_per_fiber / max(500.0, Fiber_CSA_um2)) / (Cap_per_fiber_ref / Fiber_CSA_ref_um2);
     var T_muscle_C       = 37.0;
     var antioxidant_supp = 0.0;
     var dca_pdh_mod      = 0.0;
 
     // Capillary density reduces capillary-to-mitochondria O2 diffusion deficit
     var eff_O2_raw := piecewise(O2_avail, max(UseDirectDrive, UseLocalO2) > 0.5, O2_sys);
-    var eff_O2     := 1.0 - (1.0 - eff_O2_raw) / max(0.35, 0.50 + 0.50 * (Cap_per_mm2 / Cap_per_mm2_ref));
+    var eff_O2     := 1.0 - (1.0 - eff_O2_raw) / max(0.35, 0.50 + 0.50 * cap_geom_ratio);
     Slow_O2_sat    := eff_O2;
     Fast_O2_sat    := eff_O2;
     Slow.T_muscle_C := T_muscle_C;

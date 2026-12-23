@@ -44,7 +44,7 @@ _ALL_MUSCLE_MODULES = ("M", "M_legs", "M_lower_back", "M_upper_back", "M_arms")
 
 # Shared biophysical constants: (key, targets, model_default, lit_mean, lit_se)
 _BIOPHYSICAL_SPECS = (
-    ("v_mito_unit", tuple(f"{m}_{p}_v_mito_unit" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 14.0, 10.5, 1.5),
+    ("v_mito_unit", tuple(f"{m}_{p}_v_mito_unit" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 32.0, 32.0, 4.5),
     ("Km_ADP", tuple(f"{m}_{p}_Km_ADP" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 0.030, 0.025, 0.008),
     ("Km_Pi", tuple(f"{m}_{p}_Km_Pi" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 2.0, 2.5, 0.5),
     ("PCr_rest", tuple(f"{m}_{p}_PCr_rest" for m in _ALL_MUSCLE_MODULES for p in ("Slow", "Fast")), 29.0, 33.0, 2.0),
