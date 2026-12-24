@@ -24,6 +24,7 @@ from wob_physio.training import (
     TrainingProgram,
     resolve_initial_state,
     sample_adaptation_parameter_overrides,
+    simulate_programs_batch,
     simulate_training_program,
 )
 
@@ -50,6 +51,12 @@ def _planner_tracked_keys(primary_seg: str) -> Tuple[str, ...]:
         "HR_rest",
         f"{primary_seg}_Q_mito",
         "Overtraining_load",
+        "H_adrenergic_fatigue",
+        "L_IGF1_rel",
+        "L_T3_rel",
+        "L_Liver_Glycogen_g",
+        "B_legs_Bone_formation_rel",
+        "Max_Bone_Damage",
         "Additive_Scope",
         "SusMS_chronic",
         "SusMS_ceiling",
@@ -623,6 +630,7 @@ def compute_vo2max_plan(
     constraints: PlanConstraints,
     observations: Optional[List[Any]] = None,
     r_adapt=None,
+    workers: int = 0,
 ) -> ComputedPlan:
     """Optimize a day-by-day VO2max / mitochondrial-boosting training plan.
 
@@ -663,6 +671,7 @@ def compute_vo2max_plan(
         "Z4_THRESHOLD": "Threshold (Z4)",
     }
 
+    cand_specs = []
     for filler in fillers:
         for h_base in range(0, min(2, max_hard_cand) + 1):
             for h_build in range(h_base, max_hard_cand + 1):
@@ -670,39 +679,94 @@ def compute_vo2max_plan(
                 w_build = build_weekly_microcycle(max_s, h_build, "Z5_VO2MAX", filler, max_d)
                 weeks = [w_base] * base_wk + [w_build] * build_wk + ([taper_week] * taper_wk if taper_wk else [])
                 prog = _assemble_program_from_weeks("Candidate Plan", weeks, constraints.modality_key)
-                sim = _safe_simulate(prog, r, resolved.fitness_z_effective, init_state, steps_per_day=1, tracked_keys=fast_keys)
-                if sim is None:
-                    continue
-                sc, guard = _score_simulation(
-                    sim, constraints.objective_key, primary_seg, constraints.guardrail_strictness
-                )
-                fc_c = sim["fold_changes"]
-                is_pure_z2 = filler == "Z2_BASE" and h_base == 0 and h_build == 0
-                style_lbl = "Pure Z2 (Base)" if is_pure_z2 else _style_names[filler]
-                z5_tag = f"{h_build}×Z5" if h_base == h_build else f"{h_base}→{h_build}×Z5"
-                plan_lbl = "Pure Z2" if is_pure_z2 else f"{SESSION_MENU[filler]['short']} + {z5_tag}"
-                candidates.append({
-                    "plan_label": plan_lbl,
-                    "style": style_lbl,
-                    "filler": filler,
-                    "h_base": h_base,
-                    "h_build": h_build,
-                    "vo2_pct": round((float(fc_c["VO2_max_scale"]) - 1.0) * 100.0, 2),
-                    "mito_pct": round((float(fc_c["Modality_Vv_mito"]) - 1.0) * 100.0, 2),
-                    "power_pct": round((float(fc_c["Maintained_Power_scale"]) - 1.0) * 100.0, 2),
-                    "objective_pct": round(float(guard["raw_score"]) * 100.0, 2),
-                    "peak_ot": round(float(guard["max_ot"]), 3),
-                    "end_q_pct": round(float(guard["end_q"]) * 100.0, 1),
-                    "score": round(float(sc), 4),
-                    "is_selected": False,
-                })
-                if sc > best_score:
-                    best_score = sc
-                    best_choice = (filler, h_base, h_build, w_base, w_build, weeks, prog, sim, guard)
+                cand_specs.append((filler, h_base, h_build, w_base, w_build, weeks, prog))
+
+    condensed_wk = build_weekly_microcycle(
+        max_s, min(4, max_s), "Z5_VO2MAX", "Z2_BASE", max_d, condensed_hard=True
+    )
+    condensed_weeks = [condensed_wk] * (base_wk + build_wk + taper_wk)
+    condensed_prog = _assemble_program_from_weeks(
+        "Condensed HIIT (Back-to-Back Z5)", condensed_weeks, constraints.modality_key
+    )
+
+    all_progs = [sp[6] for sp in cand_specs] + [condensed_prog]
+    all_sims = simulate_programs_batch(
+        all_progs,
+        fitness_z=resolved.fitness_z_effective,
+        initial_state=init_state,
+        steps_per_day=1,
+        tracked_keys=fast_keys,
+        include_snapshots=False,
+        r_adapt=r_adapt,
+        workers=workers,
+    )
+    sims = all_sims[:-1]
+    condensed_sim = all_sims[-1]
+    cand_sim_lookup: Dict[Tuple[str, int, int], Tuple[Dict[str, Any], Dict[str, float]]] = {}
+
+    for (filler, h_base, h_build, w_base, w_build, weeks, prog), sim in zip(cand_specs, sims):
+        if sim is None:
+            continue
+        sc, guard = _score_simulation(
+            sim, constraints.objective_key, primary_seg, constraints.guardrail_strictness
+        )
+        cand_sim_lookup[(filler, h_base, h_build)] = (sim, guard)
+        fc_c = sim["fold_changes"]
+        is_pure_z2 = filler == "Z2_BASE" and h_base == 0 and h_build == 0
+        style_lbl = "Pure Z2 (Base)" if is_pure_z2 else _style_names[filler]
+        z5_tag = f"{h_build}×Z5" if h_base == h_build else f"{h_base}→{h_build}×Z5"
+        plan_lbl = "Pure Z2" if is_pure_z2 else f"{SESSION_MENU[filler]['short']} + {z5_tag}"
+        candidates.append({
+            "plan_label": plan_lbl,
+            "style": style_lbl,
+            "filler": filler,
+            "h_base": h_base,
+            "h_build": h_build,
+            "vo2_pct": round((float(fc_c["VO2_max_scale"]) - 1.0) * 100.0, 2),
+            "mito_pct": round((float(fc_c["Modality_Vv_mito"]) - 1.0) * 100.0, 2),
+            "power_pct": round((float(fc_c["Maintained_Power_scale"]) - 1.0) * 100.0, 2),
+            "objective_pct": round(float(guard["raw_score"]) * 100.0, 2),
+            "peak_ot": round(float(guard["max_ot"]), 3),
+            "end_q_pct": round(float(guard["end_q"]) * 100.0, 1),
+            "score": round(float(sc), 4),
+            "is_selected": False,
+        })
+        if sc > best_score:
+            best_score = sc
+            best_choice = (filler, h_base, h_build, w_base, w_build, weeks, prog, sim, guard)
 
     assert best_choice is not None
     filler_opt, h_base_opt, h_build_opt, w_base_opt, w_build_opt, weeks_opt, opt_program, opt_nominal, opt_guard = best_choice
     opt_program.name = "Recommended Optimal Plan"
+
+    # Capture a dense ~100-point (+ workout-peak) multi-organ ODE trace for the winning plan
+    _trace_keys = (
+        "B_lactate",
+        f"M_{primary_seg}_Glycogen_mmol_kg_dw",
+        "L_Liver_Glycogen_g",
+        "L_Hepcidin_rel",
+        "L_IGF1_rel",
+        "H_adrenergic_fatigue",
+        "H_SV_max_mL",
+        f"M_{primary_seg}_V_mito_um2",
+        "B_legs_Bone_formation_rel",
+    )
+    try:
+        opt_dense = simulate_training_program(
+            opt_program,
+            r_adapt=r_adapt,
+            fitness_z=resolved.fitness_z_effective,
+            initial_state=init_state,
+            steps_per_day=1,
+            tracked_keys=fast_keys,
+            include_snapshots=False,
+            trace_keys=_trace_keys,
+            trace_points=100,
+        )
+        if "trace" in opt_dense:
+            opt_nominal["trace"] = opt_dense["trace"]
+    except RuntimeError:
+        pass
 
     # Mark selected plan and compute non-dominated Pareto fronts across the evaluated grid
     for _c in candidates:
@@ -805,24 +869,20 @@ def compute_vo2max_plan(
         })
         wk_cursor = wk_end + 1
 
-    bench_defs = [
-        ("Pure Zone-2 (HVT)", build_weekly_microcycle(max_s, 0, "Z5_VO2MAX", "Z2_BASE", max_d), build_weekly_microcycle(max_s, 0, "Z5_VO2MAX", "Z2_BASE", max_d), taper_week),
-        ("Threshold-Heavy (THR)", build_weekly_microcycle(max_s, 0, "Z5_VO2MAX", "Z4_THRESHOLD", max_d), build_weekly_microcycle(max_s, 0, "Z5_VO2MAX", "Z4_THRESHOLD", max_d), taper_week),
-        ("Condensed HIIT (Back-to-Back Z5)", build_weekly_microcycle(max_s, min(4, max_s), "Z5_VO2MAX", "Z2_BASE", max_d, condensed_hard=True), build_weekly_microcycle(max_s, min(4, max_s), "Z5_VO2MAX", "Z2_BASE", max_d, condensed_hard=True), build_weekly_microcycle(max_s, min(4, max_s), "Z5_VO2MAX", "Z2_BASE", max_d, condensed_hard=True)),
-    ]
-
     benchmarks: List[Dict[str, Any]] = []
     all_strats = [("Recommended Optimal Plan", opt_nominal, opt_guard)]
-    for b_name, bw1, bw2, bwt in bench_defs:
-        b_weeks = [bw1] * base_wk + [bw2] * build_wk + ([bwt] * taper_wk if taper_wk else [])
-        b_prog = _assemble_program_from_weeks(b_name, b_weeks, constraints.modality_key)
-        b_sim = _safe_simulate(b_prog, r, resolved.fitness_z_effective, init_state, steps_per_day=1, tracked_keys=fast_keys)
-        if b_sim is None:
-            continue
-        _, b_guard = _score_simulation(
-            b_sim, constraints.objective_key, primary_seg, constraints.guardrail_strictness
+    for b_name, lookup_key in (
+        ("Pure Zone-2 (HVT)", ("Z2_BASE", 0, 0)),
+        ("Threshold-Heavy (THR)", ("Z4_THRESHOLD", 0, 0)),
+    ):
+        if lookup_key in cand_sim_lookup:
+            b_sim, b_guard = cand_sim_lookup[lookup_key]
+            all_strats.append((b_name, b_sim, b_guard))
+    if condensed_sim is not None:
+        _, c_guard = _score_simulation(
+            condensed_sim, constraints.objective_key, primary_seg, constraints.guardrail_strictness
         )
-        all_strats.append((b_name, b_sim, b_guard))
+        all_strats.append(("Condensed HIIT (Back-to-Back Z5)", condensed_sim, c_guard))
 
     for s_name, s_sim, s_guard in all_strats:
         fc = s_sim["fold_changes"]
@@ -903,9 +963,10 @@ def replan_next_week_from_feedback(
             fitness_z=plan.priors.fitness_z_effective,
             initial_state=init_state,
             steps_per_day=1,
+            include_snapshots=False,
         )
         state_now = dict(init_state)
-        for k in ("Overtraining_load", "VO2_max_scale", "HR_rest", "SV_scale", "SusMS_chronic", "Glycogen"):
+        for k in ("H_adrenergic_fatigue", "L_IGF1_rel", "L_T3_rel", "VO2_max_scale", "HR_rest", "SV_scale", "SusMS_chronic", "Glycogen"):
             if k in sim_pre["final_state"]:
                 state_now[k] = float(sim_pre["final_state"][k])
         for s in SEGMENTS:
@@ -915,33 +976,32 @@ def replan_next_week_from_feedback(
             ):
                 if attr in sim_pre["final_state"]:
                     state_now[attr] = float(sim_pre["final_state"][attr])
-            if f"{s}_Q_mito" in sim_pre["final_state"]:
-                state_now[f"{s}_Q_mito"] = float(sim_pre["final_state"][f"{s}_Q_mito"])
     else:
         state_now = dict(init_state)
 
-    ot_before = float(state_now.get("Overtraining_load", 0.0))
-    q_before = float(state_now.get(f"{seg}_Q_mito", 1.0))
+    adr_before = float(state_now.get("H_adrenergic_fatigue", 0.0))
+    igf1_before = float(state_now.get("L_IGF1_rel", 1.0))
 
-    ot_bump = 0.0
-    q_drop = 0.0
+    adr_bump = 0.0
+    igf1_drop = 0.0
     if sleep_delta < 0:
-        ot_bump += 0.038 * abs(sleep_delta)
-        q_drop += 0.008 * abs(sleep_delta)
+        adr_bump += 0.030 * abs(sleep_delta)
+        igf1_drop += 0.012 * abs(sleep_delta)
     elif sleep_delta > 0:
-        ot_bump -= 0.015 * sleep_delta
+        adr_bump -= 0.015 * sleep_delta
 
     if session_feedback == "felt_awful":
-        ot_bump += 0.24
-        q_drop += 0.08
+        adr_bump += 0.22
+        igf1_drop += 0.08
     elif session_feedback == "skipped":
-        ot_bump -= 0.05
+        adr_bump -= 0.05
 
-    q_basal = float(state_now.get(f"M_{seg}_Q_mito_basal", 1.0))
-    ot_after = float(np.clip(ot_before + ot_bump, 0.0, 2.0))
-    q_after = float(np.clip(q_before - q_drop, 0.45 * q_basal, q_basal))
-    state_now["Overtraining_load"] = ot_after
-    state_now[f"{seg}_Q_mito"] = q_after
+    adr_after = float(np.clip(adr_before + adr_bump, 0.0, 0.80))
+    igf1_after = float(np.clip(igf1_before - igf1_drop, 0.55, 1.05))
+    state_now["H_adrenergic_fatigue"] = adr_after
+    state_now["L_IGF1_rel"] = igf1_after
+    ot_before, ot_after = adr_before, adr_after
+    q_before, q_after = igf1_before, igf1_after
 
     orig_phases = plan.program.phases[day_idx : day_idx + 7]
     orig_week: List[Tuple[str, float]] = []
@@ -955,41 +1015,56 @@ def replan_next_week_from_feedback(
             )
             orig_week.append((best_k, float(ph.aerobic_duration_min)))
 
+    cand_weeks: List[List[Tuple[str, float]]] = []
+    seen_weeks = set()
+    for s_cnt in sorted({max(1, max_s - 2), max(2, max_s - 1), max_s}):
+        for n_h in range(0, min(2, s_cnt) + 1):
+            for filler in ("Z2_BASE", "Z3_TEMPO", "Z4_THRESHOLD"):
+                week = build_weekly_microcycle(s_cnt, n_h, "Z5_VO2MAX", filler, max_d)
+                for w in (
+                    [week]
+                    + (
+                        [sorted(week, key=lambda day: day[0] != "REST")]
+                        + ([ [("REST", 0.0), *week[1:]] ] if week[0][0] != "REST" else [])
+                        if (ot_after > 0.28 or q_after < 0.90)
+                        else []
+                    )
+                ):
+                    key = tuple(w)
+                    if key not in seen_weeks:
+                        seen_weeks.add(key)
+                        cand_weeks.append(w)
+
+    tracked = _planner_tracked_keys(seg)
+    progs_7d = [_assemble_program_from_weeks("Replan 7d", [cw], plan.constraints.modality_key) for cw in cand_weeks]
+    sims_7d = simulate_programs_batch(
+        progs_7d,
+        fitness_z=plan.priors.fitness_z_effective,
+        initial_state=state_now,
+        steps_per_day=1,
+        tracked_keys=tracked,
+        include_snapshots=False,
+        r_adapt=r_adapt,
+    )
+
     best_sc = -1e9
     best_wk = orig_week
     best_sim = None
-    for s_cnt in sorted({max(1, max_s - 2), max(2, max_s - 1), max_s}):
-        for n_h in range(0, min(2, s_cnt) + 1):
-            candidates = []
-            for filler in ("Z2_BASE", "Z3_TEMPO", "Z4_THRESHOLD"):
-                week = build_weekly_microcycle(s_cnt, n_h, "Z5_VO2MAX", filler, max_d)
-                candidates.append(week)
-                if ot_after > 0.28 or q_after < 0.90:
-                    rest_first = sorted(week, key=lambda day: day[0] != "REST")
-                    if rest_first != week:
-                        candidates.append(rest_first)
-                    if week[0][0] != "REST":
-                        candidates.append([("REST", 0.0), *week[1:]])
-            for cand_wk in candidates:
-                prog_7d = _assemble_program_from_weeks("Replan 7d", [cand_wk], plan.constraints.modality_key)
-                sim_7d = _safe_simulate(
-                    prog_7d, r, plan.priors.fitness_z_effective, state_now,
-                    steps_per_day=1, tracked_keys=_planner_tracked_keys(seg),
-                )
-                if sim_7d is None:
-                    continue
-                sc, _ = _score_simulation(
-                    sim_7d, plan.constraints.objective_key, seg, plan.constraints.guardrail_strictness
-                )
-                end_ot = float(sim_7d["final_state"]["Overtraining_load"])
-                end_q = float(sim_7d["final_state"][f"{seg}_Q_mito"])
-                mean_ex_scope = max(0.0, float(np.mean(sim_7d["trajectory"]["Additive_Scope"])) - 1.60)
-                sc -= 0.35 * max(0.0, end_ot - 0.22) + 0.50 * max(0.0, 0.96 * q_basal - end_q)
-                sc -= 0.05 * max(0.0, ot_after - 0.30) * mean_ex_scope
-                if sc > best_sc:
-                    best_sc = sc
-                    best_wk = cand_wk
-                    best_sim = sim_7d
+    for cand_wk, sim_7d in zip(cand_weeks, sims_7d):
+        if sim_7d is None:
+            continue
+        sc, _ = _score_simulation(
+            sim_7d, plan.constraints.objective_key, seg, plan.constraints.guardrail_strictness
+        )
+        end_adr = float(sim_7d["final_state"].get("H_adrenergic_fatigue", sim_7d["final_state"]["Overtraining_load"]))
+        end_igf1 = float(sim_7d["final_state"].get("L_IGF1_rel", 1.0))
+        mean_ex_scope = max(0.0, float(np.mean(sim_7d["trajectory"]["Additive_Scope"])) - 1.60)
+        sc -= 0.35 * max(0.0, end_adr - 0.22) + 0.50 * max(0.0, 0.96 - end_igf1)
+        sc -= 0.05 * max(0.0, ot_after - 0.30) * mean_ex_scope
+        if sc > best_sc:
+            best_sc = sc
+            best_wk = cand_wk
+            best_sim = sim_7d
 
     hr_rest = plan.priors.priors["HR_rest"]["mean"]
     hr_max = plan.priors.priors["HR_max"]["mean"]
@@ -1017,8 +1092,8 @@ def replan_next_week_from_feedback(
         "ot_after": round(ot_after, 2),
         "q_before": round(q_before, 2),
         "q_after": round(q_after, 2),
-        "end_ot": round(float(best_sim["final_state"]["Overtraining_load"]), 2) if best_sim else ot_after,
-        "end_q": round(float(best_sim["final_state"][f"{seg}_Q_mito"]), 2) if best_sim else q_after,
+        "end_ot": round(float(best_sim["final_state"].get("H_adrenergic_fatigue", ot_after)), 2) if best_sim else ot_after,
+        "end_q": round(float(best_sim["final_state"].get("L_IGF1_rel", q_after)), 2) if best_sim else q_after,
         "n_changed": n_changed,
         "comparison_rows": rows,
     }

@@ -68,9 +68,9 @@ def _(mo):
         _banner,
         mo.md("""
     # Per-Session VO2max & Mitochondrial Training Plan Generator
-    Computes a **day-by-day** endurance training plan directly from the daily adaptation ODE (`models/adaptation.ant`), continuously validated against the empirical literature suite.
+    Computes a **day-by-day** endurance training plan directly from the unified whole-body physiological ODE (`models/main.ant`: muscle, heart, bloodstream, liver, bone, and tendon), continuously validated against the empirical literature suite.
 
-    - **Discrete coach-grade session menu (`REST`, `Z2 Base`, `Z3 Tempo`, `Z4 Threshold`, `Z5 VO2max`):** No hardcoded polarized bias — the ODE itself evaluates the full modality space under **sustained metabolic ceiling**, **above-LT1 sympathetic/glycogen**, and **severe-domain ROS (`Q_mito`)** constraints calibrated to empirical exercise physiology literature.
+    - **Discrete coach-grade session menu (`REST`, `Z2 Base`, `Z3 Tempo`, `Z4 Threshold`, `Z5 VO2max`):** No hardcoded polarized bias — the ODE evaluates the full modality space under **sustained alimentary metabolic ceiling (`liver.ant` IGF-1 & T3)**, **cardiac β-adrenergic receptor desensitization (`heart.ant`)**, and **oxidative ROS mitophagy (`muscle.ant`)** constraints calibrated to empirical exercise physiology literature.
     - **Honest confidence bands:** Leave unknown traits blank to sample from stratified population priors, and see how much uncertainty is reducible by self-measurements vs. biological responder variance.
     - **Closed-loop daily feedback:** Test how the planner adapts the upcoming week when you log *"Sleep score -10"* or *"Yesterday's session felt awful"*.
     """),
@@ -159,7 +159,18 @@ def _(OBJECTIVE_PROFILES, PLANNER_MODALITIES, mo):
         mo.hstack([ui_guardrail, ui_taper], justify="start", gap=1.5),
     ])
 
-    mo.hstack([_athlete_card, _goal_card], widths=[1, 1], gap=2.0)
+    ui_run_plan = mo.ui.run_button(
+        label="🚀 Compute Training Plan",
+        kind="success",
+    )
+
+    mo.vstack([
+        mo.hstack([_athlete_card, _goal_card], widths=[1, 1], gap=2.0),
+        mo.hstack([
+            ui_run_plan,
+            mo.md("_Adjust any sliders above, then click to solve 28 coupled multi-organ ODE schedules (~20–25 s)._"),
+        ], justify="start", align="center", gap=1.2),
+    ])
     return (
         ui_age,
         ui_cohort,
@@ -173,6 +184,7 @@ def _(OBJECTIVE_PROFILES, PLANNER_MODALITIES, mo):
         ui_know_vo2,
         ui_modality,
         ui_objective,
+        ui_run_plan,
         ui_sessions,
         ui_sex,
         ui_taper,
@@ -186,6 +198,7 @@ def _(
     AthleteProfileInput,
     PlanConstraints,
     compute_vo2max_plan,
+    mo,
     run_pareto_mc_uncertainty,
     run_plan_mc_uncertainty,
     ui_age,
@@ -200,12 +213,24 @@ def _(
     ui_know_vo2,
     ui_modality,
     ui_objective,
+    ui_run_plan,
     ui_sessions,
     ui_sex,
     ui_taper,
     ui_vo2,
     ui_weeks,
 ):
+    mo.stop(
+        not ui_run_plan.value,
+        mo.callout(
+            mo.md(
+                "Configure your athlete profile and schedule above, then click **🚀 Compute Training Plan** "
+                "to run the multi-organ ODE optimizer, Pareto frontier, and dense state trace."
+            ),
+            kind="info",
+        ),
+    )
+
     athlete_in = AthleteProfileInput(
         sex=ui_sex.value,
         age_yr=float(ui_age.value) if ui_know_age.value else None,
@@ -225,9 +250,10 @@ def _(
         guardrail_strictness=ui_guardrail.value,
     )
 
-    computed_plan = compute_vo2max_plan(athlete_in, constraints)
-    mc_results = run_plan_mc_uncertainty(computed_plan, n_samples=35, seed=42)
-    pareto_mc = run_pareto_mc_uncertainty(computed_plan, n_samples=24, seed=42)
+    with mo.status.spinner(title="Solving coupled multi-organ ODE schedules, Pareto front & dense state trace…"):
+        computed_plan = compute_vo2max_plan(athlete_in, constraints)
+        mc_results = run_plan_mc_uncertainty(computed_plan, n_samples=35, seed=42)
+        pareto_mc = run_pareto_mc_uncertainty(computed_plan, n_samples=24, seed=42)
     return computed_plan, mc_results, pareto_mc
 
 
@@ -476,12 +502,17 @@ def _(computed_plan, mo):
         value="Yesterday's session felt awful / dead legs",
         label="Last Session Feedback",
     )
+    ui_run_replan = mo.ui.run_button(
+        label="🔄 Run Week Check-In & Replan",
+        kind="warn",
+    )
     mo.vstack([
         mo.md("## 4. Live Daily Check-In & Replan Simulator (MPC Feedback)"),
-        mo.md("Simulate logging poor sleep or a rough session mid-block — the ODE perturbs today's recovery state (`Overtraining_load`, `Q_mito`) and re-optimizes the upcoming 7 days."),
+        mo.md("Simulate logging poor sleep or a rough session mid-block — the ODE perturbs today's organ recovery states (`H_adrenergic_fatigue`, hepatic `L_IGF1_rel`) and re-optimizes the upcoming 7 days."),
         mo.hstack([ui_fb_week, ui_fb_sleep, ui_fb_session], justify="start", gap=1.5),
+        ui_run_replan,
     ])
-    return ui_fb_session, ui_fb_sleep, ui_fb_week
+    return ui_fb_session, ui_fb_sleep, ui_fb_week, ui_run_replan
 
 
 @app.cell(hide_code=True)
@@ -493,19 +524,25 @@ def _(
     ui_fb_session,
     ui_fb_sleep,
     ui_fb_week,
+    ui_run_replan,
 ):
-    _rep = replan_next_week_from_feedback(
-        computed_plan,
-        checkin_week=int(ui_fb_week.value),
-        sleep_delta=int(ui_fb_sleep.value),
-        session_feedback=ui_fb_session.value,
+    mo.stop(
+        not ui_run_replan.value,
+        mo.md("_Set your simulated mid-block sleep/session feedback above and click **🔄 Run Week Check-In & Replan** (~20 s)._"),
     )
+    with mo.status.spinner(title="Re-optimizing upcoming 7 days from perturbed organ state…"):
+        _rep = replan_next_week_from_feedback(
+            computed_plan,
+            checkin_week=int(ui_fb_week.value),
+            sleep_delta=int(ui_fb_sleep.value),
+            session_feedback=ui_fb_session.value,
+        )
     _rep_df = pd.DataFrame(_rep["comparison_rows"])
     _summary = mo.callout(
         mo.md(
             f"**Week {int(ui_fb_week.value)} State Perturbation:** "
-            f"`Overtraining_load` `{_rep['ot_before']:.2f} → {_rep['ot_after']:.2f}` (recovers to **`{_rep['end_ot']:.2f}`** by Sun) · "
-            f"`Q_mito` `{_rep['q_before']:.2f} → {_rep['q_after']:.2f}` (recovers to **`{_rep['end_q']:.2f}`** by Sun) · "
+            f"Cardiac β-AR fatigue `{_rep['ot_before']:.2f} → {_rep['ot_after']:.2f}` (recovers to **`{_rep['end_ot']:.2f}`** by Sun) · "
+            f"Hepatic IGF-1 `{_rep['q_before']:.2f} → {_rep['q_after']:.2f}` (recovers to **`{_rep['end_q']:.2f}`** by Sun) · "
             f"**`{_rep['n_changed']}` day(s) adjusted**."
         ),
         kind="info" if _rep["n_changed"] == 0 else "warn",
@@ -549,32 +586,42 @@ def _(alt, computed_plan, mc_results, mo, pd):
     _c_mito = _band_chart("Modality_Vv_mito", "pct_", "Mitochondrial Density Vv_mito (% Δ)", "Change from Baseline (%)", "#059669")
     _c_pwr = _band_chart("Maintained_Power_scale", "pct_", "Sustainable Power (% Δ)", "Change from Baseline (%)", "#d97706")
 
-    # Daily-resolution guardrails showing day-to-day Q_mito dips & Z2/Rest recovery!
-    _nom_t = computed_plan.nominal["time_weeks"]
-    _nom_traj = computed_plan.nominal["trajectory"]
-    _guard_df = pd.DataFrame({
-        "week": _nom_t,
-        "Mito Quality Q_mito (%)": _nom_traj[f"{_seg}_Q_mito"] * 100.0,
-        "Adaptation Efficiency (%)": _nom_traj["Systemic_Adaptation_Eff"] * 100.0,
-    }).melt(id_vars="week", var_name="Guardrail", value_name="Percent")
+    # Organ-level recovery guardrails: hepatic IGF-1, cardiac beta-AR sensitivity, and bone formation!
+    _trace = computed_plan.nominal.get("trace")
+    if _trace is not None and "time_weeks" in _trace:
+        _nom_t = _trace["time_weeks"]
+        _nom_src = _trace
+    else:
+        _nom_t = computed_plan.nominal["time_weeks"]
+        _nom_src = computed_plan.nominal["trajectory"]
+    _guard_cols = {"week": _nom_t}
+    if "L_IGF1_rel" in _nom_src:
+        _guard_cols["Hepatic IGF-1 (%)"] = _nom_src["L_IGF1_rel"] * 100.0
+    if "H_adrenergic_fatigue" in _nom_src:
+        _guard_cols["Cardiac β-AR Sensitivity (%)"] = (1.0 - _nom_src["H_adrenergic_fatigue"]) * 100.0
+    if "B_legs_Bone_formation_rel" in _nom_src:
+        _guard_cols["Bone Formation P1NP (%)"] = _nom_src["B_legs_Bone_formation_rel"] * 100.0
+    if len(_guard_cols) == 1:
+        _guard_cols["Adaptation Efficiency (%)"] = computed_plan.nominal["trajectory"]["Systemic_Adaptation_Eff"] * 100.0
+    _guard_df = pd.DataFrame(_guard_cols).melt(id_vars="week", var_name="Guardrail", value_name="Percent")
 
     _c_guard = (
         alt.Chart(_guard_df)
         .mark_line(strokeWidth=1.8)
         .encode(
-            x=alt.X("week:Q", title="Week (Daily Resolution)", scale=alt.Scale(domain=[0, _total_wk])),
-            y=alt.Y("Percent:Q", title="Percent (%)", scale=alt.Scale(domain=[45, 105])),
+            x=alt.X("week:Q", title="Week", scale=alt.Scale(domain=[0, _total_wk])),
+            y=alt.Y("Percent:Q", title="Percent of Baseline (%)", scale=alt.Scale(domain=[50, 105])),
             color=alt.Color(
                 "Guardrail:N",
                 scale=alt.Scale(
-                    domain=["Mito Quality Q_mito (%)", "Adaptation Efficiency (%)"],
-                    range=["#059669", "#7c3aed"],
+                    domain=["Hepatic IGF-1 (%)", "Cardiac β-AR Sensitivity (%)", "Bone Formation P1NP (%)", "Adaptation Efficiency (%)"],
+                    range=["#059669", "#7c3aed", "#d97706", "#64748b"],
                 ),
                 legend=alt.Legend(orient="bottom"),
             ),
             tooltip=[alt.Tooltip("week:Q", format=".2f"), "Guardrail:N", alt.Tooltip("Percent:Q", format=".1f")],
         )
-        .properties(width=440, height=230, title="Daily Recovery Sawtooth (Z5 Dip → Z2/Rest Rebound)")
+        .properties(width=440, height=230, title="Organ Recovery Guardrails (Liver IGF-1 · Cardiac β-AR · Bone)")
     )
 
     _grid = alt.vconcat(
@@ -582,11 +629,68 @@ def _(alt, computed_plan, mc_results, mo, pd):
         alt.hconcat(_c_pwr, _c_guard),
     )
 
-    mo.vstack([
-        mo.md("## 5. Adaptation Trajectory & Daily Recovery Sawtooth"),
-        mo.md("Notice the **daily sawtooth** in the bottom-right chart: each `Z5 VO2max` session transiently dips `Q_mito`, and the intervening `Z2 Base` / `REST` days let it rebound before the next hard session."),
+    _blocks = [
+        mo.md("## 5. Adaptation Trajectory & Organ Recovery Guardrails"),
+        mo.md("The bottom-right panel tracks the actual organ bottlenecks instead of a synthetic fatigue score: **hepatic IGF-1** (energy/glycogen anabolic status), **cardiac β-adrenergic sensitivity** (autonomic freshness), and **osteoblastic bone formation (P1NP)**."),
         _grid,
-    ])
+    ]
+
+    if _trace is not None and "time_weeks" in _trace:
+        _tw = _trace["time_weeks"]
+        _panels_spec = [
+            ("B_lactate", "Blood Lactate (mM)", "mM", "#dc2626", 1.0),
+            (f"M_{_seg}_Glycogen_mmol_kg_dw", f"Muscle Glycogen ({_seg})", "mmol/kg dw", "#2563eb", 1.0),
+            ("L_Liver_Glycogen_g", "Liver Glycogen Reserve", "grams", "#d97706", 1.0),
+            ("L_Hepcidin_rel", "Hepatic Hepcidin (IL-6 Iron Gate)", "× baseline", "#9333ea", 1.0),
+            ("H_adrenergic_fatigue", "Cardiac β-Adrenergic Fatigue", "% desensitized", "#e11d48", 100.0),
+            (f"M_{_seg}_V_mito_um2", f"Mitochondrial Volume ({_seg})", "µm² / fiber", "#059669", 1.0),
+        ]
+        _panel_charts = []
+        for _k, _title, _unit, _col, _mult in _panels_spec:
+            if _k not in _trace:
+                continue
+            _pdf = pd.DataFrame({"week": _tw, "value": _trace[_k] * _mult})
+            _ch = (
+                alt.Chart(_pdf)
+                .mark_area(
+                    line={"color": _col, "strokeWidth": 1.8},
+                    color=alt.Gradient(
+                        gradient="linear",
+                        stops=[
+                            alt.GradientStop(color=_col, offset=0),
+                            alt.GradientStop(color="white", offset=1),
+                        ],
+                        x1=1, x2=1, y1=0, y2=1,
+                    ),
+                    opacity=0.22,
+                )
+                .encode(
+                    x=alt.X("week:Q", title="Week", scale=alt.Scale(domain=[0, _total_wk])),
+                    y=alt.Y("value:Q", title=_unit, scale=alt.Scale(zero=False)),
+                    tooltip=[
+                        alt.Tooltip("week:Q", title="Week", format=".2f"),
+                        alt.Tooltip("value:Q", title=_unit, format=".2f"),
+                    ],
+                )
+                .properties(width=285, height=165, title=_title)
+            )
+            _panel_charts.append(_ch)
+        if len(_panel_charts) == 6:
+            _ode_grid = alt.vconcat(
+                alt.hconcat(_panel_charts[0], _panel_charts[1], _panel_charts[2]),
+                alt.hconcat(_panel_charts[3], _panel_charts[4], _panel_charts[5]),
+            )
+            _blocks.extend([
+                mo.md(
+                    f"### Under the Hood: Continuous Multi-Organ ODE State ({len(_tw)} solver samples)\n"
+                    "Every session in your plan is integrated continuously through coupled skeletal muscle, "
+                    "bloodstream, liver, heart, and bone ODEs (`models/main.ant`) — showing acute metabolic spikes, "
+                    "fuel depletion/rebound, endocrine signaling, and structural remodeling in real time:"
+                ),
+                _ode_grid,
+            ])
+
+    mo.vstack(_blocks)
     return
 
 

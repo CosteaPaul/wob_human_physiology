@@ -7,6 +7,7 @@ directly to the mechanistic Antimony ODE model ``models/main.ant`` via SBML Even
 the MuJoCo ``AthleteProfile`` musculoskeletal twin (``utils/athlete_twin.py``).
 """
 
+import concurrent.futures
 from dataclasses import dataclass, field, replace
 import json
 import os
@@ -499,6 +500,9 @@ def simulate_training_program(
     include_snapshots: bool = True,
     fitness_z: Optional[float] = None,
     session_update_days: float = 7.0,
+    base_metrics: Optional[Tuple[float, float]] = None,
+    trace_keys: Optional[Sequence[str]] = None,
+    trace_points: int = 0,
 ) -> Dict[str, Any]:
     """Simulate a ``TrainingProgram`` directly on ``models/main.ant`` via SBML Events.
 
@@ -529,13 +533,18 @@ def simulate_training_program(
         sched,
         initial_state=main_init,
         use_fick=True,
+        trace_keys=trace_keys,
+        trace_points=trace_points,
     )
 
     m_eval = load_global_model()
     raw_init = ev_res["initial_state"]
     base_ffm = float(raw_init.get("FFM_kg", 60.0))
-    base_vo2 = float(measure_acute_vo2max(model=m_eval, shares=eval_shares, state=raw_init, use_fick=True)["vo2_max_l_min"])
-    base_p = float(measure_sustainable_power(model=m_eval, shares=eval_shares, state=raw_init, use_fick=True)["sustainable_power_w"])
+    if base_metrics is not None:
+        base_vo2, base_p = float(base_metrics[0]), float(base_metrics[1])
+    else:
+        base_vo2 = float(measure_acute_vo2max(model=m_eval, shares=eval_shares, state=raw_init, use_fick=True)["vo2_max_l_min"])
+        base_p = float(measure_sustainable_power(model=m_eval, shares=eval_shares, state=raw_init, use_fick=True)["sustainable_power_w"])
 
     init_snapshot = _augment_main_state_compat(
         raw_init, vo2_l_min=base_vo2, sust_p_w=base_p, base_p_w=base_p, base_ffm_kg=base_ffm, eval_shares=eval_shares
@@ -581,7 +590,7 @@ def simulate_training_program(
         if isinstance(init_snapshot.get(k, 0.0), (int, float))
     }
 
-    return {
+    out = {
         "program_name": program.name,
         "cohort": cohort or (_athlete_attr(athlete, "fitness_cohort") if athlete is not None else "untrained") or "untrained",
         "initial_state": init_snapshot,
@@ -592,6 +601,98 @@ def simulate_training_program(
         "fold_changes": fold_changes,
         "phase_snapshots": phase_snapshots,
     }
+    if "trace" in ev_res:
+        out["trace"] = ev_res["trace"]
+    return out
+
+
+def _batch_program_worker(args):
+    prog, fitness_z, initial_state, steps_per_day, tracked_keys, include_snapshots, base_metrics = args
+    try:
+        return simulate_training_program(
+            prog,
+            r_adapt=None,
+            fitness_z=fitness_z,
+            initial_state=initial_state,
+            steps_per_day=steps_per_day,
+            tracked_keys=tracked_keys,
+            include_snapshots=include_snapshots,
+            base_metrics=base_metrics,
+        )
+    except RuntimeError:
+        return None
+
+
+def simulate_programs_batch(
+    programs: Sequence[TrainingProgram],
+    *,
+    fitness_z: Optional[float] = None,
+    initial_state: Optional[Dict[str, float]] = None,
+    steps_per_day: int = 1,
+    tracked_keys: Optional[Sequence[str]] = None,
+    include_snapshots: bool = False,
+    r_adapt=None,
+    workers: int = 0,
+) -> List[Optional[Dict[str, Any]]]:
+    """Evaluate a batch of ``TrainingProgram``s in parallel using the warm ``load_cached_roadrunner`` cache.
+
+    Warms the on-disk/in-memory RoadRunner snapshot once before spawning workers and
+    pre-computes shared baseline VO2max / sustainable-power metrics when all programs
+    share the same initial state and evaluation modality.
+    """
+    if not programs:
+        return []
+
+    # Warm the shared RoadRunner snapshot cache once before fanning out across workers
+    m_eval = load_global_model()
+
+    # Pre-compute shared baseline (VO2max, sustainable_power) once for identical initial states
+    base_metrics: Optional[Tuple[float, float]] = None
+    first_shares = None
+    for ph in programs[0].phases:
+        sh = ph.modality_shares()
+        if sum(sh.values()) > 0.01:
+            first_shares = sh
+            break
+    if first_shares is not None:
+        resolved_init = resolve_initial_state(overrides=initial_state, fitness_z=fitness_z)
+        main_init = _translate_legacy_init_to_main(resolved_init, programs[0])
+        from wob_physio.events import DEFAULT_EVENT_READOUTS, _apply_initial, _snapshot
+
+        m_eval.resetAll()
+        _apply_initial(m_eval, main_init, use_fick=True)
+        raw_init = _snapshot(m_eval, DEFAULT_EVENT_READOUTS)
+        base_vo2 = float(measure_acute_vo2max(model=m_eval, shares=first_shares, state=raw_init, use_fick=True)["vo2_max_l_min"])
+        base_p = float(measure_sustainable_power(model=m_eval, shares=first_shares, state=raw_init, use_fick=True)["sustainable_power_w"])
+        base_metrics = (base_vo2, base_p)
+
+    n_workers = min(12, os.cpu_count() or 1) if workers == 0 else max(1, int(workers))
+    if n_workers > 1 and r_adapt is None and len(programs) > 1:
+        worker_args = [
+            (p, fitness_z, initial_state, steps_per_day, tracked_keys, include_snapshots, base_metrics)
+            for p in programs
+        ]
+        with concurrent.futures.ProcessPoolExecutor(max_workers=min(n_workers, len(programs))) as pool:
+            return list(pool.map(_batch_program_worker, worker_args))
+
+    out: List[Optional[Dict[str, Any]]] = []
+    for p in programs:
+        try:
+            out.append(
+                simulate_training_program(
+                    p,
+                    r_adapt=r_adapt,
+                    fitness_z=fitness_z,
+                    initial_state=initial_state,
+                    steps_per_day=steps_per_day,
+                    tracked_keys=tracked_keys,
+                    include_snapshots=include_snapshots,
+                    base_metrics=base_metrics,
+                )
+            )
+        except RuntimeError:
+            out.append(None)
+    return out
 
 
 # Literature-derived relative parameter uncertainty (CV = sigma / mean) for Monte Carlo

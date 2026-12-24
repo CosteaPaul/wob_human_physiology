@@ -268,21 +268,25 @@ class EventSchedule:
     def duration_days(self) -> float:
         return self.duration_min / 1440.0
 
-    def to_transitions(self) -> List[Tuple[float, Dict[str, float]]]:
-        """Return merged, sorted ``(time_min, full_segment_powers)`` transitions (expanding repeating timers)."""
-        by_time: Dict[float, Dict[str, float]] = {}
-        for ev in self.events:
-            t_key = round(float(ev.time_min), 6)
-            if t_key >= self.duration_min:
-                continue
-            by_time[t_key] = {seg: float(ev.powers.get(seg, 0.0)) for seg in SEGMENTS}
+    def to_scaled_transitions(self) -> List[Tuple[float, Dict[str, float], str]]:
+        """Return merged, sorted ``(time_min, full_segment_powers, scale_mode)`` transitions."""
+        by_time: Dict[float, Tuple[Dict[str, float], str]] = {}
         for rev in self.repeating_events:
             for k in range(rev.count):
                 t_key = round(float(rev.first_time_min) + k * float(rev.period_min), 6)
                 if t_key >= self.duration_min:
                     break
-                by_time[t_key] = {seg: float(rev.powers.get(seg, 0.0)) for seg in SEGMENTS}
-        return sorted(by_time.items(), key=lambda item: item[0])
+                by_time[t_key] = ({seg: float(rev.powers.get(seg, 0.0)) for seg in SEGMENTS}, rev.scale_mode)
+        for ev in self.events:
+            t_key = round(float(ev.time_min), 6)
+            if t_key >= self.duration_min:
+                continue
+            by_time[t_key] = ({seg: float(ev.powers.get(seg, 0.0)) for seg in SEGMENTS}, ev.scale_mode)
+        return [(t, pm, sm) for t, (pm, sm) in sorted(by_time.items(), key=lambda item: item[0])]
+
+    def to_transitions(self) -> List[Tuple[float, Dict[str, float]]]:
+        """Return merged, sorted ``(time_min, full_segment_powers)`` transitions (expanding repeating timers)."""
+        return [(t, pm) for t, pm, _ in self.to_scaled_transitions()]
 
     @classmethod
     def from_training_program(
@@ -643,6 +647,164 @@ def resolve_event_initial_state(
     return init
 
 
+_BASE_EVENT_MODEL = None
+
+
+def _get_base_event_model():
+    global _BASE_EVENT_MODEL
+    if _BASE_EVENT_MODEL is None:
+        _BASE_EVENT_MODEL = load_global_model()
+    return _BASE_EVENT_MODEL
+
+
+def _simulate_piecewise(
+    schedule: EventSchedule,
+    *,
+    initial_state: Optional[Mapping[str, float]],
+    rtol: float,
+    atol: float,
+    max_steps: int,
+    use_fick: bool,
+    keys: Sequence[str],
+    trace_keys: Optional[Sequence[str]] = None,
+    trace_points: int = 0,
+) -> Dict[str, Any]:
+    """Zero-compile piecewise CVODE integration on the cached base ``main.ant`` model.
+
+    Avoids the ~6–9 s LLVM JIT compilation cost of ``compile_event_model`` for single
+    deterministic runs while matching its exact power-transition and progressive-overload
+    semantics. When ``trace_keys`` and ``trace_points > 0`` are provided, also records a
+    dense multi-organ trajectory (~``trace_points`` evenly spaced samples plus workout-end
+    peaks) across the full schedule.
+    """
+    r = _get_base_event_model()
+    r.resetAll()
+    r.setIntegrator("cvode")
+    ig = r.getIntegrator()
+    ig.setValue("stiff", True)
+    ig.setValue("relative_tolerance", float(rtol))
+    ig.setValue("absolute_tolerance", float(atol))
+    ig.setValue("maximum_num_steps", int(max_steps))
+
+    _apply_initial(r, initial_state, use_fick=use_fick)
+    vo2_0 = max(0.3, float(r["eff_VO2_cap"]))
+    vmito_0 = {seg: max(10.0, float(r[f"M_{seg}_V_mito_um2"])) for seg in SEGMENTS}
+    csa_0 = {seg: max(500.0, float(r[f"M_{seg}_Fiber_CSA_um2"])) for seg in SEGMENTS}
+
+    init_snap = _snapshot(r, keys)
+    transitions = schedule.to_scaled_transitions()
+    t_total = float(schedule.duration_min)
+
+    t_keys = tuple(trace_keys) if (trace_keys and trace_points > 0) else ()
+    sample_times: List[float] = []
+    if t_keys:
+        grid = np.linspace(0.0, t_total, max(2, int(trace_points)))
+        # Include workout-end timestamps (just before power drops to 0) so acute peaks are captured
+        peak_times = [
+            t_ev for t_ev, pmap, _ in transitions
+            if 0.0 < t_ev < t_total and all(v <= 0.0 for v in pmap.values())
+        ]
+        merged = sorted(set(round(float(t), 4) for t in list(grid) + peak_times))
+        sample_times = [t for t in merged if 0.0 <= t <= t_total]
+    sample_idx = 0
+    n_samples = len(sample_times)
+    trace_t_min: List[float] = []
+    trace_vals: Dict[str, List[float]] = {k: [] for k in t_keys}
+
+    def _record_trace(t_now: float) -> None:
+        if not t_keys:
+            return
+        trace_t_min.append(t_now)
+        snap = _snapshot(r, t_keys)
+        for k in t_keys:
+            trace_vals[k].append(snap.get(k, float("nan")))
+
+    if t_keys and sample_idx < n_samples and sample_times[0] <= 1e-9:
+        _record_trace(0.0)
+        sample_idx += 1
+
+    def _apply_powers(pmap: Dict[str, float], mode: str) -> None:
+        if mode == "aerobic":
+            vo2_now = float(r["eff_VO2_cap"])
+            for seg in SEGMENTS:
+                val = pmap[seg]
+                if val > 0.0:
+                    scale = ((vo2_now / vo2_0) * (float(r[f"M_{seg}_V_mito_um2"]) / vmito_0[seg])) ** 0.5
+                    r[f"P_{seg}"] = val * scale
+                else:
+                    r[f"P_{seg}"] = 0.0
+        elif mode == "strength":
+            for seg in SEGMENTS:
+                val = pmap[seg]
+                if val > 0.0:
+                    r[f"P_{seg}"] = val * (float(r[f"M_{seg}_Fiber_CSA_um2"]) / csa_0[seg])
+                else:
+                    r[f"P_{seg}"] = 0.0
+        else:
+            for seg in SEGMENTS:
+                r[f"P_{seg}"] = pmap[seg]
+
+    t_cur = 0.0
+    ev_idx = 0
+    n_ev = len(transitions)
+
+    def _advance_to(t_target: float) -> None:
+        nonlocal t_cur, ev_idx, sample_idx
+        while True:
+            next_ev = transitions[ev_idx][0] if ev_idx < n_ev else float("inf")
+            next_samp = sample_times[sample_idx] if sample_idx < n_samples else float("inf")
+            t_next = min(next_ev, next_samp, t_target)
+            if t_next > t_cur + 1e-9:
+                r.simulate(t_cur, t_next, 2)
+                t_cur = t_next
+            # Record sample BEFORE dropping power to 0 at the same timestamp so workout peaks are preserved
+            if sample_idx < n_samples and sample_times[sample_idx] <= t_cur + 1e-6:
+                _record_trace(t_cur)
+                sample_idx += 1
+            if ev_idx < n_ev and transitions[ev_idx][0] <= t_cur + 1e-6:
+                _, pmap, mode = transitions[ev_idx]
+                _apply_powers(pmap, mode)
+                ev_idx += 1
+            if t_cur >= t_target - 1e-6 and (ev_idx >= n_ev or transitions[ev_idx][0] > t_target + 1e-6) and (sample_idx >= n_samples or sample_times[sample_idx] > t_target + 1e-6):
+                break
+
+    phase_snaps: List[Dict[str, float]] = []
+    if schedule.phase_end_min and len(schedule.phase_end_min) > 1:
+        for t_end in schedule.phase_end_min:
+            t_target = min(float(t_end), t_total)
+            _advance_to(t_target)
+            phase_snaps.append(_snapshot(r, keys))
+        if t_cur < t_total - 1e-9:
+            _advance_to(t_total)
+        final_snap = _snapshot(r, keys)
+    else:
+        _advance_to(t_total)
+        final_snap = _snapshot(r, keys)
+        phase_snaps.append(final_snap)
+
+    folds = {
+        k: (final_snap[k] / init_snap[k] if abs(init_snap[k]) > 1e-12 else float("nan"))
+        for k in init_snap
+        if k in final_snap
+    }
+    res: Dict[str, Any] = {
+        "name": schedule.name,
+        "duration_min": schedule.duration_min,
+        "duration_days": schedule.duration_days,
+        "initial_state": init_snap,
+        "final_state": final_snap,
+        "phase_snapshots": phase_snaps,
+        "fold_changes": folds,
+    }
+    if t_keys:
+        t_days = np.array(trace_t_min, dtype=float) / 1440.0
+        trace_dict: Dict[str, Any] = {"time_days": t_days, "time_weeks": t_days / 7.0}
+        for k in t_keys:
+            trace_dict[k] = np.array(trace_vals[k], dtype=float)
+        res["trace"] = trace_dict
+    return res
+
+
 def simulate_event_schedule(
     schedule: EventSchedule,
     *,
@@ -655,14 +817,26 @@ def simulate_event_schedule(
     readouts: Optional[Sequence[str]] = None,
     measure_vo2max: bool = False,
     measure_sustained_power: bool = False,
+    trace_keys: Optional[Sequence[str]] = None,
+    trace_points: int = 0,
 ) -> Dict[str, Any]:
     """Run ``schedule`` continuously on ``main.ant`` in a single CVODE call (or per-phase)."""
-    r = model if model is not None else compile_event_model(
-        schedule, rtol=rtol, atol=atol, max_steps=max_steps, use_fick=use_fick
-    )
+    keys = tuple(readouts) if readouts is not None else DEFAULT_EVENT_READOUTS
+    if model is None:
+        return _simulate_piecewise(
+            schedule,
+            initial_state=initial_state,
+            rtol=rtol,
+            atol=atol,
+            max_steps=max_steps,
+            use_fick=use_fick,
+            keys=keys,
+            trace_keys=trace_keys,
+            trace_points=trace_points,
+        )
+    r = model
     r.resetAll()
     _apply_initial(r, initial_state, use_fick=use_fick)
-    keys = tuple(readouts) if readouts is not None else DEFAULT_EVENT_READOUTS
     init_snap = _snapshot(r, keys)
     phase_snaps: List[Dict[str, float]] = []
     if schedule.phase_end_min and len(schedule.phase_end_min) > 1:
