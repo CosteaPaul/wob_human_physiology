@@ -250,10 +250,10 @@ def _(
         guardrail_strictness=ui_guardrail.value,
     )
 
-    with mo.status.spinner(title="Solving coupled multi-organ ODE schedules, Pareto front & dense state trace…"):
+    with mo.status.spinner(title="Solving coupled multi-organ ODE schedules, Pareto front & MC uncertainty…"):
         computed_plan = compute_vo2max_plan(athlete_in, constraints)
-        mc_results = run_plan_mc_uncertainty(computed_plan, n_samples=35, seed=42)
-        pareto_mc = run_pareto_mc_uncertainty(computed_plan, n_samples=24, seed=42)
+        mc_results = run_plan_mc_uncertainty(computed_plan, n_samples=24, seed=42)
+        pareto_mc = run_pareto_mc_uncertainty(computed_plan, n_samples=16, seed=42)
     return computed_plan, mc_results, pareto_mc
 
 

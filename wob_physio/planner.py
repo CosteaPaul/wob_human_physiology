@@ -18,7 +18,7 @@ import numpy as np
 import pandas as pd
 
 from wob_physio.model import SEGMENTS, load_global_model, MUSCLE_POOLS
-from wob_physio.priors import resolve_prior
+from wob_physio.priors import condition_fick_prior, resolve_prior
 from wob_physio.training import (
     TrainingPhase,
     TrainingProgram,
@@ -211,6 +211,8 @@ class ResolvedAthletePriors:
     measured_count: int
     total_count: int
     table_rows: List[Dict[str, Any]]
+    conditioned_fick: Optional[Dict[str, Any]] = None
+    athlete_input: Optional[AthleteProfileInput] = None
 
 
 @dataclass
@@ -383,6 +385,38 @@ def resolve_generic_athlete_priors(
                 r_item["Individual SD"] = _a_sd
                 r_item["95% Group Interval"] = f"[{_a_lo:.3f}, {_a_hi:.3f}]"
 
+    # Condition the primitive Fick organ prior space (SV_max, HR_max, Hb, V_mito, Cap, alpha_slow)
+    # on all known/measured observables via forward-model SIR (shared central engine in wob_physio.acute).
+    cond_fick = condition_fick_prior(
+        n_out=64,
+        sex=athlete_in.sex,
+        age_yr=athlete_in.age_yr,
+        fitness_z=athlete_in.fitness_z,
+        fitness_quantile=athlete_in.fitness_quantile,
+        vo2max_rel=athlete_in.vo2max_rel,
+        hr_max_bpm=athlete_in.hr_max_bpm,
+        hr_rest_bpm=athlete_in.hr_rest_bpm,
+        alpha_slow_vl=athlete_in.alpha_slow_vl,
+        seed=42,
+    )
+    ps = cond_fick["posterior_summary"]
+    ess_val = float(cond_fick["ess"])
+    for key_ps, lbl_ps, dec in (
+        ("sv_max_mL", "SV_max (mL/beat)", 1),
+        ("mito_scale", "Mito Volume Scale (× ref)", 2),
+        ("hb_g_dl", "Hemoglobin (g/dL)", 2),
+    ):
+        if key_ps in ps:
+            s_ps = ps[key_ps]
+            rows.append({
+                "Parameter": lbl_ps,
+                "Source": f"Fick SIR Posterior (ESS={ess_val:.0f})",
+                "Group": q_lbl,
+                "Mean": round(s_ps["mean"], dec),
+                "Individual SD": round(s_ps["sd"], dec),
+                "95% Group Interval": f"[{s_ps['ci95_lo']:.{dec}f}, {s_ps['ci95_hi']:.{dec}f}]",
+            })
+
     return ResolvedAthletePriors(
         priors=priors,
         fitness_z_effective=z_eff,
@@ -390,6 +424,8 @@ def resolve_generic_athlete_priors(
         measured_count=measured_count,
         total_count=len(specs),
         table_rows=rows,
+        conditioned_fick=cond_fick,
+        athlete_input=athlete_in,
     )
 
 
@@ -399,10 +435,15 @@ def build_initial_state_from_priors(
     hr_rest: Optional[float] = None,
     alpha_slow_vl: Optional[float] = None,
 ) -> Dict[str, float]:
-    """Construct an ``adaptation.ant`` initial-state override dict from resolved priors or MC draws."""
+    """Construct a physical ``main.ant`` initial-state override dict from conditioned Fick priors."""
     state = resolve_initial_state(fitness_z=resolved.fitness_z_effective)
+    if resolved.conditioned_fick is not None and vo2_rel is None and hr_rest is None and alpha_slow_vl is None:
+        state.update(resolved.conditioned_fick["nominal_init"])
+        return state
+
     vo2_val = float(vo2_rel if vo2_rel is not None else resolved.priors["VO2max_rel"]["mean"])
     hr_val = float(hr_rest if hr_rest is not None else resolved.priors["HR_rest"]["mean"])
+    hr_max_val = float(resolved.priors["HR_max"]["mean"])
     alpha_val = float(alpha_slow_vl if alpha_slow_vl is not None else resolved.priors["alpha_slow_vl"]["mean"])
 
     vo2_scale = float(np.clip(vo2_val / REF_VO2MAX_REL, 0.55, 2.15))
@@ -415,6 +456,7 @@ def build_initial_state_from_priors(
     state["SV_scale"] = float(np.clip(vo2_scale ** 0.88, 0.55, 2.15))
     state["SV_scale_basal"] = float(np.clip(state["VO2_max_basal"] ** 0.88, 0.55, 2.15))
 
+    state["H_HR_max"] = float(np.clip(hr_max_val, 110.0, 225.0))
     state["HR_rest"] = float(np.clip(hr_val, 38.0, 100.0))
     state["HR_rest_basal"] = float(np.clip(hr_val, 38.0, 100.0))
     state["M_legs_alpha_slow"] = float(np.clip(alpha_val, 0.22, 0.82))
@@ -1129,51 +1171,70 @@ def run_plan_mc_uncertainty(
     hr_pr = plan.priors.priors["HR_rest"]
     alpha_pr = plan.priors.priors["alpha_slow_vl"]
 
-    def _simulate_ensemble(sample_baseline: bool, sample_kinetics: bool, n_mc: int, rng_seed: int):
+    def _build_draws(sample_baseline: bool, sample_kinetics: bool, n_mc: int, rng_seed: int) -> List[Dict[str, float]]:
         rng = np.random.default_rng(rng_seed)
-        trajs = {c: [] for c in tracked}
-        vo2_rel_traj = []
-
-        for i in range(n_mc):
-            r = _get_adaptation_model(r_adapt)
-            if sample_baseline:
-                vo2_d = float(np.clip(rng.normal(vo2_pr["mean"], vo2_pr["sd"]), 22.0, 90.0)) if vo2_pr["sd"] > 0 else vo2_pr["mean"]
-                hr_d = float(np.clip(rng.normal(hr_pr["mean"], hr_pr["sd"]), 38.0, 98.0)) if hr_pr["sd"] > 0 else hr_pr["mean"]
-                alpha_d = float(np.clip(rng.normal(alpha_pr["mean"], alpha_pr["sd"]), 0.22, 0.82)) if alpha_pr["sd"] > 0 else alpha_pr["mean"]
-            else:
-                vo2_d, hr_d, alpha_d = vo2_pr["mean"], hr_pr["mean"], alpha_pr["mean"]
-
-            init_ovr = build_initial_state_from_priors(
-                plan.priors, vo2_rel=vo2_d, hr_rest=hr_d, alpha_slow_vl=alpha_d
+        draws_list: List[Dict[str, float]] = []
+        base_fick_draws: Optional[List[Dict[str, float]]] = None
+        if sample_baseline and plan.priors.athlete_input is not None:
+            ath = plan.priors.athlete_input
+            cond = condition_fick_prior(
+                n_out=n_mc,
+                sex=ath.sex,
+                age_yr=ath.age_yr,
+                fitness_z=ath.fitness_z,
+                fitness_quantile=ath.fitness_quantile,
+                vo2max_rel=ath.vo2max_rel,
+                hr_max_bpm=ath.hr_max_bpm,
+                hr_rest_bpm=ath.hr_rest_bpm,
+                alpha_slow_vl=ath.alpha_slow_vl,
+                seed=rng_seed,
             )
+            base_fick_draws = cond["posterior_draws"]
+        nominal_state = build_initial_state_from_priors(plan.priors)
+
+        for i_draw in range(n_mc):
+            if base_fick_draws is not None:
+                init_ovr = resolve_initial_state(fitness_z=plan.priors.fitness_z_effective)
+                init_ovr.update(base_fick_draws[i_draw])
+            else:
+                init_ovr = dict(nominal_state)
             if sample_kinetics:
                 k_ovr = sample_adaptation_parameter_overrides(rng, base_defaults, sample_alpha_slow=False)
                 init_ovr.update(k_ovr)
-                init_ovr["M_legs_alpha_slow"] = alpha_d
+            draws_list.append(init_ovr)
+        return draws_list
 
-            sim = _safe_simulate(
-                plan.program, r, plan.priors.fitness_z_effective, init_ovr,
-                steps_per_day=1, tracked_keys=tracked,
-            )
-            if sim is None:
-                r_fresh = load_global_model()
-                sim = _safe_simulate(
-                    plan.program, r_fresh, plan.priors.fitness_z_effective, init_ovr,
-                    steps_per_day=1, tracked_keys=tracked,
-                )
+    n_kin = max(16, n_samples // 2)
+    full_draws = _build_draws(True, True, n_samples, seed)
+    kin_draws = _build_draws(False, True, n_kin, seed + 101)
+    all_draws = full_draws + kin_draws
+
+    all_sims = simulate_programs_batch(
+        [plan.program] * len(all_draws),
+        fitness_z=plan.priors.fitness_z_effective,
+        initial_states=all_draws,
+        steps_per_day=1,
+        tracked_keys=tracked,
+        include_snapshots=False,
+        r_adapt=r_adapt,
+    )
+
+    def _collect_trajs(sims_slice):
+        trajs = {c: [] for c in tracked}
+        vo2_rel_traj = []
+        for sim in sims_slice:
             if sim is None:
                 continue
             t_wk = sim["time_weeks"]
             for c in tracked:
                 trajs[c].append(np.interp(weeks_grid, t_wk, sim["trajectory"][c]))
             vo2_rel_traj.append(trajs["VO2_max_scale"][-1] * REF_VO2MAX_REL)
-
         out_trajs = {c: np.asarray(trajs[c], dtype=float) for c in tracked}
         out_trajs["VO2max_rel"] = np.asarray(vo2_rel_traj, dtype=float)
         return out_trajs
 
-    full_trajs = _simulate_ensemble(True, True, n_samples, seed)
-    kin_trajs = _simulate_ensemble(False, True, max(30, n_samples // 2), seed + 101)
+    full_trajs = _collect_trajs(all_sims[: len(full_draws)])
+    kin_trajs = _collect_trajs(all_sims[len(full_draws) :])
 
     rows = []
     for metric, mat in full_trajs.items():
@@ -1248,28 +1309,40 @@ def run_pareto_mc_uncertainty(
     """
     r = _get_adaptation_model(r_adapt)
     base_defaults = None
-    base_ot_clear = float(r["k_ot_clear_day"])
+    base_adr_clear = float(r["H_k_adr_clear_day"])
 
     vo2_pr = plan.priors.priors["VO2max_rel"]
     hr_pr = plan.priors.priors["HR_rest"]
     alpha_pr = plan.priors.priors["alpha_slow_vl"]
 
-    # Pre-generate paired athlete draws (baseline priors + kinetic responder spread + recovery-rate spread)
+    # Pre-generate paired athlete draws from the central Fick SIR posterior + kinetic responder spread
     rng = np.random.default_rng(seed)
     sigma_ot = float(np.sqrt(np.log(1.0 + 0.15 ** 2)))
     mu_ot = -0.5 * sigma_ot * sigma_ot
+    ath = plan.priors.athlete_input
+    if ath is not None:
+        cond_draws = condition_fick_prior(
+            n_out=n_samples,
+            sex=ath.sex,
+            age_yr=ath.age_yr,
+            fitness_z=ath.fitness_z,
+            fitness_quantile=ath.fitness_quantile,
+            vo2max_rel=ath.vo2max_rel,
+            hr_max_bpm=ath.hr_max_bpm,
+            hr_rest_bpm=ath.hr_rest_bpm,
+            alpha_slow_vl=ath.alpha_slow_vl,
+            seed=seed,
+        )["posterior_draws"]
+    else:
+        cond_draws = [build_initial_state_from_priors(plan.priors) for _ in range(n_samples)]
+
     draws: List[Dict[str, float]] = []
-    for _ in range(n_samples):
-        vo2_d = float(np.clip(rng.normal(vo2_pr["mean"], vo2_pr["sd"]), 22.0, 90.0)) if vo2_pr["sd"] > 0 else vo2_pr["mean"]
-        hr_d = float(np.clip(rng.normal(hr_pr["mean"], hr_pr["sd"]), 38.0, 98.0)) if hr_pr["sd"] > 0 else hr_pr["mean"]
-        alpha_d = float(np.clip(rng.normal(alpha_pr["mean"], alpha_pr["sd"]), 0.22, 0.82)) if alpha_pr["sd"] > 0 else alpha_pr["mean"]
-        init_ovr = build_initial_state_from_priors(
-            plan.priors, vo2_rel=vo2_d, hr_rest=hr_d, alpha_slow_vl=alpha_d
-        )
+    for base_draw in cond_draws:
+        init_ovr = resolve_initial_state(fitness_z=plan.priors.fitness_z_effective)
+        init_ovr.update(base_draw)
         k_ovr = sample_adaptation_parameter_overrides(rng, base_defaults, sample_alpha_slow=False)
         init_ovr.update(k_ovr)
-        init_ovr["M_legs_alpha_slow"] = alpha_d
-        init_ovr["k_ot_clear_day"] = base_ot_clear * float(np.clip(rng.lognormal(mu_ot, sigma_ot), 0.65, 1.55))
+        init_ovr["H_k_adr_clear_day"] = base_adr_clear * float(np.clip(rng.lognormal(mu_ot, sigma_ot), 0.65, 1.55))
         draws.append(init_ovr)
 
     # Pick unique target plans: Pareto front + selected + Pure Z2 baseline
@@ -1305,6 +1378,9 @@ def run_pareto_mc_uncertainty(
     selected_key: Optional[Tuple[str, int, int]] = None
     z2_key: Optional[Tuple[str, int, int]] = None
 
+    batch_progs: List[TrainingProgram] = []
+    batch_inits: List[Dict[str, float]] = []
+    target_meta: List[Tuple[Dict[str, Any], Tuple[str, int, int]]] = []
     for c in targets:
         key = (c["filler"], int(c["h_base"]), int(c["h_build"]))
         if c.get("is_selected"):
@@ -1316,14 +1392,26 @@ def run_pareto_mc_uncertainty(
         w_build = build_weekly_microcycle(max_s, key[2], "Z5_VO2MAX", key[0], max_d)
         weeks = [w_base] * base_wk + [w_build] * build_wk + ([taper_week] * taper_wk if taper_wk else [])
         prog = _assemble_program_from_weeks(c["plan_label"], weeks, c_cons.modality_key)
+        target_meta.append((c, key))
+        for init_ovr in draws:
+            batch_progs.append(prog)
+            batch_inits.append(init_ovr)
 
+    batch_sims = simulate_programs_batch(
+        batch_progs,
+        fitness_z=plan.priors.fitness_z_effective,
+        initial_states=batch_inits,
+        steps_per_day=1,
+        tracked_keys=fast_keys,
+        include_snapshots=False,
+        r_adapt=r_adapt,
+    )
+
+    for t_idx, (c, key) in enumerate(target_meta):
+        sims_slice = batch_sims[t_idx * n_samples : (t_idx + 1) * n_samples]
         obj_vals = np.full(n_samples, np.nan, dtype=float)
         ot_vals = np.full(n_samples, np.nan, dtype=float)
-        for idx, init_ovr in enumerate(draws):
-            sim = _safe_simulate(
-                prog, r, plan.priors.fitness_z_effective, init_ovr,
-                steps_per_day=1, tracked_keys=fast_keys,
-            )
+        for idx, sim in enumerate(sims_slice):
             if sim is None:
                 continue
             fc = sim["fold_changes"]

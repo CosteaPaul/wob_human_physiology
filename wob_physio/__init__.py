@@ -5,6 +5,7 @@ from wob_physio.acute import (
     DERIVED_BIOLOGICAL_PRIORS,
     AcuteObservation,
     AcuteStep,
+    condition_fick_prior,
     estimate_fitness_z_from_training,
     fitness_z_to_fick_latents,
     fitness_z_to_quantile,

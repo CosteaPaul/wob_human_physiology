@@ -628,6 +628,7 @@ def simulate_programs_batch(
     *,
     fitness_z: Optional[float] = None,
     initial_state: Optional[Dict[str, float]] = None,
+    initial_states: Optional[Sequence[Optional[Dict[str, float]]]] = None,
     steps_per_day: int = 1,
     tracked_keys: Optional[Sequence[str]] = None,
     include_snapshots: bool = False,
@@ -638,52 +639,57 @@ def simulate_programs_batch(
 
     Warms the on-disk/in-memory RoadRunner snapshot once before spawning workers and
     pre-computes shared baseline VO2max / sustainable-power metrics when all programs
-    share the same initial state and evaluation modality.
+    share the same initial state and evaluation modality. Pass ``initial_states``
+    (same length as ``programs``) for Monte Carlo ensembles with per-draw overrides.
     """
     if not programs:
         return []
+    if initial_states is not None and len(initial_states) != len(programs):
+        raise ValueError("initial_states must match programs length")
 
     # Warm the shared RoadRunner snapshot cache once before fanning out across workers
     m_eval = load_global_model()
 
     # Pre-compute shared baseline (VO2max, sustainable_power) once for identical initial states
     base_metrics: Optional[Tuple[float, float]] = None
-    first_shares = None
-    for ph in programs[0].phases:
-        sh = ph.modality_shares()
-        if sum(sh.values()) > 0.01:
-            first_shares = sh
-            break
-    if first_shares is not None:
-        resolved_init = resolve_initial_state(overrides=initial_state, fitness_z=fitness_z)
-        main_init = _translate_legacy_init_to_main(resolved_init, programs[0])
-        from wob_physio.events import DEFAULT_EVENT_READOUTS, _apply_initial, _snapshot
+    if initial_states is None:
+        first_shares = None
+        for ph in programs[0].phases:
+            sh = ph.modality_shares()
+            if sum(sh.values()) > 0.01:
+                first_shares = sh
+                break
+        if first_shares is not None:
+            resolved_init = resolve_initial_state(overrides=initial_state, fitness_z=fitness_z)
+            main_init = _translate_legacy_init_to_main(resolved_init, programs[0])
+            from wob_physio.events import DEFAULT_EVENT_READOUTS, _apply_initial, _snapshot
 
-        m_eval.resetAll()
-        _apply_initial(m_eval, main_init, use_fick=True)
-        raw_init = _snapshot(m_eval, DEFAULT_EVENT_READOUTS)
-        base_vo2 = float(measure_acute_vo2max(model=m_eval, shares=first_shares, state=raw_init, use_fick=True)["vo2_max_l_min"])
-        base_p = float(measure_sustainable_power(model=m_eval, shares=first_shares, state=raw_init, use_fick=True)["sustainable_power_w"])
-        base_metrics = (base_vo2, base_p)
+            m_eval.resetAll()
+            _apply_initial(m_eval, main_init, use_fick=True)
+            raw_init = _snapshot(m_eval, DEFAULT_EVENT_READOUTS)
+            base_vo2 = float(measure_acute_vo2max(model=m_eval, shares=first_shares, state=raw_init, use_fick=True)["vo2_max_l_min"])
+            base_p = float(measure_sustainable_power(model=m_eval, shares=first_shares, state=raw_init, use_fick=True)["sustainable_power_w"])
+            base_metrics = (base_vo2, base_p)
 
+    per_init = list(initial_states) if initial_states is not None else [initial_state] * len(programs)
     n_workers = min(12, os.cpu_count() or 1) if workers == 0 else max(1, int(workers))
     if n_workers > 1 and r_adapt is None and len(programs) > 1:
         worker_args = [
-            (p, fitness_z, initial_state, steps_per_day, tracked_keys, include_snapshots, base_metrics)
-            for p in programs
+            (p, fitness_z, init_s, steps_per_day, tracked_keys, include_snapshots, base_metrics)
+            for p, init_s in zip(programs, per_init)
         ]
         with concurrent.futures.ProcessPoolExecutor(max_workers=min(n_workers, len(programs))) as pool:
             return list(pool.map(_batch_program_worker, worker_args))
 
     out: List[Optional[Dict[str, Any]]] = []
-    for p in programs:
+    for p, init_s in zip(programs, per_init):
         try:
             out.append(
                 simulate_training_program(
                     p,
                     r_adapt=r_adapt,
                     fitness_z=fitness_z,
-                    initial_state=initial_state,
+                    initial_state=init_s,
                     steps_per_day=steps_per_day,
                     tracked_keys=tracked_keys,
                     include_snapshots=include_snapshots,

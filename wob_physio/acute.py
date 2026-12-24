@@ -5,7 +5,7 @@ intervals are conditional on those assumptions and are not empirically calibrate
 """
 
 from dataclasses import dataclass
-from typing import Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 import warnings
 
 import numpy as np
@@ -390,6 +390,7 @@ def sample_fick_population_prior(
             "body_mass_kg": mass,
             "ffm_kg": ffm_kg,
             "ffm_frac": ffm_frac,
+            "fat_mass_kg": mass - ffm_kg,
             "bone_bmc_kg": bmc_kg,
             "bone_bmd_g_cm2": bmd_g_cm2,
             "bone_csa_scale": bone_csa_scale,
@@ -397,9 +398,216 @@ def sample_fick_population_prior(
             "tendon_stiffness_N_mm": tendon_stiff_n_mm,
             "sv_per_ffm_mL_kg": sv_per_ffm,
             "sv_max_mL": sv_max_ml,
+            "hr_max_bpm": hr_max,
+            "hr_rest_bpm": hr_rest,
+            "hb_g_dl": hb,
+            "mito_scale": mito_scale,
+            "alpha_slow_vl": alpha_slow,
             "vo2max_abs_L_min": vo2_abs,
             "vo2max_rel_mL_kg_min": vo2_rel,
         },
+    }
+
+
+def _fick_draw_to_main_init(
+    *,
+    sv_max_ml: float,
+    hr_max_bpm: float,
+    hr_rest_bpm: float,
+    hb_g_dl: float,
+    mito_scale: float,
+    alpha_slow: float,
+    ffm_kg: float,
+    fat_mass_kg: float,
+) -> Dict[str, float]:
+    """Convert one conditioned Fick latent organ vector into a physical ``main.ant`` initial state."""
+    sv_sc = float(np.clip(sv_max_ml / 110.0, 0.55, 2.25))
+    mito_sc = float(np.clip(mito_scale, 0.45, 2.80))
+    cap_per_fiber = 1.90 * (1.0 + 0.65 * (mito_sc - 1.0))
+    init: Dict[str, float] = {
+        "H_SV_max_mL": float(sv_max_ml),
+        "H_HR_max": float(np.clip(hr_max_bpm, 110.0, 225.0)),
+        "H_HR_rest": float(np.clip(hr_rest_bpm, 34.0, 105.0)),
+        "Hb_conc": float(np.clip(hb_g_dl, 10.0, 18.5)),
+        "B_PV_scale": float(np.clip(1.0 + 0.50 * (sv_sc - 1.0), 0.85, 1.38)),
+        "B_RBCV_scale": float(np.clip(1.0 + 0.42 * (sv_sc - 1.0), 0.85, 1.32)),
+        "FFM_kg": float(max(30.0, ffm_kg)),
+        "Fat_Mass_kg": float(max(2.0, fat_mass_kg)),
+    }
+    for seg in ("legs", "lower_back", "upper_back", "arms"):
+        init[f"M_{seg}_Slow_V_mito_um2"] = 274.5 * mito_sc
+        init[f"M_{seg}_Fast_V_mito_um2"] = 112.5 * mito_sc
+        init[f"M_{seg}_Cap_per_fiber"] = float(np.clip(cap_per_fiber, 0.90, 4.20))
+        init[f"M_{seg}_alpha_slow"] = float(np.clip(alpha_slow, 0.15, 0.88))
+    return init
+
+
+def condition_fick_prior(
+    n_out: int = 32,
+    *,
+    sex: Optional[str] = "all",
+    age_yr: Optional[float] = None,
+    fitness_z: Optional[float] = None,
+    fitness_quantile: Optional[float] = None,
+    body_mass_kg: Optional[float] = None,
+    body_mass_sd: Optional[float] = None,
+    vo2max_rel: Optional[float] = None,
+    vo2max_rel_sd: Optional[float] = None,
+    vo2max_abs: Optional[float] = None,
+    vo2max_abs_sd: Optional[float] = None,
+    hr_max_bpm: Optional[float] = None,
+    hr_max_sd: float = 2.5,
+    hr_rest_bpm: Optional[float] = None,
+    hr_rest_sd: float = 2.5,
+    alpha_slow_vl: Optional[float] = None,
+    alpha_slow_sd: float = 0.03,
+    n_pool: int = 8000,
+    seed: int = 42,
+) -> Dict[str, Any]:
+    """Condition the primitive Fick organ prior space on known athlete/cohort observables via SIR.
+
+    Shared central Bayesian conditioning engine for both the training planner and
+    ``wob_literature`` cohort validation:
+    1. Draws ``n_pool`` joint latent organ vectors from ``sample_fick_population_prior``
+       (marginalizing over a broad ``fitness_z`` grid when fitness quantile is unknown).
+    2. Computes Gaussian log-likelihoods against any provided composed/measured observables
+       (``vo2max_rel``, ``vo2max_abs``, ``hr_max_bpm``, ``hr_rest_bpm``, ``alpha_slow_vl``,
+       ``body_mass_kg``), preserving true central-vs-peripheral state ambiguity.
+    3. Returns ``n_out`` systematically resampled ``main.ant`` initial-state dicts, a
+       posterior-mean nominal ``main.ant`` initial state, posterior summaries, and ``ess``.
+    """
+    sx = "all" if sex is None else str(sex)
+    age_val = 28.0 if age_yr is None else float(age_yr)
+    z_target = _resolve_z(fitness_z=fitness_z, fitness_quantile=fitness_quantile)
+    rng = np.random.default_rng(seed)
+
+    # Build a diverse prior pool so conditioning has rich support even when observables pull across strata
+    if z_target is None:
+        z_strata = (-1.0, 0.0, 1.0, 2.0, 3.0)
+    else:
+        z_strata = (
+            max(-1.5, z_target - 0.75),
+            z_target,
+            min(3.2, z_target + 0.75),
+        )
+    per_s = max(200, int(np.ceil(n_pool / len(z_strata))))
+    pools = []
+    for idx_s, zs in enumerate(z_strata):
+        p = sample_fick_population_prior(
+            n=per_s,
+            sex=sx,
+            age_yr=age_val,
+            fitness_z=zs,
+            body_mass_kg=body_mass_kg if (body_mass_kg is not None and body_mass_sd is None) else None,
+            seed=int(seed + 97 * idx_s),
+        )
+        pools.append(p["derived"])
+
+    keys = list(pools[0].keys())
+    merged: Dict[str, np.ndarray] = {
+        k: np.concatenate([d[k] for d in pools]) for k in keys
+    }
+    n_tot = len(merged["sv_max_mL"])
+    log_w = np.zeros(n_tot, dtype=float)
+
+    def _add_like(pred: np.ndarray, obs: Optional[float], sd: float) -> None:
+        if obs is None:
+            return
+        s = max(float(sd), 1e-6)
+        log_w[:] += -0.5 * ((pred - float(obs)) / s) ** 2
+
+    if vo2max_rel is not None:
+        v_sd = float(vo2max_rel_sd) if vo2max_rel_sd is not None else max(1.5, 0.035 * float(vo2max_rel))
+        _add_like(merged["vo2max_rel_mL_kg_min"], vo2max_rel, v_sd)
+    if vo2max_abs is not None:
+        va_sd = float(vo2max_abs_sd) if vo2max_abs_sd is not None else max(0.10, 0.035 * float(vo2max_abs))
+        _add_like(merged["vo2max_abs_L_min"], vo2max_abs, va_sd)
+    if hr_max_bpm is not None:
+        _add_like(merged["hr_max_bpm"], hr_max_bpm, hr_max_sd)
+    if hr_rest_bpm is not None:
+        _add_like(merged["hr_rest_bpm"], hr_rest_bpm, hr_rest_sd)
+    if alpha_slow_vl is not None:
+        _add_like(merged["alpha_slow_vl"], alpha_slow_vl, alpha_slow_sd)
+    if body_mass_kg is not None and body_mass_sd is not None:
+        _add_like(merged["body_mass_kg"], body_mass_kg, body_mass_sd)
+
+    log_w -= float(np.max(log_w))
+    w = np.exp(log_w)
+    w_sum = float(np.sum(w))
+    if w_sum <= 0.0 or not np.isfinite(w_sum):
+        w = np.full(n_tot, 1.0 / n_tot, dtype=float)
+    else:
+        w /= w_sum
+    ess = float(1.0 / max(float(np.sum(w * w)), 1e-12))
+
+    # Systematic resampling for low-variance posterior draws
+    cdf = np.cumsum(w)
+    cdf[-1] = 1.0
+    u0 = float(rng.random()) / max(1, int(n_out))
+    u = u0 + np.arange(max(1, int(n_out)), dtype=float) / max(1, int(n_out))
+    sel = np.searchsorted(cdf, u)
+    sel = np.clip(sel, 0, n_tot - 1)
+
+    posterior_draws: List[Dict[str, float]] = []
+    for i in sel:
+        posterior_draws.append(
+            _fick_draw_to_main_init(
+                sv_max_ml=float(merged["sv_max_mL"][i]),
+                hr_max_bpm=float(hr_max_bpm) if hr_max_bpm is not None else float(merged["hr_max_bpm"][i]),
+                hr_rest_bpm=float(hr_rest_bpm) if hr_rest_bpm is not None else float(merged["hr_rest_bpm"][i]),
+                hb_g_dl=float(merged["hb_g_dl"][i]),
+                mito_scale=float(merged["mito_scale"][i]),
+                alpha_slow=float(alpha_slow_vl) if alpha_slow_vl is not None else float(merged["alpha_slow_vl"][i]),
+                ffm_kg=float(merged["ffm_kg"][i]),
+                fat_mass_kg=float(merged["fat_mass_kg"][i]),
+            )
+        )
+
+    summary_keys = (
+        "sv_max_mL",
+        "hr_max_bpm",
+        "hr_rest_bpm",
+        "hb_g_dl",
+        "mito_scale",
+        "alpha_slow_vl",
+        "ffm_kg",
+        "fat_mass_kg",
+        "body_mass_kg",
+        "vo2max_rel_mL_kg_min",
+        "vo2max_abs_L_min",
+    )
+    posterior_summary: Dict[str, Dict[str, float]] = {}
+    for k in summary_keys:
+        arr = merged[k]
+        mu = float(np.sum(w * arr))
+        var = float(np.sum(w * (arr - mu) ** 2))
+        sd = float(np.sqrt(max(var, 0.0)))
+        q_lo = float(np.quantile(arr[sel], 0.025))
+        q_hi = float(np.quantile(arr[sel], 0.975))
+        posterior_summary[k] = {
+            "mean": mu,
+            "sd": sd,
+            "ci95_lo": q_lo,
+            "ci95_hi": q_hi,
+        }
+
+    nominal_init = _fick_draw_to_main_init(
+        sv_max_ml=posterior_summary["sv_max_mL"]["mean"],
+        hr_max_bpm=float(hr_max_bpm) if hr_max_bpm is not None else posterior_summary["hr_max_bpm"]["mean"],
+        hr_rest_bpm=float(hr_rest_bpm) if hr_rest_bpm is not None else posterior_summary["hr_rest_bpm"]["mean"],
+        hb_g_dl=posterior_summary["hb_g_dl"]["mean"],
+        mito_scale=posterior_summary["mito_scale"]["mean"],
+        alpha_slow=float(alpha_slow_vl) if alpha_slow_vl is not None else posterior_summary["alpha_slow_vl"]["mean"],
+        ffm_kg=posterior_summary["ffm_kg"]["mean"],
+        fat_mass_kg=posterior_summary["fat_mass_kg"]["mean"],
+    )
+
+    return {
+        "nominal_init": nominal_init,
+        "posterior_draws": posterior_draws,
+        "posterior_summary": posterior_summary,
+        "ess": ess,
+        "n_pool": n_tot,
     }
 
 

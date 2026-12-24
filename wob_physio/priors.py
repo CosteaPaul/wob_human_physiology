@@ -782,3 +782,9 @@ def resolve_athlete_priors(
                     "i2_pct": prior.i2_pct,
                 }
     return resolved
+
+
+def condition_fick_prior(*args, **kwargs):
+    """Re-export of :func:`wob_physio.acute.condition_fick_prior`."""
+    from wob_physio.acute import condition_fick_prior as _cond
+    return _cond(*args, **kwargs)
