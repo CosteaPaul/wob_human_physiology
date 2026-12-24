@@ -1,0 +1,88 @@
+// ============================================================================
+// Acute & Longitudinal Hepatic Fuel-Sensing & Endocrine Module (Time Unit = 1 Min)
+// ============================================================================
+// Models hepatic glycogen conservation (dietary CHO uptake + Cori-cycle lactate
+// gluconeogenesis vs. basal brain/splanchnic and exercise hepatic glucose output)
+// and the liver's endocrine outputs:
+//   - Hepatic IGF-1 (IGF1_rel): fast anabolic signal gated by hepatic glycogen &
+//     energy availability (hepatic GH resistance under CHO/energy deficit).
+//   - Hepatic T4->T3 conversion (T3_rel): Type 1 deiodinase output governing
+//     basal metabolic rate suppression (unifying Pontzer compensation & REDs RMR).
+//   - Hepatic Hepcidin (Hepcidin_rel): IL-6-driven iron-regulatory hormone
+//     amplified when exercise coincides with depleted hepatic glycogen.
+//   - Hypothalamic-Pituitary-Gonadal proxy (Sex_Steroid_rel): slow leptin-mediated
+//     axis integrating adipose stores and hepatic fuel flux to restrain osteoclast
+//     bone resorption.
+// ============================================================================
+
+model LiverModule()
+    // External inputs wired from main.ant
+    var cho_intake_g_kg_day      = 6.0;    // Daily dietary carbohydrate intake (g/kg/day)
+    var body_mass_kg             = 75.0;   // Whole-body mass (kg)
+    var fat_mass_kg              = 13.5;   // Whole-body adipose mass (kg)
+    var bmr_kcal_day             = 1720.0; // Basal metabolic rate (kcal/day)
+    var energy_intake_delta_kcal = 0.0;    // Dietary energy balance offset (kcal/day; <0 = deficit)
+    var daily_scope_excess       = 0.0;    // Chronic exercise excess above alimentary ceiling (x BMR)
+    var e_ex_inst                = 0.0;    // Instantaneous exercise metabolic scope (x BMR)
+    var blood_lactate_mM         = 1.0;    // Arterial blood lactate for Cori-cycle recycling (mM)
+
+    // 1. Hepatic Glycogen Conservation (grams; 13C-MRS fed reference ~100 g, max ~135 g)
+    Liver_Glycogen_g  = 100.0;
+    G_liver_ref       = 100.0;
+    G_liver_max       = 135.0;
+    Km_hgo_spare      = 25.0;   // g: ketogenic glycogen-sparing half-saturation
+    v_hgo_base_day    = 110.0;  // g/day: basal brain & splanchnic glucose demand
+    k_hgo_ex_day      = 120.0;  // g/day per unit E_ex_inst (~0.5-0.8 g/min at vigorous endurance)
+    f_cho_liver       = 0.75;   // hepatic portal CHO capture fraction scaling
+    v_cori_base_day   = 14.0;   // g/day: basal gluconeogenesis (amino acids / glycerol)
+    k_cori_lac_day    = 18.0;   // g/day per mM blood lactate above 1.0 mM (Cori cycle)
+
+    var g_pos           := max(0.0, Liver_Glycogen_g);
+    var headroom        := max(0.0, 1.0 - g_pos / G_liver_max);
+    var v_cho_in_day    := f_cho_liver * max(0.0, cho_intake_g_kg_day) * max(35.0, body_mass_kg) * headroom;
+    var v_cori_in_day   := (v_cori_base_day + k_cori_lac_day * max(0.0, blood_lactate_mM - 1.0)) * headroom;
+    var v_hgo_out_day   := (v_hgo_base_day + k_hgo_ex_day * max(0.0, e_ex_inst)) * (g_pos / (Km_hgo_spare + g_pos));
+
+    Liver_Glycogen_g'    = (v_cho_in_day + v_cori_in_day - v_hgo_out_day) / 1440.0;
+
+    // Normalized hepatic carbohydrate / portal-insulin fuel status (1.0 = fed; <0.4 = ketotic/depleted)
+    var liver_glyc_frac := min(1.15, g_pos / G_liver_ref);
+    var glyc_signal     := (liver_glyc_frac^1.6) / (0.35^1.6 + liver_glyc_frac^1.6) * (0.35^1.6 + 1.0);
+
+    // Unified energy-availability deficit (dietary deficit + Pontzer alimentary-ceiling excess)
+    // Both represent the exact same conserved caloric shortfall: min(Intake, Alimentary_Ceiling) - Expenditure.
+    var diet_def_scope  := max(0.0, -energy_intake_delta_kcal) / max(500.0, bmr_kcal_day);
+    var energy_def_tot  := diet_def_scope + max(0.0, daily_scope_excess);
+    var ea_signal       := 1.0 / (1.0 + 0.65 * energy_def_tot);
+
+    // 2. Hepatic IGF-1 (fast anabolic endocrine output; tau ~2.0 days)
+    IGF1_rel       = 1.0;
+    f_igf1_floor   = 0.70;   // constitutive floor under CHO/energy depletion (~30% max suppression)
+    tau_igf1_day   = 2.0;    // days
+    var igf1_target := f_igf1_floor + (1.0 - f_igf1_floor) * min(1.05, glyc_signal * ea_signal);
+    IGF1_rel'       = ((igf1_target - IGF1_rel) / tau_igf1_day) / 1440.0;
+
+    // 3. Hepatic T4->T3 Deiodinase Output (medium metabolic rate controller; tau ~2.2 days)
+    T3_rel         = 1.0;
+    f_t3_floor     = 0.65;   // low-T3 syndrome floor (~35% max suppression)
+    tau_t3_day     = 2.2;    // days
+    var t3_target  := f_t3_floor + (1.0 - f_t3_floor) * min(1.05, (0.65 * glyc_signal + 0.35) * ea_signal);
+    T3_rel'         = ((t3_target - T3_rel) / tau_t3_day) / 1440.0;
+
+    // 4. Hepatic Hepcidin (fast IL-6-mediated iron gate; tau ~0.35 days = 8.4 h)
+    Hepcidin_rel   = 1.0;
+    k_hep_il6      = 0.35;   // exercise IL-6 amplification when hepatic glycogen is low
+    tau_hep_day    = 0.35;   // days
+    var il6_drive  := max(0.0, e_ex_inst) * (0.25 + 1.25 * max(0.0, 1.0 - liver_glyc_frac));
+    var hep_target := 1.0 + k_hep_il6 * il6_drive;
+    Hepcidin_rel'   = ((hep_target - Hepcidin_rel) / tau_hep_day) / 1440.0;
+
+    // 5. Slow Leptin -> Hypothalamic-Pituitary-Gonadal Proxy (Estradiol / Testosterone; tau ~10 days)
+    //    Integrates adipose reserves with hepatic fuel flux to restrain osteoclastic bone resorption.
+    Sex_Steroid_rel = 1.0;
+    f_hpg_floor     = 0.55;
+    tau_hpg_day     = 10.0;  // days
+    var fat_signal  := (max(0.5, fat_mass_kg) / (5.0 + max(0.5, fat_mass_kg))) / (13.5 / 18.5);
+    var hpg_target  := f_hpg_floor + (1.0 - f_hpg_floor) * min(1.05, min(1.0, fat_signal) * (0.5 + 0.5 * glyc_signal) * ea_signal);
+    Sex_Steroid_rel' = ((hpg_target - Sex_Steroid_rel) / tau_hpg_day) / 1440.0;
+end

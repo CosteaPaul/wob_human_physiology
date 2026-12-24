@@ -25,9 +25,12 @@ model HeartModule()
     var blood_lac_in   = 1.0;
     var sv_in_vo2cap   = 0.0;
 
-    // Core hypothermia and chronic adrenergic fatigue blunt maximal sinoatrial firing rate
+    // Core hypothermia and cardiac beta-adrenergic receptor desensitization blunt HR_max & inotropy
     k_hr_temp_bpm       = 8.0;
-    var adrenergic_fatigue = 0.0;  // 0 = fresh, ~0.35 = functional overreaching (blunted epinephrine/beta-AR)
+    k_adr_acc_day       = 0.85;    // day^-1: beta-AR downregulation under sustained sympathetic drive
+    k_adr_clear_day     = 0.35;    // day^-1: receptor resensitization (t1/2 ~ 2.0 days)
+    k_symp_adr          = 3.50;    // sympathetic catecholamine desensitization gain
+    adrenergic_fatigue  = 0.0;     // 0 = fresh, ~0.35 = functional overreaching (blunted beta-AR)
     k_adr_hr            = 0.04;    // fractional HR_max blunting per unit adrenergic fatigue
     k_adr_inotrop       = 0.13;    // fractional exercise SV/inotropy blunting per unit adrenergic fatigue
     var f_adr_hr       := max(0.85, 1.0 - k_adr_hr * max(0.0, adrenergic_fatigue));
@@ -81,19 +84,20 @@ model HeartModule()
     //    (1 / sv_rel^3) and ~90-day half-life remodeling turnover.
     k_sv_deg_day     = 0.0080; // 1/day: basal myocardial chamber remodeling turnover
     f_sv_bedrest     = 0.80;   // Zero-load bed-rest ventricular chamber asymptote
-    k_sv_syn_act_day = 0.145;  // Activity-driven diastolic volume-overload synthesis gain
-    var sys_eff      = 1.0;    // Systemic adaptation efficiency (blunted during overreaching)
+    k_sv_syn_act_day = 0.125;  // Activity-driven diastolic volume-overload synthesis gain (un-damped)
+    var igf1_rel     = 1.0;    // Hepatic IGF-1 anabolic drive from liver.ant
     var Q_ex_excess  := max(0.0, Q_L_min - Q_rest_L_min);
     var Q_cap_L_min  := max(8.0, SV_max_mL * HR_max_eff / 1000.0);
     var Q_ex_rel     := Q_ex_excess / (0.60 * Q_cap_L_min);
     var S_sv_stretch := (Q_ex_rel^1.6) * f_bv * f_ortho;
-    SV_max_mL'        = (k_sv_deg_day * f_sv_bedrest * SV_ref_mL + k_sv_syn_act_day * SV_ref_mL * (S_sv_stretch / (max(0.50, sv_rel)^3.0)) * sys_eff - k_sv_deg_day * SV_max_mL) / 1440.0;
+    SV_max_mL'        = (k_sv_deg_day * f_sv_bedrest * SV_ref_mL + k_sv_syn_act_day * SV_ref_mL * (S_sv_stretch / (max(0.50, sv_rel)^3.0)) * igf1_rel - k_sv_deg_day * SV_max_mL) / 1440.0;
 
-    // 5. Myocardial Lactate Oxidation & Cardiac Work Readout
+    // 5. Myocardial Lactate Oxidation, Sympathetic Drive & Beta-AR Desensitization
     //    Coronary perfusion and myocardial lactate oxidation scale with cardiac output work.
     k_clear            = 0.35;
     c_myo_work_lac     = 1.40;
     var symp_drive     := Q_ex_excess / (Q_ex_excess + 0.64 * max(1.0, Q_rest_L_min));
+    adrenergic_fatigue' = (k_adr_acc_day * k_symp_adr * (symp_drive^3) - k_adr_clear_day * adrenergic_fatigue) / 1440.0;
     var heart_lac_mult := 1.0 + c_myo_work_lac * symp_drive;
     J_clearance: lactate -> ; k_clear * heart_lac_mult * lactate;
     lactate = 1.0;

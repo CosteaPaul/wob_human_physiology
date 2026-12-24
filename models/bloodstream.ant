@@ -46,8 +46,9 @@ model BloodstreamModule()
     k_rbc_crit_day = 0.140; // 1/day: renal critmeter erythropoietic gain
     k_rbc_deg_day  = 0.018; // 1/day: erythrocyte mass decay rate (~120-day lifespan)
 
-    var sys_eff = 1.0;  // Systemic adaptation efficiency (blunted during functional overreaching)
+    var hepcidin_rel = 1.0;  // Hepatic hepcidin from liver.ant (attenuates iron-limited erythropoiesis)
+    var iron_gate := 1.0 / (1.0 + 0.35 * max(0.0, hepcidin_rel - 1.0));
     var S_epo   := (1.0 - Hb_ratio) + 0.80 * max(0.0, 1.0 - FiO2_mod_in);
-    PV_scale'    = (k_pv_syn_day * (S_pv_exercise / (max(0.50, PV_scale)^3.5)) * sys_eff - k_pv_deg_day * (PV_scale - f_ortho_pv)) / 1440.0;
-    RBCV_scale'  = (k_rbc_crit_day * S_epo * sys_eff - k_rbc_deg_day * (RBCV_scale - 1.0)) / 1440.0;
+    PV_scale'    = (k_pv_syn_day * (S_pv_exercise / (max(0.50, PV_scale)^3.5)) - k_pv_deg_day * (PV_scale - f_ortho_pv)) / 1440.0;
+    RBCV_scale'  = (k_rbc_crit_day * S_epo * iron_gate - k_rbc_deg_day * (RBCV_scale - 1.0)) / 1440.0;
 end

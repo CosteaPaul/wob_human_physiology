@@ -106,9 +106,9 @@ model MuscleCell()
 
     // 6. Allosteric Cytoplasmic Glycolysis & PDH-gated Pyruvate/Lactate Oxidation
     V_gly_max  = 22.0;
-    Km_ADP_gly = 0.065;
+    Km_ADP_gly = 0.155;
     Ki_lac_gly = 26.0;
-    k_lac_ox   = 0.28;
+    k_lac_ox   = 0.140;
 
     gly_availability = 1;
     gly_atp_yield = 0.35;
@@ -172,16 +172,19 @@ model MuscleCell()
 
     // Mitochondrial volume turnover (um^2 mitochondrial cross-section per fiber, min^-1);
     // calibrated strictly to TEM morphometry (Vv_mito_pct = 100 * V_mito_um2 / Fiber_CSA_um2).
-    var sys_eff        = 1.0;     // systemic recovery efficiency (suppressed by chronic overreaching)
+    // Excess ETC ROS directly accelerates oxidative PINK1/Parkin mitophagy (V_mito_um2 degradation);
+    // Q_mito remains static 1.0 (only overridden for mitochondrial myopathy cohorts).
+    var igf1_rel       = 1.0;     // hepatic IGF-1 anabolic signaling from liver.ant
     k_glyc_ampk        = 0.30;    // low-glycogen AMPK beta-subunit derepression
     var f_glyc_ampk    := 1.0 + k_glyc_ampk * max(0.0, 1.0 - gly_frac);
     V_mito_ref_um2     = 274.5;   // um^2: reference untrained baseline (6.10% of 4500 um^2 for Slow)
     V_mito_um2         = 274.5;
     k_mito_deg_day     = 0.036;   // day^-1: constitutive organelle mitophagy rate
+    k_ros_mitophagy    = 0.35;    // day^-1 per unit excess ETC ROS: oxidative mitophagy gain
     f_mito_bedrest     = 0.63;    // constitutive synthesis fraction maintained at zero excitation
-    k_mito_syn_act_day = 1.65;    // activity-driven biogenesis coupling
-    var J_mito_syn_min := (k_mito_deg_day * f_mito_bedrest * V_mito_ref_um2 + k_mito_syn_act_day * V_mito_ref_um2 * S_biogen_act_exc * f_glyc_ampk * sys_eff) / 1440.0;
-    var J_mito_deg_min := (k_mito_deg_day * V_mito_um2) / 1440.0;
+    k_mito_syn_act_day = 1.20;    // activity-driven biogenesis coupling (un-damped)
+    var J_mito_syn_min := (k_mito_deg_day * f_mito_bedrest * V_mito_ref_um2 + k_mito_syn_act_day * V_mito_ref_um2 * S_biogen_act_exc * f_glyc_ampk * igf1_rel) / 1440.0;
+    var J_mito_deg_min := ((k_mito_deg_day + k_ros_mitophagy * J_ROS_excess) * V_mito_um2) / 1440.0;
     V_mito_um2'         = J_mito_syn_min - J_mito_deg_min;
 
     // Myofibrillar fiber CSA turnover (um^2) via mechanotransduction kinase (mTORC1/p70S6K) (min^-1)
@@ -199,7 +202,7 @@ model MuscleCell()
     var d_mtor         := S_mtor_inst - S_cell_mtor;
     var tau_mtor_eff   := tau_mtor_off + (tau_mtor_on - tau_mtor_off) * (0.5 + 0.5 * d_mtor / sqrt(d_mtor^2 + 1e-6));
     S_cell_mtor'        = d_mtor / tau_mtor_eff;
-    var J_csa_syn_min  := (k_csa_deg_day * f_csa_bedrest * Fiber_CSA_ref_um2 + k_csa_syn_act_day * Fiber_CSA_ref_um2 * S_cell_mtor * sys_eff) / 1440.0;
+    var J_csa_syn_min  := (k_csa_deg_day * f_csa_bedrest * Fiber_CSA_ref_um2 + k_csa_syn_act_day * Fiber_CSA_ref_um2 * S_cell_mtor * igf1_rel) / 1440.0;
     var J_csa_deg_min  := (k_csa_deg_day * Fiber_CSA_um2) / 1440.0;
     Fiber_CSA_um2'      = J_csa_syn_min - J_csa_deg_min;
 
@@ -278,12 +281,12 @@ model MuscleModule()
     Fast_Glycogen_mmol_kg_dw is Fast.Glycogen_mmol_kg_dw;
     Slow_J_ROS_excess        is Slow.J_ROS_excess;
     Fast_J_ROS_excess        is Fast.J_ROS_excess;
-    var sys_eff          = 1.0;
     var cho_refill_scale = 1.0;
-    Slow.sys_eff          := sys_eff;
-    Fast.sys_eff          := sys_eff;
+    var igf1_rel         = 1.0;
     Slow.cho_refill_scale := cho_refill_scale;
     Fast.cho_refill_scale := cho_refill_scale;
+    Slow.igf1_rel         := igf1_rel;
+    Fast.igf1_rel         := igf1_rel;
 
     // Untrained human vastus lateralis TEM baselines:
     // Type I ~6.10% (274.5 um^2 / 4500 um^2), Type II ~2.50% (112.5 um^2 / 4500 um^2) -> 50/50 mixed 4.30%
@@ -415,7 +418,7 @@ model MuscleModule()
     k_cap_hypox       = 1.50;   // local hypoxia (HIF-1a/VEGF) amplification
     var S_cap_flow    := max(0.0, VO2_flux - VO2_basal) / (Km_cap_flow + max(0.0, VO2_flux - VO2_basal));
     var S_cap_inst    := S_cap_flow * (1.0 + k_cap_hypox * max(0.0, 0.80 - eff_O2));
-    var J_cap_syn_min := (k_cap_deg_day * f_cap_bedrest * Cap_per_fiber_ref + k_cap_syn_act_day * Cap_per_fiber_ref * S_cap_inst * sys_eff) / 1440.0;
+    var J_cap_syn_min := (k_cap_deg_day * f_cap_bedrest * Cap_per_fiber_ref + k_cap_syn_act_day * Cap_per_fiber_ref * S_cap_inst * igf1_rel) / 1440.0;
     var J_cap_deg_min := (k_cap_deg_day * Cap_per_fiber) / 1440.0;
     Cap_per_fiber'     = J_cap_syn_min - J_cap_deg_min;
 
@@ -433,12 +436,12 @@ model MuscleModule()
     var d_neural         := S_neural_inst - S_neural_sig;
     var tau_neural_eff   := tau_neural_off + (tau_neural_on - tau_neural_off) * (0.5 + 0.5 * d_neural / sqrt(d_neural^2 + 1e-6));
     S_neural_sig'         = d_neural / tau_neural_eff;
-    var J_neural_syn_min := (k_neural_deg_day * f_neural_bedrest * Neural_drive_ref + k_neural_syn_act_day * Neural_drive_ref * (S_neural_sig / (max(0.75, Neural_drive)^gamma_neural_dim)) * sys_eff) / 1440.0;
+    var J_neural_syn_min := (k_neural_deg_day * f_neural_bedrest * Neural_drive_ref + k_neural_syn_act_day * Neural_drive_ref * (S_neural_sig / (max(0.75, Neural_drive)^gamma_neural_dim))) / 1440.0;
     var J_neural_deg_min := (k_neural_deg_day * Neural_drive) / 1440.0;
     Neural_drive'         = J_neural_syn_min - J_neural_deg_min;
 
     var Strength_1RM_scale       := (Fiber_CSA_um2 / Fiber_CSA_ref_um2) * Neural_drive;
     var S_mtor_total             := slow_area_fraction * Slow_S_cell_mtor + (1.0 - slow_area_fraction) * Fast_S_cell_mtor;
-    var MyoPS_FSR_pct_h          := 0.045 + 0.085 * min(1.5, S_mtor_total) * sys_eff;
-    var Muscle_collagen_FSR_pct_h := 0.025 + 0.045 * min(1.5, S_mtor_total) * sys_eff;
+    var MyoPS_FSR_pct_h          := 0.045 + 0.085 * min(1.5, S_mtor_total) * igf1_rel;
+    var Muscle_collagen_FSR_pct_h := 0.025 + 0.045 * min(1.5, S_mtor_total) * igf1_rel;
 end

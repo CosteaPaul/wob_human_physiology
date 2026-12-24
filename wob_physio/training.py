@@ -455,7 +455,7 @@ def _augment_main_state_compat(
         vv = float(st.get(f"M_{seg}_Vv_mito_pct", 4.30)) / 4.30
         vv_cs = float(st.get(f"M_{seg}_Vv_mito_CS_pct", 4.30)) / 4.30
         cap_f = float(st.get(f"M_{seg}_Cap_per_fiber", 1.90))
-        cap_d = float(st.get(f"M_{seg}_Cap_per_mm2", 422.222222))
+        csa_um2 = max(500.0, float(st.get(f"M_{seg}_Fiber_CSA_um2", 4500.0)))
         s_1rm = float(st.get(f"M_{seg}_Strength_1RM_scale", csa_tot))
         alpha_s = float(st.get(f"M_{seg}_alpha_slow", 0.5))
         slow_area = (alpha_s * sc) / max(1.0, alpha_s * sc + (1.0 - alpha_s) * fc)
@@ -471,7 +471,7 @@ def _augment_main_state_compat(
         st[f"{seg}_Vv_mito_CS"] = vv_cs
         st[f"{seg}_Q_mito"] = float(st.get(f"M_{seg}_Slow_Q_mito", 1.0))
         st[f"M_{seg}_Cap_ratio"] = cap_f / 1.90
-        st[f"M_{seg}_Cap_density"] = cap_d / (1.0e6 * 1.90 / 4500.0)
+        st[f"M_{seg}_Cap_density"] = (cap_f / csa_um2) / (1.90 / 4500.0)
         st[f"{seg}_Strength_1RM"] = s_1rm
         st[f"{seg}_MaxPower"] = csa_tot
         st[f"{seg}_AeroCap"] = vv * csa_tot

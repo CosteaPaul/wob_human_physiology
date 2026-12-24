@@ -45,13 +45,14 @@ model TendonModule()
     var tau_tendon_eff       := tau_tendon_off + (tau_tendon_on - tau_tendon_off) * (0.5 + 0.5 * d_tendon / sqrt(d_tendon^2 + 1e-6));
     S_tendon_sig'             = d_tendon / tau_tendon_eff;
 
+    var igf1_rel             = 1.0;    // hepatic IGF-1 anabolic collagen drive from liver.ant
     k_tendon_deg_day         = 0.015;  // day^-1: tendon stiffness turnover
     f_tendon_bedrest         = 0.85;   // constitutive stiffness fraction under zero high-strain loading
     k_tendon_syn_act_day     = 0.48;   // mechanotransduction-driven stiffness synthesis gain
     k_tendon_csa_deg_day     = 0.010;  // day^-1: slower morphological CSA turnover
     k_tendon_csa_syn_act_day = 0.055;  // slower CSA hypertrophy gain
 
-    Tendon_stiffness_N_mm'   = (k_tendon_deg_day * f_tendon_bedrest * Tendon_stiffness_ref + k_tendon_syn_act_day * Tendon_stiffness_ref * (S_tendon_sig / (max(0.5, stiffness_rel)^1.5)) - k_tendon_deg_day * Tendon_stiffness_N_mm) / 1440.0;
-    Tendon_CSA_mm2'          = (k_tendon_csa_deg_day * f_tendon_bedrest * Tendon_CSA_ref + k_tendon_csa_syn_act_day * Tendon_CSA_ref * (S_tendon_sig / (max(0.5, csa_rel)^1.8)) - k_tendon_csa_deg_day * Tendon_CSA_mm2) / 1440.0;
-    var Tendon_collagen_FSR_pct_h := 0.025 + 0.055 * min(1.5, S_tendon_sig);
+    Tendon_stiffness_N_mm'   = (k_tendon_deg_day * f_tendon_bedrest * Tendon_stiffness_ref + k_tendon_syn_act_day * Tendon_stiffness_ref * igf1_rel * (S_tendon_sig / (max(0.5, stiffness_rel)^1.5)) - k_tendon_deg_day * Tendon_stiffness_N_mm) / 1440.0;
+    Tendon_CSA_mm2'          = (k_tendon_csa_deg_day * f_tendon_bedrest * Tendon_CSA_ref + k_tendon_csa_syn_act_day * Tendon_CSA_ref * igf1_rel * (S_tendon_sig / (max(0.5, csa_rel)^1.8)) - k_tendon_csa_deg_day * Tendon_CSA_mm2) / 1440.0;
+    var Tendon_collagen_FSR_pct_h := 0.025 + 0.055 * min(1.5, S_tendon_sig) * igf1_rel;
 end

@@ -3,12 +3,14 @@ import "bloodstream.ant"
 import "heart.ant"
 import "bone.ant"
 import "tendon.ant"
+import "liver.ant"
 
 model BrooksLactateShuttle()
     // 1. Instantiate Systemic Compartments & Whole-Body Lumped Reference Muscle
     M: MuscleModule();
     B: BloodstreamModule();
     H: HeartModule();
+    L: LiverModule();
 
     // 2. Instantiate the 4 Rowing Muscle Groups (MuJoCo Segment Twins)
     //    Each runs the exact same MuscleCell biochemistry & solved mitochondria,
@@ -274,10 +276,10 @@ model BrooksLactateShuttle()
     T_upper_back.cadence_hz := Stroke_cadence_hz;
     T_arms.cadence_hz       := Stroke_cadence_hz;
 
-    B_legs_Bone_damage       is B_legs.Bone_damage;        B_legs_strain_ue       is B_legs.strain_ue;
-    B_lower_back_Bone_damage is B_lower_back.Bone_damage;  B_lower_back_strain_ue is B_lower_back.strain_ue;
-    B_upper_back_Bone_damage is B_upper_back.Bone_damage;  B_upper_back_strain_ue is B_upper_back.strain_ue;
-    B_arms_Bone_damage       is B_arms.Bone_damage;        B_arms_strain_ue       is B_arms.strain_ue;
+    B_legs_Bone_damage       is B_legs.Bone_damage;        B_legs_strain_ue       is B_legs.strain_ue;        B_legs_Bone_formation_rel       is B_legs.Bone_formation_rel;        B_legs_Bone_resorption_rel       is B_legs.Bone_resorption_rel;
+    B_lower_back_Bone_damage is B_lower_back.Bone_damage;  B_lower_back_strain_ue is B_lower_back.strain_ue;  B_lower_back_Bone_formation_rel is B_lower_back.Bone_formation_rel;  B_lower_back_Bone_resorption_rel is B_lower_back.Bone_resorption_rel;
+    B_upper_back_Bone_damage is B_upper_back.Bone_damage;  B_upper_back_strain_ue is B_upper_back.strain_ue;  B_upper_back_Bone_formation_rel is B_upper_back.Bone_formation_rel;  B_upper_back_Bone_resorption_rel is B_upper_back.Bone_resorption_rel;
+    B_arms_Bone_damage       is B_arms.Bone_damage;        B_arms_strain_ue       is B_arms.strain_ue;        B_arms_Bone_formation_rel       is B_arms.Bone_formation_rel;        B_arms_Bone_resorption_rel       is B_arms.Bone_resorption_rel;
     var Max_Bone_Damage    := max(max(B_legs_Bone_damage, B_lower_back_Bone_damage), max(B_upper_back_Bone_damage, B_arms_Bone_damage));
     var Max_Bone_Strain_ue := max(max(B_legs_strain_ue, B_lower_back_strain_ue), max(B_upper_back_strain_ue, B_arms_strain_ue));
 
@@ -343,19 +345,6 @@ model BrooksLactateShuttle()
     M_upper_back.cho_refill_scale := cho_refill_scale;
     M_arms.cho_refill_scale       := cho_refill_scale;
 
-    // Chronic sympathetic/cardiac strain + glycogen deficit + metabolic scope excess drive
-    // cardiac adrenergic fatigue (Overtraining_load), suppressing HR_max, inotropy, and remodeling.
-    k_ot_acc_day      = 0.85;   // day^-1: overreaching accumulation rate
-    k_ot_clear_day    = 0.35;   // day^-1: recovery clearance (t1/2 ~ 2.0 d; full clearance in 1-2 wk taper)
-    k_symp_ot         = 0.55;   // chronic high-sympathetic cardiac-load weighting
-    k_ros_ot          = 2.0;    // unscavenged ROS weighting into recovery debt
-    k_ot_eff_suppress = 2.80;   // anabolic suppression under elevated Overtraining_load
-    Overtraining_load = 0.0;
-    var legs_glyc_def := max(0.0, 1.0 - M_legs_Glycogen_mmol_kg_dw / 450.0);
-    var body_glyc_def := max(0.0, 1.0 - Body_Glycogen_mmol_kg_dw / 450.0);
-    var glyc_stress   := 0.5 * (legs_glyc_def^3 + body_glyc_def^3);
-    var symp_strain   := k_symp_ot * (H_symp_drive^3);
-
     // 9. Whole-Body Mass Conservation, Alimentary Sustained Metabolic Scope (SusMS), & Adipose Balance
     f_muscle_FFM         = 0.25;   // Active locomotor muscle share of whole-body fat-free mass
     FFM_0_kg             = 61.5;   // Reference young adult male fat-free mass (kg)
@@ -372,8 +361,9 @@ model BrooksLactateShuttle()
     M_upper_back_Fiber_CSA_um2 is M_upper_back.Fiber_CSA_um2;
     M_arms_Fiber_CSA_um2       is M_arms.Fiber_CSA_um2;
     var WholeBody_Muscle_CSA_scale := (water_legs * M_legs_Fiber_CSA_um2 + water_lower_back * M_lower_back_Fiber_CSA_um2 + water_upper_back * M_upper_back_Fiber_CSA_um2 + water_arms * M_arms_Fiber_CSA_um2) / 4500.0;
-    var FFM_kg       := FFM_0_kg * ((1.0 - f_muscle_FFM) + f_muscle_FFM * WholeBody_Muscle_CSA_scale);
-    var BMR_kcal_day := bmr_intercept + bmr_per_kg_ffm * FFM_kg;
+    var FFM_kg            := FFM_0_kg * ((1.0 - f_muscle_FFM) + f_muscle_FFM * WholeBody_Muscle_CSA_scale);
+    var BMR_base_kcal_day := bmr_intercept + bmr_per_kg_ffm * FFM_kg;
+    var BMR_kcal_day      := BMR_base_kcal_day * (0.65 + 0.35 * L_T3_rel);
 
     SusMS_base_rest      = 1.60;   // Habitual daily non-exercise scope (x BMR)
     SusMS_ceil_untrained = 2.50;   // Alimentary sustained metabolic scope ceiling (x BMR)
@@ -382,7 +372,7 @@ model BrooksLactateShuttle()
     Km_SusMS_comp        = 0.40;
     k_susms_tau_day      = 0.07;   // day^-1: ~14-day chronic metabolic scope integration
 
-    var E_ex_inst          := max(0.0, total_VO2_flux - VO2_rest) * kcal_per_l_o2 * 1440.0 / max(500.0, BMR_kcal_day);
+    var E_ex_inst          := max(0.0, total_VO2_flux - VO2_rest) * kcal_per_l_o2 * 1440.0 / max(500.0, BMR_base_kcal_day);
     var Additive_Scope_inst := SusMS_base_rest + E_ex_inst;
     Additive_Scope          = 1.60;
     Additive_Scope'         = (Additive_Scope_inst - Additive_Scope) / 1440.0;
@@ -403,13 +393,40 @@ model BrooksLactateShuttle()
     var Body_Mass_kg   := FFM_kg + Fat_Mass_kg;
     var BF_pct         := 100.0 * Fat_Mass_kg / max(1.0, Body_Mass_kg);
 
-    Overtraining_load' = (k_ot_acc_day * (daily_scope_excess + glyc_stress + symp_strain + k_ros_ot * Body_ROS_excess) - k_ot_clear_day * Overtraining_load) / 1440.0;
-    H.adrenergic_fatigue := min(0.80, max(0.0, Overtraining_load));
-    var Systemic_Adaptation_Eff := 1.0 / (1.0 + k_ot_eff_suppress * (Overtraining_load^1.8));
-    H.sys_eff            := Systemic_Adaptation_Eff;
-    B.sys_eff            := Systemic_Adaptation_Eff;
-    M_legs.sys_eff       := Systemic_Adaptation_Eff;
-    M_lower_back.sys_eff := Systemic_Adaptation_Eff;
-    M_upper_back.sys_eff := Systemic_Adaptation_Eff;
-    M_arms.sys_eff       := Systemic_Adaptation_Eff;
+    // 10. Hepatic Fuel-Sensing & Endocrine Integration (liver.ant)
+    L.cho_intake_g_kg_day      := cho_intake_g_kg_day;
+    L.body_mass_kg             := Body_Mass_kg;
+    L.fat_mass_kg              := Fat_Mass_kg;
+    L.bmr_kcal_day             := BMR_base_kcal_day;
+    L.energy_intake_delta_kcal := energy_intake_delta_kcal;
+    L.daily_scope_excess       := daily_scope_excess;
+    L.e_ex_inst                := E_ex_inst;
+    L.blood_lactate_mM         := B_lactate;
+
+    L_Liver_Glycogen_g   is L.Liver_Glycogen_g;
+    L_IGF1_rel           is L.IGF1_rel;
+    L_T3_rel             is L.T3_rel;
+    L_Hepcidin_rel       is L.Hepcidin_rel;
+    L_Sex_Steroid_rel    is L.Sex_Steroid_rel;
+    H_adrenergic_fatigue is H.adrenergic_fatigue;
+
+    H.igf1_rel                   := L_IGF1_rel;
+    B.hepcidin_rel               := L_Hepcidin_rel;
+    M.igf1_rel                   := L_IGF1_rel;
+    M_legs.igf1_rel              := L_IGF1_rel;
+    M_lower_back.igf1_rel        := L_IGF1_rel;
+    M_upper_back.igf1_rel        := L_IGF1_rel;
+    M_arms.igf1_rel              := L_IGF1_rel;
+    T_legs.igf1_rel              := L_IGF1_rel;
+    T_lower_back.igf1_rel        := L_IGF1_rel;
+    T_upper_back.igf1_rel        := L_IGF1_rel;
+    T_arms.igf1_rel              := L_IGF1_rel;
+    B_legs.igf1_rel              := L_IGF1_rel;  B_legs.t3_rel              := L_T3_rel;  B_legs.sex_steroid_rel       := L_Sex_Steroid_rel;
+    B_lower_back.igf1_rel        := L_IGF1_rel;  B_lower_back.t3_rel        := L_T3_rel;  B_lower_back.sex_steroid_rel := L_Sex_Steroid_rel;
+    B_upper_back.igf1_rel        := L_IGF1_rel;  B_upper_back.t3_rel        := L_T3_rel;  B_upper_back.sex_steroid_rel := L_Sex_Steroid_rel;
+    B_arms.igf1_rel              := L_IGF1_rel;  B_arms.t3_rel              := L_T3_rel;  B_arms.sex_steroid_rel       := L_Sex_Steroid_rel;
+
+    // Read-only emergent diagnostic readouts (zero feedback into organ ODEs):
+    var Overtraining_load       := H_adrenergic_fatigue + max(0.0, 1.0 - L_IGF1_rel) + 0.5 * daily_scope_excess;
+    var Systemic_Adaptation_Eff := L_IGF1_rel * (1.0 - 0.5 * min(0.80, H_adrenergic_fatigue));
 end

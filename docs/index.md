@@ -27,7 +27,7 @@ How much oxygen your heart and lungs can shove downstream when you're seeing sta
 [Inspect VO₂max studies →](evidence.html#concept-vo2max)
 
 ### ⚡ Cellular Power Plants (Mitochondria) <span data-wob-concept="mitochondria"></span>
-Easy volume builds *more* mitochondria (`Vv_mito`), brutal intervals sharpen how well each one runs (`Q_mito`), and going full hero-mode with zero recovery actively fries them.
+Endurance volume and intensity build *more* mitochondria (`Vv_mito`), while excessive reactive oxygen species accelerate oxidative mitophagy (`V_mito` breakdown). Intrinsic efficiency (`Q_mito`) stays fixed at `1.0` in healthy humans and only drops in mitochondrial myopathy cohorts.
 [Inspect mitochondrial studies →](evidence.html#concept-mitochondria)
 
 ### 🔥 Lactate, Threshold & Pacing <span data-wob-concept="lactate-power"></span>
@@ -35,15 +35,19 @@ Plot twist: lactate isn't the villain that makes your legs burn — it's high-oc
 [Inspect lactate & threshold studies →](evidence.html#concept-lactate-power)
 
 ### 💪 Muscle Size & Strength <span data-wob-concept="hypertrophy"></span>
-Heavy tension grows bigger fibres and stronger pulls. The catch? Packing on muscle mass dilutes mitochondrial density unless your aerobic volume keeps up — no free lunches in thermodynamics.
+Heavy tension grows bigger fibres and stronger pulls — gated by hepatic IGF-1 so energy or carbohydrate deficits blunt hypertrophy while preserving neural strength gains. Packing on muscle mass also dilutes mitochondrial density unless aerobic volume keeps up.
 [Inspect hypertrophy & strength studies →](evidence.html#concept-hypertrophy)
+
+### 🦴 Bone & Tendon Remodeling <span data-wob-concept="bone-tendon"></span>
+Cortical bone density (`E ~ BMD³`), cyclic microdamage above `2500` microstrain, tendon stiffness adaptation above `3.65%` strain, and osteoblastic formation (`P1NP`) vs. osteoclastic resorption (`β-CTX`) uncoupling under low energy or carbohydrate availability.
+[Inspect bone & tendon studies →](evidence.html#concept-bone-tendon)
 
 ### 🔋 Second-by-Second Muscle Energy <span data-wob-concept="acute-bioenergetics"></span>
 ATP, phosphocreatine (`PCr`), glycogen, and ion pumps — the acute biochemistry that explains why a 30-second all-out sprint feels nothing like hour two of a steady row.
 [Inspect acute bioenergetics studies →](evidence.html#concept-acute-bioenergetics)
 
-### 😴 Recovery, Glycogen & Overreaching <span data-wob-concept="sleep-recovery"></span>
-Why "just train harder" eventually stops working: empty glycogen tanks, short sleep, and whole-body metabolic ceilings that quietly collect their rent.
+### 🧬 Liver Fuel Sensing, Endocrine Hub & Overreaching <span data-wob-concept="sleep-recovery"></span>
+No made-up "overtraining score": overreaching emerges from real organ bottlenecks. `liver.ant` tracks hepatic glycogen, IGF-1, T4→T3 thyroid conversion (unifying Pontzer's alimentary ceiling and REDs resting metabolic rate suppression), hepcidin iron gating, and sex-steroid restraint of bone resorption — while `heart.ant` models cardiac β-adrenergic receptor desensitization directly.
 [Inspect recovery & overreaching studies →](evidence.html#concept-sleep-recovery)
 
 ---

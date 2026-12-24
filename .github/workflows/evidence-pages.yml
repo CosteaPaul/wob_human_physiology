@@ -69,6 +69,7 @@ jobs:
           fi
           mkdocs build -d ./_site
           wob-lit run ./_deps/wob_literature \
+            --workers 0 \
             --scorecard _site_scorecard.json \
             --catalog _site_catalog.json \
             --site-dir ./_site \

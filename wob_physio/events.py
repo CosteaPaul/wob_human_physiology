@@ -32,7 +32,6 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
             "Vv_mito_pct",
             "Vv_mito_CS_pct",
             "Cap_per_fiber",
-            "Cap_per_mm2",
             "Glycogen_mmol_kg_dw",
             "Neural_drive",
             "Strength_1RM_scale",
@@ -48,8 +47,13 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
     *(
         f"B_{seg}_{attr}"
         for seg in SEGMENTS
-        for attr in ("BMD_g_cm2", "Bone_damage", "strain_ue")
+        for attr in ("BMD_g_cm2", "Bone_damage", "strain_ue", "Bone_formation_rel", "Bone_resorption_rel")
     ),
+    "L_Liver_Glycogen_g",
+    "L_IGF1_rel",
+    "L_T3_rel",
+    "L_Hepcidin_rel",
+    "L_Sex_Steroid_rel",
     "Max_Bone_Damage",
     "Max_Bone_Strain_ue",
     "Body_Glycogen_mmol_kg_dw",
@@ -73,6 +77,7 @@ DEFAULT_EVENT_READOUTS: Tuple[str, ...] = (
     "H_SV_mL",
     "H_SV_rest_mL",
     "H_HR_rest",
+    "H_adrenergic_fatigue",
     "Nocturnal_Repair_Heat",
     "SMR_rel",
     "HR_sleep",
@@ -648,6 +653,8 @@ def simulate_event_schedule(
     max_steps: int = 200_000,
     use_fick: bool = True,
     readouts: Optional[Sequence[str]] = None,
+    measure_vo2max: bool = False,
+    measure_sustained_power: bool = False,
 ) -> Dict[str, Any]:
     """Run ``schedule`` continuously on ``main.ant`` in a single CVODE call (or per-phase)."""
     r = model if model is not None else compile_event_model(
@@ -771,6 +778,7 @@ def simulate_event_schedule_mc(
     *,
     n_samples: int = 64,
     seed: int = 42,
+    cohort: Optional[str] = None,
     initial_state: Optional[Mapping[str, float]] = None,
     model=None,
     use_biophysical_prior: bool = True,
@@ -779,11 +787,14 @@ def simulate_event_schedule_mc(
     structural_cv: Optional[Mapping[str, float]] = None,
     baseline_cv: Optional[Mapping[str, float]] = None,
     measurement_cv: Optional[Mapping[str, float]] = None,
+    measurement_cv_spec: Optional[Mapping[str, float]] = None,
     rtol: float = 1e-4,
     atol: float = 1e-7,
     max_steps: int = 200_000,
     use_fick: bool = True,
     readouts: Optional[Sequence[str]] = None,
+    measure_vo2max: bool = False,
+    measure_sustained_power: bool = False,
 ) -> Dict[str, Any]:
     """Run nominal + ``n_samples`` biophysical MC draws on a single compiled event model.
 
@@ -797,6 +808,13 @@ def simulate_event_schedule_mc(
         ``bloodstream.ant`` using ``turnover_cv`` (defaults to ``TURNOVER_PARAM_CV``)
       - optional ``baseline_cv`` on initial states and ``measurement_cv`` assay noise.
     """
+    if cohort is not None:
+        initial_state = resolve_event_initial_state(
+            cohort=cohort,
+            overrides=dict(initial_state) if initial_state else None,
+        )
+    if measurement_cv is None and measurement_cv_spec is not None:
+        measurement_cv = measurement_cv_spec
     r = model if model is not None else compile_event_model(
         schedule, rtol=rtol, atol=atol, max_steps=max_steps, use_fick=use_fick
     )
@@ -823,6 +841,13 @@ def simulate_event_schedule_mc(
 
     out_keys = list(nominal["fold_changes"].keys())
     samples: Dict[str, List[float]] = {k: [] for k in out_keys}
+    if measure_vo2max:
+        samples.setdefault("VO2_max_cap", [])
+    if measure_sustained_power:
+        samples.setdefault("Sustained_Power_W", [])
+    m_eval = load_global_model() if (measure_vo2max or measure_sustained_power) else None
+    if m_eval is not None:
+        from wob_physio.session import measure_acute_vo2max, measure_sustainable_power
     param_draws_log: Dict[str, List[float]] = {k: [] for k in t_defaults}
     struct_draws_log: Dict[str, List[float]] = {k: [] for k in s_defaults}
 
@@ -887,6 +912,23 @@ def simulate_event_schedule_mc(
                 if measurement_cv and k in measurement_cv:
                     fold *= _logn(float(measurement_cv[k]) * float(np.sqrt(2.0)))
                 samples[k].append(fold)
+
+        if measure_vo2max and m_eval is not None:
+            v0 = float(measure_acute_vo2max(model=m_eval, state=snap0, use_fick=use_fick)["vo2_max_l_min"])
+            v1 = float(measure_acute_vo2max(model=m_eval, state=snap1, use_fick=use_fick)["vo2_max_l_min"])
+            if v0 > 1e-9:
+                fold = v1 / v0
+                if measurement_cv and "VO2_max_cap" in measurement_cv:
+                    fold *= _logn(float(measurement_cv["VO2_max_cap"]) * float(np.sqrt(2.0)))
+                samples["VO2_max_cap"].append(fold)
+        if measure_sustained_power and m_eval is not None:
+            p0 = float(measure_sustainable_power(model=m_eval, state=snap0, use_fick=use_fick)["sustainable_power_w"])
+            p1 = float(measure_sustainable_power(model=m_eval, state=snap1, use_fick=use_fick)["sustainable_power_w"])
+            if p0 > 1e-9:
+                fold = p1 / p0
+                if measurement_cv and "Sustained_Power_W" in measurement_cv:
+                    fold *= _logn(float(measurement_cv["Sustained_Power_W"]) * float(np.sqrt(2.0)))
+                samples["Sustained_Power_W"].append(fold)
 
     mc_fold_ci: Dict[str, Dict[str, Any]] = {}
     for k, vals in samples.items():
